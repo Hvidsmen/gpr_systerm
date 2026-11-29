@@ -17,7 +17,7 @@ class BranchForm(forms.Form):
         from .bulk_add import editable_months
         self.works=ProjectWork.objects.filter(company=version.company,section__construction_object=version.construction_object,merged_source__isnull=True)
         self.fields['selection'].choices=choices(self.works,user=user)
-        self.fields['selection'].widget.attrs.update({'data-native-select':'1','class':'form-select'})
+        self.fields['selection'].widget.attrs.update({'class':'form-select'})
         from .plan_workbench import catalogue_options
         self.catalogue_options=catalogue_options(self.works,self.fields['selection'].choices)
 
@@ -32,7 +32,7 @@ class ScheduleBranchForm(forms.Form):
         from .plan_workbench import catalogue_options
         works=alternatives(schedule)
         self.fields['selection'].choices=choices(works,include_construction_object=True,user=user)
-        self.fields['selection'].widget.attrs.update({'data-native-select':'1','class':'form-select'})
+        self.fields['selection'].widget.attrs.update({'class':'form-select'})
         self.catalogue_options=catalogue_options(works,self.fields['selection'].choices)
 
 @login_required

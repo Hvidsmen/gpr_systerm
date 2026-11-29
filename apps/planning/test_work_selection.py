@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+import re
 from django.test import TestCase
 from django.urls import reverse
 from django.core.exceptions import ValidationError
@@ -35,6 +36,17 @@ class BranchSelectionTests(TestCase):
         self.assertEqual((item['object_id'],item['package_id']),(str(self.facility.pk),str(self.composite.pk)))
         self.assertEqual(options[f'package:{self.sibling.pk}']['object_id'],'')
         self.assertEqual(options[f'package:{self.sibling.pk}']['package_id'],'')
+
+    def test_picker_filters_and_result_use_searchable_selects(self):
+        from .work_selection_views import BranchForm
+        form=BranchForm(version=self.version,user=self.planner)
+        self.assertNotIn('data-native-select',form.fields['selection'].widget.attrs)
+        response=self.client.get(reverse('planning:workspace_edit',args=[self.version.pk]))
+        html=response.content.decode()
+        for marker in ['data-branch-object','data-branch-package','name="selection"']:
+            tag=re.search(r'<select[^>]*'+re.escape(marker)+r'[^>]*>',html)
+            self.assertIsNotNone(tag,marker)
+            self.assertNotIn('data-native-select',tag.group())
 
     def test_single_item_adds_only_its_parents_and_survives_snapshot(self):
         self.assertEqual(self.add(f'item:{self.a.pk}').status_code,302)
