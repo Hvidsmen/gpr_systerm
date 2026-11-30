@@ -67,15 +67,16 @@ class TaskList(View):
             from apps.production.actuation_reasons import sync_company
             sync_company(request.user.company)
         tasks=service.visible(request.user)
-        mode=request.GET.get('status','active' if role_code(request.user)=='ADMIN' else 'not_taken')
+        company_viewer=role_code(request.user) in {'ADMIN','CEO'}
+        mode=request.GET.get('status','active' if company_viewer else 'not_taken')
         valid_statuses={'not_taken','in_progress','history','active','overdue','all'} | set(dict(WorkTask._meta.get_field('status').choices))
         if mode not in valid_statuses:mode='not_taken'
-        scope=request.GET.get('scope','all' if role_code(request.user)=='ADMIN' else 'incoming')
-        if scope not in {'incoming','outgoing','all'} or scope=='all' and role_code(request.user) not in {'ADMIN','OBSERVER'}:scope='incoming'
+        scope=request.GET.get('scope','all' if company_viewer else 'incoming')
+        if scope not in {'incoming','outgoing','all'} or scope=='all' and role_code(request.user) not in {'ADMIN','OBSERVER','CEO'}:scope='incoming'
         tasks=service.filter_scope(tasks,request.user,scope)
         from apps.accounts.models import Role
-        roles=Role.objects.filter(code__in=ROLES).order_by('name') if role_code(request.user)=='ADMIN' else Role.objects.none()
-        selected_role=request.GET.get('role','') if role_code(request.user)=='ADMIN' else ''
+        roles=Role.objects.filter(code__in=ROLES).order_by('name') if company_viewer else Role.objects.none()
+        selected_role=request.GET.get('role','') if company_viewer else ''
         if selected_role and not roles.filter(code=selected_role).exists():selected_role=''
         tasks=service.filter_role(tasks,selected_role)
         kind=request.GET.get('kind','')
@@ -85,7 +86,7 @@ class TaskList(View):
         tasks=service.filter_status(tasks,mode)
         from django.core.paginator import Paginator
         page=Paginator(tasks.select_related('assigned_to__role','created_by','construction_object').order_by('due_date','-created_at','-pk'),50).get_page(request.GET.get('page'))
-        return render(request,'planning/task_list.html',{'roles':roles,'selected_role':selected_role,'page':page,'stages':stages,'kind':kind,'can_view_all':role_code(request.user) in {'ADMIN','OBSERVER'},'status_options':[('active','Все активные'),('overdue','Просроченные'),('IN_REVIEW','На проверке автора'),('all','Все статусы'),('DONE','Выполненные'),('CLOSED_ADMIN','Принудительно закрытые'),('SUPERSEDED','Заменённые / отменённые')],'status':mode,'scope':scope,'kinds':[choice for choice in WorkTask._meta.get_field('kind').choices if not catalogue_role or choice[0] in {'CATALOGUE','TRAINING','MANUAL'}],'can_create':role_code(request.user) not in {'OBSERVER','FUEL_WAREHOUSE'} and not catalogue_role,'needs_objects':role_code(request.user) in {'DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER'} and not request.user.assigned_objects.exists()})
+        return render(request,'planning/task_list.html',{'roles':roles,'selected_role':selected_role,'page':page,'stages':stages,'kind':kind,'can_view_all':role_code(request.user) in {'ADMIN','OBSERVER','CEO'},'status_options':[('active','Все активные'),('overdue','Просроченные'),('IN_REVIEW','На проверке автора'),('all','Все статусы'),('DONE','Выполненные'),('CLOSED_ADMIN','Принудительно закрытые'),('SUPERSEDED','Заменённые / отменённые')],'status':mode,'scope':scope,'kinds':[choice for choice in WorkTask._meta.get_field('kind').choices if not catalogue_role or choice[0] in {'CATALOGUE','TRAINING','MANUAL'}],'can_create':role_code(request.user) not in {'OBSERVER','FUEL_WAREHOUSE','CEO'} and not catalogue_role,'needs_objects':role_code(request.user) in {'DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER'} and not request.user.assigned_objects.exists()})
 
 
 class TaskCreate(View):
@@ -156,10 +157,16 @@ class TaskDetail(View):
                 if row.needs_travel_details:row.can_route_decide=False
                 if row.can_route_decide and row.status=='RETURNED':row.status='PENDING_APPROVAL'
                 row.approval_comment=render_to_string('personnel/_movement_approval_route.html',{'row':row})
-        return render(request,'planning/task_detail.html',{'submission_action_label':next_label,'task':task,'target_url':link(task),'movement_batch_approval':movement_batch,'movement_approval_rows':movement_rows,'personnel_departure_approval':task.key.startswith('personnel-movement-approval:'),'executor':role_code(request.user)!='OBSERVER' and service.is_executor(request.user,task),'author':role_code(request.user)!='OBSERVER' and task.created_by_id==request.user.pk,'events':task.events.select_related('actor'),'children':service.visible(request.user).filter(estimate_id=task.estimate_id,kind='REMARK') if task.kind=='ESTIMATE' and task.estimate_id else service.visible(request.user).filter(parent=task),'can_comment':role_code(request.user)!='OBSERVER','fact_completion_without_check':task.kind=='FACT' and task.assigned_to and role_code(task.assigned_to)=='DISPATCHER','fact_sections':[(key,LABELS[key]) for key in LABELS if key in required] if required else [('works','Работы'),('labor','Персонал'),('equipment','Техника'),('fuel','ГСМ')]})
+        executor=role_code(request.user)!='OBSERVER' and service.is_executor(request.user,task)
+        author=role_code(request.user)!='OBSERVER' and task.created_by_id==request.user.pk
+        can_comment=role_code(request.user)!='OBSERVER' and (role_code(request.user)!='CEO' or executor or author)
+        return render(request,'planning/task_detail.html',{'submission_action_label':next_label,'task':task,'target_url':link(task),'movement_batch_approval':movement_batch,'movement_approval_rows':movement_rows,'personnel_departure_approval':task.key.startswith('personnel-movement-approval:'),'executor':executor,'author':author,'events':task.events.select_related('actor'),'children':service.visible(request.user).filter(estimate_id=task.estimate_id,kind='REMARK') if task.kind=='ESTIMATE' and task.estimate_id else service.visible(request.user).filter(parent=task),'can_comment':can_comment,'fact_completion_without_check':task.kind=='FACT' and task.assigned_to and role_code(task.assigned_to)=='DISPATCHER','fact_sections':[(key,LABELS[key]) for key in LABELS if key in required] if required else [('works','Работы'),('labor','Персонал'),('equipment','Техника'),('fuel','ГСМ')]})
     def post(self,request,pk):
         if role_code(request.user)=='OBSERVER':raise PermissionDenied
         task=get_object_or_404(service.visible(request.user),pk=pk)
+        if (role_code(request.user)=='CEO' and task.created_by_id!=request.user.pk
+                and not service.is_executor(request.user,task)):
+            raise PermissionDenied
         action=request.POST.get('action');text=request.POST.get('text','')[:8000]
         try:
             if action=='take':service.take(request.user,task)

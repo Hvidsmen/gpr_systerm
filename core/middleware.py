@@ -14,8 +14,13 @@ class CompanyAccessMiddleware:
 
     def __call__(self, request):
         from .fact_history import history_actor
-        with history_actor(request.user):
-            return self.get_response(request)
+        from .permissions import reset_request_method, set_request_method
+        token = set_request_method(request.method)
+        try:
+            with history_actor(request.user):
+                return self.get_response(request)
+        finally:
+            reset_request_method(token)
 
     def process_view(self, request, view_func, view_args, view_kwargs):
         match = request.resolver_match

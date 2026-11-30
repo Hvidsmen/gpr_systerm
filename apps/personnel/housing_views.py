@@ -821,7 +821,7 @@ def movement_review_accept(request,pk):
     route=route_for(row);own_route=route.get(user_role,{}).get('status') not in {None,'WAITING'}
     functional_access=(user_role=='PEREVAKHTA_SPECIALIST' and row.status in {'PEREVAKHTA','AT_HUB','EN_ROUTE'} or
         user_role=='PERSONNEL_SPECIALIST' and row.kind=='ARRIVAL' and row.employment_kind=='NEW' and row.status=='AT_HUB')
-    allowed=(user_role in {'ADMIN','HR_HEAD','PEREVAKHTA_SPECIALIST'} or row.requested_by_id==request.user.pk or own_route or
+    allowed=(user_role in {'ADMIN','CEO','HR_HEAD','PEREVAKHTA_SPECIALIST'} or row.requested_by_id==request.user.pk or own_route or
         user_role in active_route_roles(row) or functional_access)
     if not allowed:raise PermissionDenied('Эта заявка не находится на вашем этапе и недоступна для просмотра.')
     if row.status=='OPEN' and row.approval_batch and hasattr(row,'recruitment_arrival'):

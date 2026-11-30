@@ -70,12 +70,12 @@ def propose(request, owner_kind, pk, kind):
 
 def queue_for(user):
     role = role_code(user)
-    require_roles(user, {'ADMIN','PLANNER','MANAGER','MECHANIZATION_DISPATCHER','ALL_FACT_DISPATCHER'} | CATALOG_MANAGER_ROLES)
+    require_roles(user, {'ADMIN','PLANNER','MANAGER','CEO','MECHANIZATION_DISPATCHER','ALL_FACT_DISPATCHER'} | CATALOG_MANAGER_ROLES)
     query = CatalogueReviewRequest.objects.filter(company=user.company).select_related(
         'brigade','equipment_type','machine__type__parent','machine__catalogue_group','created_by','reviewed_by','target_brigade','target_equipment')
     if role in CATALOG_MANAGER_ROLES:
         query = query.filter(kind__in=['labor'] if role == service.REVIEW_ROLES['labor'] else ['equipment','machine'])
-    elif role != 'ADMIN': query = query.filter(created_by=user)
+    elif role not in {'ADMIN','CEO'}: query = query.filter(created_by=user)
     return query
 
 

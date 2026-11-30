@@ -58,7 +58,7 @@ class EmployeeDetail(CompanyScopedMixin, DetailView):
             'missing_job_record': 'Ссылка на должность есть, но соответствующая запись справочника не найдена.',
             'empty_job_name': 'Запись должности найдена, но её наименование пустое.',
         }.get(data.get('position_state'), '')
-        context['can_view_private'] = role_code(self.request.user) in {'ADMIN', 'HR_HEAD'}
+        context['can_view_private'] = role_code(self.request.user) in {'ADMIN', 'HR_HEAD', 'CEO'}
         context['can_edit'] = not employee.zup_ref and role_code(self.request.user) in PERSONNEL_CATALOG_EDIT_ROLES | {'HR_HEAD'}
         context['can_edit_phone'] = role_code(self.request.user) in {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER'}
         if context['can_view_private']:

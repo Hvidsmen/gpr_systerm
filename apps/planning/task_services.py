@@ -16,7 +16,7 @@ ACTIVE={'OPEN','IN_REVIEW'}
 def filter_scope(query, user, scope):
     if scope == 'outgoing':
         return query.filter(created_by=user)
-    if scope == 'all' and role_code(user) in {'ADMIN', 'OBSERVER'}:
+    if scope == 'all' and role_code(user) in {'ADMIN', 'OBSERVER', 'CEO'}:
         return query
     movement=Q(key__startswith='personnel-movement-') if role_code(user) in {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
     return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role=role_code(user)) | movement)
@@ -98,7 +98,7 @@ def visible(user):
         return q.filter(Q(kind='TRAINING',assigned_to=user)|Q(kind='CATALOGUE',target_role=role_code(user))|Q(kind='MANUAL',key__startswith='zup-schedule-change:',target_role=role_code(user))).filter(Q(assigned_to=user)|Q(assigned_to__isnull=True))
     if role_code(user)=='PLANNER':
         q=q.filter(Q(construction_object__in=user.assigned_objects.filter(company=user.company))|Q(construction_object__isnull=True))
-    if role_code(user) not in {'ADMIN','OBSERVER'}:
+    if role_code(user) not in {'ADMIN','OBSERVER','CEO'}:
         movement=Q(key__startswith='personnel-movement-') if role_code(user) in {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
         q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role=role_code(user))|movement)
     return q

@@ -5,7 +5,7 @@
 
 {% block extra_css %}<link rel="stylesheet" href="{% static 'accounts/user_admin.css' %}?v=20261030-1">{% endblock %}
 {% block content %}<div class="user-admin">
-<header class="admin-page-heading"><div><p class="admin-eyebrow">Администрирование · {{ request.user.company }}</p><h1>Пользователи и доступ</h1><p>Добавляйте сотрудников, назначайте группы и проверяйте их права в портале.</p></div><div class="admin-header-actions"><a class="btn btn-primary" href="{% url 'accounts:add_from_ad' %}"><i class="bi bi-person-plus" aria-hidden="true"></i> Добавить из AD</a><a class="btn btn-outline-primary" href="{% url 'accounts:user_create' %}">Локальный пользователь</a></div></header>
+<header class="admin-page-heading"><div><p class="admin-eyebrow">Администрирование · {{ request.user.company }}</p><h1>Пользователи и доступ</h1><p>Добавляйте сотрудников, назначайте группы и проверяйте их права в портале.</p></div>{% if not full_view_read_only %}<div class="admin-header-actions"><a class="btn btn-primary" href="{% url 'accounts:add_from_ad' %}"><i class="bi bi-person-plus" aria-hidden="true"></i> Добавить из AD</a><a class="btn btn-outline-primary" href="{% url 'accounts:user_create' %}">Локальный пользователь</a></div>{% endif %}</header>
 <nav class="admin-navigation" aria-label="Управление доступом"><a class="{% if not archive_mode %}is-active{% endif %}" href="{% url 'accounts:user_list' %}">Пользователи</a><a class="{% if archive_mode %}is-active{% endif %}" href="{% url 'accounts:user_list' %}?archive=yes">Архив пользователей</a><a href="{% url 'accounts:access_groups' %}">Группы доступа и AD</a><a href="{% url 'accounts:approval_settings' %}">Согласующие</a><a href="{% url 'accounts:invitation_list' %}">Приглашения</a><a href="{% url 'accounts:invitation_settings' %}">Исходящая почта</a><a class="admin-history-link" href="{% url 'accounts:impersonation_history' %}">История входов под пользователями</a></nav>
 <form method="get" class="admin-section"><input type="hidden" name="view" value="{{ view_mode }}">{% if archive_mode %}<input type="hidden" name="archive" value="yes">{% endif %}
 <div class="admin-filter-row">{% include 'accounts/_admin_field.html' with field=filter_form.q %}{% include 'accounts/_admin_field.html' with field=filter_form.access_group %}{% include 'accounts/_admin_field.html' with field=filter_form.role %}<div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Найти</button><a class="btn btn-outline-secondary" href="{% url 'accounts:user_list' %}{% if archive_mode %}?archive=yes{% endif %}">Сбросить</a></div></div>
@@ -13,16 +13,18 @@
 <div class="admin-list-toolbar"><span aria-label="Найдено: {{ matched_count }} из {{ total_count }}">Найдено: <strong>{{ matched_count }}</strong> <span class="text-muted">из {{ total_count }}</span></span><nav class="btn-group" aria-label="Вид списка"><a class="btn btn-sm btn-outline-primary {% if view_mode == 'table' %}active{% endif %}" href="?{{ table_view_query }}">Таблица</a><a class="btn btn-sm btn-outline-primary {% if view_mode == 'tree' %}active{% endif %}" href="?{{ tree_view_query }}">По группам</a></nav></div>
 {% if archive_mode %}<p>Архивные учётные записи отключены. Права, назначения и история сохраняются. При восстановлении возвращается прежнее состояние активности.</p>{% endif %}
 {% if users %}
+{% if not full_view_read_only %}
 <form method="post" id="user-bulk" action="{% url 'accounts:user_bulk_archive' %}?{{ request.GET.urlencode }}" class="card card-body mb-3 admin-bulk">{% csrf_token %}
 <input type="hidden" name="action" value="{% if archive_mode %}restore{% else %}archive{% endif %}">
 <div class="admin-selection-tools"><label><input type="checkbox" id="select-user-page"> Выбрать всех на странице</label><label><input type="checkbox" name="all_filtered" value="yes" id="all-filtered-users"> Все найденные по фильтру, на всех страницах</label><span id="user-selected-count">Выбрано: 0</span><button type="button" class="btn btn-outline-secondary" id="clear-user-selection">Снять выбор</button>{% if not archive_mode %}<button class="btn btn-primary" type="submit" formaction="{% url 'accounts:user_invite_bulk' %}?{{ request.GET.urlencode }}" data-user-invite-submit>Отправить приглашения</button>{% endif %}<button class="btn btn-outline-primary" type="submit" data-user-archive-submit>{% if archive_mode %}Восстановить выбранных{% else %}В архив{% endif %}</button></div><small>Для приглашений откроется предпросмотр получателей и письма. При архивировании свою учётную запись, администраторов и служебные учётные записи менять нельзя.</small>
 </form>
+{% endif %}
     {% if view_mode == 'tree' %}{% include 'accounts/_user_groups.html' %}{% else %}
     <div class="table-responsive admin-table-wrap">
         <table class="table table-hover admin-users-table">
             <thead class="table-light">
                 <tr>
-                    <th><span class="visually-hidden">Выбрать</span></th><th>Сотрудник</th><th>Контакты</th><th>Роль и группа доступа</th><th>Статус</th><th>Последний вход</th><th class="text-end">Действия</th>
+                    {% if not full_view_read_only %}<th><span class="visually-hidden">Выбрать</span></th>{% endif %}<th>Сотрудник</th><th>Контакты</th><th>Роль и группа доступа</th><th>Статус</th><th>Последний вход</th>{% if not full_view_read_only %}<th class="text-end">Действия</th>{% endif %}
                 </tr>
             </thead>
             <tbody>

@@ -420,6 +420,7 @@
     {% endfor %}
     {% endif %}
     {% if request.acting_admin %}<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center" role="alert"><span>Вы работаете как <strong>{{ user.full_name }}</strong>. Администратор: {{ request.acting_admin.username }}. Действия записываются в историю.</span><form method="post" action="{% url 'accounts:impersonation_stop' %}">{% csrf_token %}<button class="btn btn-warning">Вернуться к администратору</button></form></div>{% endif %}
+    {% if full_view_read_only %}<div class="alert alert-info py-2" role="status"><strong>Полный просмотр:</strong> вам доступны все разделы и данные компании. Изменения доступны только в рамках ваших штатных действий, включая итоговое согласование.</div>{% endif %}
     {% include 'accounts/_training_banner.html' %}
     {% include 'accounts/_staging_banner.html' %}
     {% block content %}{% endblock %}

@@ -16,20 +16,21 @@ def staging_portal(request):
 def planning_tasks(request):
     user=request.user
     if not user.is_authenticated or not user.company_id:return {}
-    role=role_code(user);result={'catalogue_menu_hidden':role in DISPATCHER_ROLES | {'COMMANDANT'} | RECRUITMENT_ROLES}
+    role=role_code(user);result={'catalogue_menu_hidden':role in DISPATCHER_ROLES | {'COMMANDANT'} | RECRUITMENT_ROLES,
+        'full_view_read_only':role=='CEO'}
     from .permissions import ROLES, CATALOG_MANAGER_ROLES
-    if role in CATALOG_MANAGER_ROLES | {'ADMIN','PLANNER','MANAGER'}:
+    if role in CATALOG_MANAGER_ROLES | {'ADMIN','PLANNER','MANAGER','CEO'}:
         from apps.resources.catalogue_review_views import queue_for
         result['catalogue_review_access'] = True
         result['catalogue_review_count'] = queue_for(user).filter(status='PENDING').count()
     if role in CATALOG_MANAGER_ROLES:
         from apps.planning.task_services import visible,filter_scope
-        result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user)=='ADMIN' else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
+        result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user) in {'ADMIN','CEO'} else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
     if role in ROLES - CATALOG_MANAGER_ROLES - RECRUITMENT_ROLES:
         from apps.planning.task_services import generate_daily,visible,filter_scope
         generate_daily(user)
-        result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user)=='ADMIN' else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
-    if role in {'ADMIN','PLANNER','ESTIMATOR'}:
+        result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user) in {'ADMIN','CEO'} else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
+    if role in {'ADMIN','PLANNER','ESTIMATOR','CEO'}:
         from apps.planning.models import EstimateReviewTask
         reviews=EstimateReviewTask.objects.filter(company_id=user.company_id,status='OPEN')
         if role=='ESTIMATOR':reviews=reviews.filter(assigned_to=user)

@@ -1,4 +1,6 @@
 """Central role policy and construction-object scope for planning and fact entry."""
+from contextvars import ContextVar
+
 from django.core.exceptions import PermissionDenied
 
 from .plan_approval import DEPARTMENT_ROLES, ACTION_ROLES
@@ -27,6 +29,28 @@ EQUIPMENT_CATALOG_EDIT_ROLES = PLAN_ROLES | {EQUIPMENT_CATALOG_MANAGER}
 EQUIPMENT_CATALOG_READ_ROLES = READ_ROLES | {EQUIPMENT_CATALOG_MANAGER,'MECHANIZATION_DISPATCHER'}
 FACT_ROLES = {'ADMIN', 'FOREMAN'} | DISPATCHER_ROLES
 APPROVAL_ROLES = {'ADMIN', 'MANAGER'}
+FULL_VIEW_ROLE = 'CEO'
+SAFE_VIEW_METHODS = {'GET', 'HEAD', 'OPTIONS'}
+FULL_VIEW_SIDE_EFFECT_ROUTES = {
+    ('accounts', 'impersonation_start'),
+    ('accounts', 'training_enter'),
+}
+_request_method = ContextVar('permission_request_method', default=None)
+
+
+def set_request_method(method):
+    """Expose the active HTTP method to view-level role checks."""
+    return _request_method.set(method)
+
+
+def reset_request_method(token):
+    _request_method.reset(token)
+
+
+def has_full_view_access(user, method=None):
+    """The CEO may inspect every company section, but never gains write rights."""
+    active_method = method or _request_method.get()
+    return role_code(user) == FULL_VIEW_ROLE and active_method in SAFE_VIEW_METHODS
 
 
 def catalogue_read_roles(model_label):
@@ -45,7 +69,8 @@ def role_code(user):
 
 
 def require_roles(user, roles):
-    if not user.is_authenticated or not user.company_id or role_code(user) not in roles:
+    if (not user.is_authenticated or not user.company_id or
+            role_code(user) not in roles and not has_full_view_access(user)):
         raise PermissionDenied('Роль пользователя не разрешает это действие.')
 
 
@@ -136,6 +161,10 @@ def check_route(user, match, method):
     if getattr(settings,'TRAINING_MODE',False) and namespace=='accounts':
         from apps.accounts.training_middleware import TrainingGuard
         if name in TrainingGuard.blocked:raise PermissionDenied('Действие доступно только в основном портале.')
+    if role == FULL_VIEW_ROLE and method in SAFE_VIEW_METHODS and (namespace, name) in FULL_VIEW_SIDE_EFFECT_ROUTES:
+        raise PermissionDenied('Генеральному директору доступен просмотр, но не запуск действий от имени других пользователей.')
+    if has_full_view_access(user, method):
+        return
     if namespace=='accounts' and name in {'training_enter','training_consume','training_health'}:
         require_roles(user,ROLES);return
     if namespace=='instructions' and name in {'index','article'}:

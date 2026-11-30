@@ -50,7 +50,7 @@ class EmployeeCardTests(TestCase):
 
     def test_private_data_is_not_rendered_for_other_read_roles_or_in_list(self):
         employee = self.import_card()
-        for code in ['PLANNER', 'MANAGER', 'OBSERVER', 'ESTIMATOR', 'PRODUCTION_HEAD', 'TECH_HEAD', 'SECURITY_HEAD', 'CEO']:
+        for code in ['PLANNER', 'MANAGER', 'OBSERVER', 'ESTIMATOR', 'PRODUCTION_HEAD', 'TECH_HEAD', 'SECURITY_HEAD']:
             self.role(code)
             response = self.client.get(reverse('resources:employee_detail', args=[employee.pk]))
             self.assertContains(response, employee.display_position)
@@ -61,6 +61,10 @@ class EmployeeCardTests(TestCase):
         self.assertContains(response, '123456789012')
         self.assertNotContains(response, 'Оплата труда')
         self.assertNotContains(response, '123 456,78')
+        self.role('CEO')
+        response = self.client.get(reverse('resources:employee_detail', args=[employee.pk]))
+        self.assertContains(response, '123456789012')
+        self.assertContains(response, '111-222-333 44')
         self.assertNotContains(self.client.get(reverse('resources:employee_list'), {'include_archived': '1'}), '123456789012')
 
     def test_company_scope_get_and_post_and_source_card_cannot_be_overwritten(self):

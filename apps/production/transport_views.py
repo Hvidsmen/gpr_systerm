@@ -425,7 +425,7 @@ def history(request,pk):
     machine=get_object_or_404(Equipment.objects.filter(company=request.user.company),pk=pk)
     visible=service.camps_for(request.user)
     events=machine.transport_events.filter(Q(from_camp__in=visible)|Q(to_camp__in=visible)).select_related('from_camp','to_camp','recorded_by','cancelled_by')
-    if role_code(request.user)!='ADMIN' and not events.exists() and not machine.transport_days.filter(company=request.user.company,camp__in=visible).exists():
+    if role_code(request.user) not in {'ADMIN','CEO'} and not events.exists() and not machine.transport_days.filter(company=request.user.company,camp__in=visible).exists():
         from django.http import Http404
         raise Http404('История техники недоступна.')
     error=''
