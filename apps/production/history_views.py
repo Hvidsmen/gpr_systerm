@@ -40,6 +40,7 @@ FIELD_LABELS={'gender':'Пол проживающих в вагоне','actuatio
  'planned_workers':'Плановая численность','planned_hours':'Плановые часы','planned_machine_hours':'Плановые машино-часы','hourly_rate':'Ставка за час',
  'entry_direction':'Направление ввода','planning_position_id':'Учитывается как должность СМГ','departure_destination':'Куда выезжает','source_file':'Файл','source_sheet':'Лист','source_row':'Строка','original':'Исходные данные','data':'Исправленные данные','error':'Ошибка','duplicate_of_id':'Совпавшая машина','resolved_by_id':'Кто обработал','resolved_at':'Дата обработки',
  'fuel_type':'Вид ГСМ','equipment_number':'Номер машины','equipment_ref':'Техника / назначение ГСМ',
+ 'opening_density':'Плотность на начало, кг/л','received_density':'Плотность прихода, кг/л','consumed_density':'Плотность расхода, кг/л','closing_density':'Плотность на конец, кг/л',
 }
 from .transport_details_models import DETAIL_FIELDS
 FIELD_LABELS.update(dict(DETAIL_FIELDS))

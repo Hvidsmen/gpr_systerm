@@ -69,10 +69,10 @@ class CampFuelTests(TestCase):
     def test_ui_export_and_view_only_day(self):
         self.client.force_login(self.operator);url=reverse('production:camp_fuel');params={'camp':self.camp.pk,'date':str(self.day),'fuel_type':'TOTAL'}
         response=self.client.get(url,params);self.assertEqual(response.status_code,200)
-        data=params|{'opening':'100','received':'50','consumed':'20','signed':response.context['form'].initial['signed']}
+        data=params|{'opening':'100000','received':'50000','received_density':'0.840','consumed':'20000','consumed_density':'0.830','signed':response.context['form'].initial['signed']}
         self.assertEqual(self.client.post(url,data).status_code,302)
         response=self.client.get(url,params|{'export':'xlsx'});self.assertEqual(response.status_code,200)
-        book=load_workbook(BytesIO(response.content),data_only=True);self.assertEqual(book.active.cell(2,6).value,130)
+        book=load_workbook(BytesIO(response.content),data_only=True);self.assertEqual(book.active.cell(2,14).value,130000)
         self.assertContains(self.client.get(url,params),'130')
         closed=params|{'date':str(self.day-timedelta(days=2))}
         self.assertNotContains(self.client.get(url,closed),'data-camp-fuel-form')

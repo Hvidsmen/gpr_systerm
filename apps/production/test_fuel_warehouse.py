@@ -45,7 +45,7 @@ class FuelWarehouseTests(TestCase):
         page = self.client.get(url, params)
         self.assertEqual(page.status_code,200)
         self.assertContains(page,'Сохранить баланс')
-        data = params | {'opening':'100','received':'20','consumed':'10','signed':page.context['form'].initial['signed']}
+        data = params | {'opening':'100000','received':'20000','received_density':'0.840','consumed':'10000','consumed_density':'0.830','signed':page.context['form'].initial['signed']}
         self.assertEqual(self.client.post(url,data).status_code,302)
         self.assertEqual(CampFuelDay.objects.get().actual_balance,110)
         self.assertEqual(self.client.get(url, params | {'export':'xlsx'}).status_code,200)

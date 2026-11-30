@@ -13,7 +13,7 @@ from django.views.decorators.http import require_http_methods
 from core.permissions import require_roles,role_code
 from core.fact_edit_window import window_context,require_fact_day
 from . import transport,camp_fuel,fuel_access
-from .camp_fuel_models import CampFuelDay,FUEL_CHOICES,mass_tonnes
+from .camp_fuel_models import CampFuelDay,FUEL_CHOICES,mass_kilograms,mass_tonnes,volume_liters
 
 
 class Selector(forms.Form):
@@ -24,33 +24,42 @@ class Selector(forms.Form):
 
 
 class DayForm(forms.Form):
-    opening=forms.DecimalField(label='Остаток на начало, м³',min_value=0,max_digits=15,decimal_places=3)
-    received=forms.DecimalField(label='Приход за день, м³',min_value=0,max_digits=15,decimal_places=3)
-    consumed=forms.DecimalField(label='Расход за день, м³',min_value=0,max_digits=15,decimal_places=3)
-    opening_density=forms.DecimalField(label='Плотность на начало дня, т/м³',min_value=Decimal('.000001'),max_digits=9,decimal_places=6,required=False,help_text='Например, 0,840 т/м³. Если плотность неизвестна, оставьте поле пустым.',widget=forms.NumberInput(attrs={'step':'0.000001','placeholder':'0,840','inputmode':'decimal'}))
-    closing_density=forms.DecimalField(label='Плотность на конец дня, т/м³',min_value=Decimal('.000001'),max_digits=9,decimal_places=6,required=False,help_text='Фактическая плотность на конец выбранного дня.',widget=forms.NumberInput(attrs={'step':'0.000001','placeholder':'0,840','inputmode':'decimal'}))
+    opening=forms.DecimalField(label='Остаток на начало, л',min_value=0,max_digits=18,decimal_places=0)
+    received=forms.DecimalField(label='Объём прихода, л',min_value=0,max_digits=18,decimal_places=0)
+    received_density=forms.DecimalField(label='Плотность прихода, кг/л',min_value=Decimal('.000001'),max_digits=9,decimal_places=6,required=False,help_text='Укажите плотность именно этой поставки, например 0,840.',widget=forms.NumberInput(attrs={'step':'0.000001','placeholder':'0,840','inputmode':'decimal'}))
+    consumed=forms.DecimalField(label='Объём расхода, л',min_value=0,max_digits=18,decimal_places=0)
+    consumed_density=forms.DecimalField(label='Плотность расхода, кг/л',min_value=Decimal('.000001'),max_digits=9,decimal_places=6,required=False,help_text='Укажите плотность топлива, отпущенного со склада.',widget=forms.NumberInput(attrs={'step':'0.000001','placeholder':'0,840','inputmode':'decimal'}))
+    opening_density=forms.DecimalField(label='Плотность на начало дня, кг/л',min_value=Decimal('.000001'),max_digits=9,decimal_places=6,required=False,help_text='Например, 0,840 кг/л. Если плотность неизвестна, оставьте поле пустым.',widget=forms.NumberInput(attrs={'step':'0.000001','placeholder':'0,840','inputmode':'decimal'}))
+    closing_density=forms.DecimalField(label='Плотность на конец дня, кг/л',min_value=Decimal('.000001'),max_digits=9,decimal_places=6,required=False,help_text='Фактическая плотность остатка на конец выбранного дня.',widget=forms.NumberInput(attrs={'step':'0.000001','placeholder':'0,840','inputmode':'decimal'}))
     comment=forms.CharField(label='Комментарий',max_length=4000,required=False,widget=forms.Textarea(attrs={'rows':2}))
     signed=forms.CharField(widget=forms.HiddenInput)
     def __init__(self,*args,previous=None,**kwargs):
         super().__init__(*args,**kwargs)
         if previous:
             self.fields['opening'].disabled=True
-            self.initial['opening']=previous.actual_balance
+            self.initial['opening']=volume_liters(previous.actual_balance)
             self.fields['opening'].help_text=f'Остаток за {previous.date:%d.%m.%Y}. Переносится автоматически.'
             if self.initial.get('opening_density') is not None and self.initial['opening_density']==previous.closing_density:self.fields['opening_density'].help_text=f'Предыдущее значение за {previous.date:%d.%m.%Y}; при необходимости уточните плотность на начало дня.'
         else:self.fields['opening'].help_text='Начальный запас задаётся при начале учёта. Дальше остаток переносится автоматически.'
+    def clean(self):
+        data=super().clean()
+        for volume,density,label in [('received','received_density','прихода'),('consumed','consumed_density','расхода')]:
+            if data.get(volume) and data.get(density) is None:self.add_error(density,f'Укажите плотность {label}, чтобы рассчитать килограммы.')
+        for field in ['opening','received','consumed']:
+            if data.get(field) is not None:data[field]=data[field]/Decimal(1000)
+        return data
 
 
 def excel(camp,fuel_type,rows):
     from openpyxl import Workbook
     from openpyxl.styles import Font
     book=Workbook();sheet=book.active;sheet.title='ГСМ местонахождения'
-    sheet.append(['Дата','Местонахождение','Начальный остаток, м³','Приход, м³','Расход, м³','Конечный остаток, м³','Комментарий','Первоначальный автор','Плотность на начало, т/м³','Плотность на конец, т/м³','Остаток на начало, т','Остаток на конец, т'])
+    sheet.append(['Дата','Местонахождение','Остаток на начало, л','Плотность на начало, кг/л','Остаток на начало, кг','Приход, л','Плотность прихода, кг/л','Приход, кг','Расход, л','Плотность расхода, кг/л','Расход, кг','Движение за сутки, л','Движение за сутки, кг','Остаток на конец, л','Плотность на конец, кг/л','Остаток на конец, кг','Комментарий','Первоначальный автор'])
     for row in rows:
-        sheet.append([row.date,camp.name,row.opening_balance,row.received_liters,row.actual_liters,row.actual_balance,row.comment,str(row.recorded_by or ''),row.opening_density,row.closing_density,row.opening_tonnes,row.closing_tonnes])
+        sheet.append([row.date,camp.name,row.opening_liters,row.opening_density,row.opening_kilograms,row.received_volume_liters,row.received_density,row.received_kilograms,row.consumed_volume_liters,row.consumed_density,row.consumed_kilograms,row.movement_liters,row.movement_kilograms,row.closing_liters,row.closing_density,row.closing_kilograms,row.comment,str(row.recorded_by or '')])
         sheet.cell(sheet.max_row,1).number_format='DD.MM.YYYY'
-        for column in [9,10]:sheet.cell(sheet.max_row,column).number_format='0.000000'
-        for column in [11,12]:sheet.cell(sheet.max_row,column).number_format='0.000'
+        for column in [4,7,10,15]:sheet.cell(sheet.max_row,column).number_format='0.000000'
+        for column in [5,8,11,13,16]:sheet.cell(sheet.max_row,column).number_format='0.000'
         for cell in sheet[sheet.max_row]:
             if isinstance(cell.value,str):cell.data_type='s'
     for cell in sheet[1]:cell.font=Font(bold=True)
@@ -82,13 +91,14 @@ def board(request):
         except ValidationError as exc:raise PermissionDenied('; '.join(exc.messages))
     previous,current,signed=camp_fuel.entry_snapshot(request.user,camp,day,fuel_type)
     opening=previous.actual_balance if previous else current.opening_balance if current else Decimal(0)
-    initial={'opening':opening,'received':current.received_liters if current else 0,'consumed':current.actual_liters if current else 0,
-        'opening_density':current.opening_density if current else previous.closing_density if previous else None,'closing_density':current.closing_density if current else None,
+    initial={'opening':volume_liters(opening),'received':current.received_volume_liters if current else 0,'consumed':current.consumed_volume_liters if current else 0,
+        'opening_density':current.opening_density if current else previous.closing_density if previous else None,
+        'received_density':current.received_density if current else None,'consumed_density':current.consumed_density if current else None,'closing_density':current.closing_density if current else None,
         'comment':current.comment if current else '', 'signed':signed}
     form=DayForm(request.POST if request.method=='POST' else None,initial=initial,previous=previous)
     if request.method=='POST' and form.is_valid():
         values=dict(form.cleaned_data)
-        for field in ['opening_density','closing_density']:
+        for field in ['opening_density','received_density','consumed_density','closing_density']:
             if field not in request.POST:values.pop(field,None)
         try:camp_fuel.save_day(request.user,camp,day,fuel_type,**values)
         except ValidationError as exc:form.add_error(None,'; '.join(exc.messages))
@@ -107,7 +117,8 @@ def board(request):
     closing=current.actual_balance if current else opening
     fragment_query=urlencode({'camp':camp.pk,'date':str(day)})
     context.update(camp=camp,day=day,fuel_type=fuel_type,fuel_label=dict(FUEL_CHOICES)[fuel_type],form=form,editable=editable,current=current,
-        opening=opening,closing=closing,opening_density=initial['opening_density'],closing_density=initial['closing_density'],
+        opening=opening,closing=closing,opening_liters=volume_liters(opening),closing_liters=volume_liters(closing),opening_density=initial['opening_density'],closing_density=initial['closing_density'],
+        opening_kilograms=mass_kilograms(opening,initial['opening_density']),closing_kilograms=mass_kilograms(closing,initial['closing_density']),
         opening_tonnes=mass_tonnes(opening,initial['opening_density']),closing_tonnes=mass_tonnes(closing,initial['closing_density']),ledger_url='?'+fragment_query+'&fragment=ledger',revisions_url='?'+fragment_query+'&fragment=revisions',
         query=urlencode({'camp':camp.pk,'date':str(day)}),camp_query=urlencode({'camp':camp.pk,'date':str(day)}))
     return render(request,'production/camp_fuel.html',context,status=400 if request.method=='POST' else 200)

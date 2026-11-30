@@ -1,11 +1,15 @@
 (()=>{'use strict';const form=document.querySelector('[data-camp-fuel-form]');if(!form)return;
- const preview=form.querySelector('[data-fuel-preview]'),openingMass=form.querySelector('[data-fuel-opening-mass]'),closingMass=form.querySelector('[data-fuel-closing-mass]');
+ const preview=form.querySelector('[data-fuel-preview]'),openingMass=form.querySelector('[data-fuel-opening-mass]'),receivedMass=form.querySelector('[data-fuel-received-mass]'),consumedMass=form.querySelector('[data-fuel-consumed-mass]'),closingMass=form.querySelector('[data-fuel-closing-mass]'),movementVolume=form.querySelector('[data-fuel-movement-volume]'),movementMass=form.querySelector('[data-fuel-movement-mass]');
  function read(name,places){const raw=form.elements[name].value.trim().replace(',','.');if(!/^\d+(?:\.\d+)?$/.test(raw))return null;const [whole,part='']=raw.split('.');if(part.length>places)return null;return BigInt(whole)*10n**BigInt(places)+BigInt(part.padEnd(places,'0'));}
- function format(value,unit){if(value===null)return '—';const negative=value<0n,absolute=negative?-value:value;return (negative?'−':'')+(absolute/1000n).toLocaleString('ru-RU')+','+String(absolute%1000n).padStart(3,'0')+' '+unit;}
- function mass(volume,density){if(volume===null||density===null||density<=0n)return null;const value=volume*density,negative=value<0n;return (negative?-1n:1n)*(((negative?-value:value)+500000n)/1000000n);}
- function update(){const opening=read('opening',3),received=read('received',3),consumed=read('consumed',3),closing=[opening,received,consumed].some(v=>v===null)?null:opening+received-consumed;
- preview.textContent=format(closing,'м³');preview.classList.toggle('text-danger',closing!==null&&closing<0n);
- openingMass.textContent=format(mass(opening,read('opening_density',6)),'т');closingMass.textContent=format(mass(closing,read('closing_density',6)),'т');closingMass.classList.toggle('text-danger',closing!==null&&closing<0n);}
+ function formatInteger(value,unit){if(value===null)return '—';return (value<0n?'−':'')+(value<0n?-value:value).toLocaleString('ru-RU')+' '+unit;}
+ function formatMass(value){if(value===null)return '—';const negative=value<0n,absolute=negative?-value:value;return (negative?'−':'')+(absolute/1000n).toLocaleString('ru-RU')+','+String(absolute%1000n).padStart(3,'0')+' кг';}
+ function mass(volume,density){if(volume===null||density===null||density<=0n)return null;const value=volume*density,negative=value<0n;return (negative?-1n:1n)*(((negative?-value:value)*1000n+500000n)/1000000n);}
+ function update(){const opening=read('opening',0),received=read('received',0),consumed=read('consumed',0),closing=[opening,received,consumed].some(v=>v===null)?null:opening+received-consumed;
+  const openingKg=mass(opening,read('opening_density',6)),receivedKg=mass(received,read('received_density',6)),consumedKg=mass(consumed,read('consumed_density',6)),closingKg=mass(closing,read('closing_density',6));
+  preview.textContent=formatInteger(closing,'л');preview.classList.toggle('text-danger',closing!==null&&closing<0n);
+  openingMass.textContent=formatMass(openingKg);receivedMass.textContent=formatMass(receivedKg);consumedMass.textContent=formatMass(consumedKg);closingMass.textContent=formatMass(closingKg);closingMass.classList.toggle('text-danger',closing!==null&&closing<0n);
+  movementVolume.textContent=formatInteger(received===null||consumed===null?null:received-consumed,'л');movementMass.textContent=formatMass(receivedKg===null||consumedKg===null?null:receivedKg-consumedKg);
+ }
  form.addEventListener('input',update);form.addEventListener('change',update);update();
 })();
 (()=>{'use strict';document.querySelectorAll('details[data-fuel-lazy]').forEach(panel=>panel.addEventListener('toggle',async()=>{if(!panel.open||panel.dataset.loaded==='1'||panel.dataset.loading==='1')return;const host=panel.querySelector('[data-fuel-lazy-content]');panel.dataset.loading='1';host.innerHTML='<p class="small text-muted mt-3">Загрузка…</p>';try{const response=await fetch(panel.dataset.fuelLazy,{credentials:'same-origin'});if(!response.ok)throw new Error('Не удалось загрузить данные.');host.innerHTML=await response.text();panel.dataset.loaded='1';}catch(error){host.innerHTML='<p class="text-danger mt-3">'+error.message+' Закройте и откройте раздел повторно.</p>';}finally{delete panel.dataset.loading;}}));})();

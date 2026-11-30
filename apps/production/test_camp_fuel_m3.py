@@ -21,7 +21,7 @@ class CubicMetresTests(TestCase):
         one.refresh_from_db();self.assertEqual(one.opening_balance,10);self.assertEqual(other.opening_balance,3)
     def test_ui_single_balance_thousandths_and_no_fuel_selector(self):
         self.client.force_login(self.operator);url=reverse('production:camp_fuel');params={'camp':self.camp.pk,'date':str(self.day)}
-        response=self.client.get(url,params);self.assertNotContains(response,'name="fuel_type"');self.assertContains(response,'м³')
-        data=params|{'opening':'10.125','received':'0.500','consumed':'0.001','signed':response.context['form'].initial['signed']}
+        response=self.client.get(url,params);self.assertNotContains(response,'name="fuel_type"');self.assertContains(response,'Объём — в литрах')
+        data=params|{'opening':'10125','received':'500','received_density':'.840','consumed':'1','consumed_density':'.830','signed':response.context['form'].initial['signed']}
         self.assertEqual(self.client.post(url,data).status_code,302)
         self.assertEqual(CampFuelDay.objects.get(fuel_type='TOTAL').actual_balance,Decimal('10.624'))
