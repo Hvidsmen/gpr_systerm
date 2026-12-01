@@ -11,12 +11,27 @@
 </div>
 <p><label for="{{ branch_form.selection.id_for_label }}" data-branch-label>Выберите позицию</label>{{ branch_form.selection }}</p>
 {% if branch_form.months %}<div class="branch-picker-months"><strong class="small">Месяцы</strong>{{ branch_form.months }}</div>{% endif %}
-<p class="small text-muted mt-2" data-branch-empty hidden>В справочнике нет подходящих позиций для этого строительного объекта.</p>
+<p class="small text-muted mt-2" data-branch-empty hidden>В справочнике нет подходящих позиций. Создайте работу прямо здесь или измените поиск.</p>
+<div class="branch-quick-actions mt-2" data-branch-quick-actions hidden><button type="button" class="btn btn-sm btn-outline-primary" data-branch-quick-open="simple">Создать обычную работу</button><button type="button" class="btn btn-sm btn-outline-primary" data-branch-quick-open="composite">Создать комплексную работу</button></div>
 <div class="d-flex gap-2 mt-3"><button class="btn btn-primary" data-submit-branch>Добавить в план</button><button type="button" class="btn btn-outline-secondary" data-close-branch>Отмена</button></div>
 </form>
+<section class="branch-quick-create mt-3" data-branch-quick-create data-url="{% url 'planning:quick_work_create' %}" hidden>
+<hr><div class="d-flex align-items-center justify-content-between gap-2"><h3 class="h6 mb-0" data-branch-quick-title>Новая работа</h3><button type="button" class="btn-close" aria-label="Закрыть создание" data-branch-quick-cancel></button></div>
+<p class="small text-muted mt-2 mb-3">Заполните основные данные. Работа сохранится в справочнике и сразу добавится в открытый план.</p>
+<div class="alert alert-danger py-2" data-branch-quick-errors hidden></div>
+<div class="row g-2">
+<p class="col-12 mb-0"><label for="branch-quick-name">Название</label><input id="branch-quick-name" class="form-control" maxlength="255" data-branch-quick-name></p>
+<p class="col-md-6 mb-0"><label for="branch-quick-section">Раздел</label><select id="branch-quick-section" class="form-select" data-branch-quick-section></select></p>
+<p class="col-md-6 mb-0" data-branch-quick-object-field><label for="branch-quick-object">Комплексный объект</label><select id="branch-quick-object" class="form-select" data-branch-quick-object></select></p>
+<p class="col-md-6 mb-0"><label for="branch-quick-unit">Единица измерения</label><select id="branch-quick-unit" class="form-select" data-branch-quick-unit></select></p>
+<p class="col-md-6 mb-0" data-branch-quick-profile-field><label for="branch-quick-profile">Профиль нагрузки</label><select id="branch-quick-profile" class="form-select" data-branch-quick-profile></select></p>
+</div>
+<div class="d-flex gap-2 mt-3"><button type="button" class="btn btn-primary" data-branch-quick-save>Создать и добавить в план</button><button type="button" class="btn btn-outline-secondary" data-branch-quick-cancel>Отмена</button></div>
+</section>
 </dialog>
 <style>
-.branch-picker{width:min(720px,calc(100vw - 32px));max-height:85vh;overflow:auto;border:1px solid #d8e6ee;border-radius:12px;padding:24px;color:#183b56;box-shadow:0 16px 64px #173a5630}.branch-picker::backdrop{background:#173a5670}.branch-picker select{width:100%}.branch-picker-months>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px}.branch-picker-months label{display:flex;gap:6px;align-items:center;margin:0}
+.branch-picker{width:min(760px,calc(100vw - 32px));max-height:85vh;overflow:auto;border:1px solid #d8e6ee;border-radius:12px;padding:24px;color:#183b56;box-shadow:0 16px 64px #173a5630}.branch-picker::backdrop{background:#173a5670}.branch-picker select{width:100%}.branch-picker-months>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px}.branch-picker-months label{display:flex;gap:6px;align-items:center;margin:0}.branch-quick-actions{display:flex;flex-wrap:wrap;gap:8px}.branch-quick-create{border:1px solid #cfe0e8;border-radius:10px;padding:14px;background:#f8fbfc}.branch-quick-create hr{display:none}
 </style>
 {{ branch_form.catalogue_options|json_script:'planning-branch-options' }}
-<script src="{% static 'planning/branch_picker.js' %}?v=20261129-search" defer></script>
+{{ branch_form.quick_catalogue|json_script:'planning-branch-quick-catalogue' }}
+<script src="{% static 'planning/branch_picker.js' %}?v=20261201-quick-create" defer></script>

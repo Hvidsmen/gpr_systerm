@@ -9,6 +9,20 @@ from apps.works.models import ProjectWork
 from .models import GlobalPlanVersion,WorkMonthAllocation
 from .work_selection import choices,resolve,extend_allocation
 
+
+def quick_catalogue(user,construction_object):
+    """Small, object-scoped catalog used by the in-plan work creator."""
+    from apps.projects.models import Section
+    from apps.works.models import ComplexObject,MeasurementUnit
+    from .models import LoadProfile
+    return {
+        'object_id':construction_object.pk,
+        'sections':list(Section.objects.filter(company=user.company,construction_object=construction_object).order_by('name','pk').values('id','name')),
+        'complex_objects':list(ComplexObject.objects.filter(company=user.company,construction_object=construction_object).order_by('name','pk').values('id','name','section_id')),
+        'units':list(MeasurementUnit.objects.filter(company=user.company).order_by('symbol','pk').values('id','symbol','name')),
+        'profiles':list(LoadProfile.objects.filter(company=user.company).order_by('name','pk').values('id','name')),
+    }
+
 class BranchForm(forms.Form):
     selection=forms.ChoiceField(label='Добавить объект, комплекс или работу')
     months=forms.MultipleChoiceField(label='Месяцы',widget=forms.CheckboxSelectMultiple)
@@ -20,6 +34,7 @@ class BranchForm(forms.Form):
         self.fields['selection'].widget.attrs.update({'class':'form-select'})
         from .plan_workbench import catalogue_options
         self.catalogue_options=catalogue_options(self.works,self.fields['selection'].choices)
+        self.quick_catalogue=quick_catalogue(user,version.construction_object) if user else {}
 
         self.fields['months'].choices=[(month.isoformat(),month.strftime('%m.%Y')) for month in editable_months(version)]
 
@@ -34,6 +49,7 @@ class ScheduleBranchForm(forms.Form):
         self.fields['selection'].choices=choices(works,include_construction_object=True,user=user)
         self.fields['selection'].widget.attrs.update({'class':'form-select'})
         self.catalogue_options=catalogue_options(works,self.fields['selection'].choices)
+        self.quick_catalogue=quick_catalogue(user,schedule.construction_object) if user else {}
 
 @login_required
 @transaction.atomic

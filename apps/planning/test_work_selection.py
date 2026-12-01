@@ -47,6 +47,9 @@ class BranchSelectionTests(TestCase):
             tag=re.search(r'<select[^>]*'+re.escape(marker)+r'[^>]*>',html)
             self.assertIsNotNone(tag,marker)
             self.assertNotIn('data-native-select',tag.group())
+        self.assertIn('Создать обычную работу',html)
+        self.assertIn('Создать комплексную работу',html)
+        self.assertIn(reverse('planning:quick_work_create'),html)
 
     def test_single_item_adds_only_its_parents_and_survives_snapshot(self):
         self.assertEqual(self.add(f'item:{self.a.pk}').status_code,302)
