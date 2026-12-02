@@ -79,8 +79,8 @@ class WorkspaceMonths(View):
         if not form.is_valid():
             raise ValidationError([str(error) for errors in form.errors.values() for error in errors])
         if action=='add_work':
-            from .work_selection import resolve,extend_allocation
-            for work,selected in resolve(form.works,form.cleaned_data['selection'],user=request.user):
+            from .work_selection import resolve_checked,extend_allocation
+            for work,selected in resolve_checked(form.works,form.cleaned_data['selection'],form.cleaned_data['branch_selections'],form.cleaned_data['object_customized'],user=request.user):
                 for month in form.cleaned_data['months']:
                     row,created=WorkMonthAllocation.objects.get_or_create(company=locked.company,version=locked,work=work,month=date.fromisoformat(month),defaults={'selected_item_ids':selected})
                     if not created:extend_allocation(row,selected)

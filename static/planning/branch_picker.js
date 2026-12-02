@@ -8,10 +8,15 @@
   const search = dialog.querySelector('[data-branch-search]');
   const objectFilter = dialog.querySelector('[data-branch-object]');
   const packageFilter = dialog.querySelector('[data-branch-package]');
+  const composition = dialog.querySelector('[data-branch-composition]');
+  const checklist = dialog.querySelector('[data-branch-checklist]');
+  const customized = dialog.querySelector('[data-branch-customized]');
+  const checkError = dialog.querySelector('[data-branch-check-error]');
+  const checkedByObject = new Map();
   let currentLevel = 'object';
   let openQuickPanel = null;
   const copy = {
-    object: ['Добавить комплексный объект', 'Комплексный объект', 'Комплексный объект добавляется со всеми своими комплексами и работами.'],
+    object: ['Добавить комплексный объект', 'Комплексный объект', 'Выберите объект, затем отметьте комплексы и работы, которые нужно добавить в план.'],
     package: ['Добавить комплексную работу', 'Комплексная работа', 'Комплексная работа добавляется со всеми своими работами в составе своего комплексного объекта. Соседние комплексы не добавляются.'],
     work: ['Добавить работу', 'Работа', 'Работа добавляется в своём комплексе и комплексном объекте, без соседних работ. Можно выбрать и самостоятельную работу.']
   };
@@ -37,12 +42,56 @@
     dialog.querySelector('[data-branch-empty]').hidden = rows.length !== 0;
     dialog.querySelector('[data-branch-quick-actions]').hidden = rows.length !== 0;
   }
-  select.addEventListener('change', () => {dialog.querySelector('[data-submit-branch]').disabled = !select.value;});
+  const submit = dialog.querySelector('[data-submit-branch]');
+  const selectedChecks = () => [...checklist.querySelectorAll('[name="branch_selections"]:checked')];
+  function updateSubmit() {
+    const missing = currentLevel === 'object' && !composition.hidden && !selectedChecks().length;
+    submit.disabled = !select.value || missing;
+    checkError.hidden = !missing;
+  }
+  function rememberChecks(objectId) {
+    checkedByObject.set(objectId,new Set(selectedChecks().map(input=>input.value)));
+  }
+  function renderComposition() {
+    checklist.replaceChildren();composition.hidden=true;customized.value='';checkError.hidden=true;
+    if(currentLevel!=='object'||!select.value.startsWith('object:')){updateSubmit();return;}
+    const objectId=select.value.split(':')[1],packages=options.filter(row=>row.object_id===objectId&&row.value.startsWith('package:'));
+    const remembered=checkedByObject.get(objectId);
+    packages.forEach(packageRow=>{
+      const packageId=packageRow.value.split(':')[1],children=options.filter(row=>row.value.startsWith('item:')&&row.package_id===packageId);
+      const block=document.createElement('div');block.className='branch-object-package';
+      const packageLabel=document.createElement('label'),packageBox=document.createElement('input');packageBox.type='checkbox';packageBox.className='form-check-input';
+      const packageName=document.createElement('span');packageName.textContent=packageRow.name;packageLabel.append(packageBox,packageName);block.append(packageLabel);
+      if(children.length){
+        const childList=document.createElement('div');childList.className='branch-object-items';
+        const childBoxes=children.map(row=>{
+          const label=document.createElement('label'),box=document.createElement('input'),name=document.createElement('span');
+          box.type='checkbox';box.className='form-check-input';box.name='branch_selections';box.value=row.value;box.dataset.itemId=row.value.split(':')[1];box.dataset.parentId=row.parent_id||'';box.checked=remembered?remembered.has(row.value):true;name.textContent=row.name;label.append(box,name);childList.append(label);return box;
+        });
+        const syncPackage=()=>{const count=childBoxes.filter(box=>box.checked).length;packageBox.checked=count===childBoxes.length;packageBox.indeterminate=count>0&&count<childBoxes.length;};
+        const descendants=box=>{const ids=new Set([box.dataset.itemId]),result=[];let changed=true;while(changed){changed=false;childBoxes.forEach(candidate=>{if(!ids.has(candidate.dataset.itemId)&&ids.has(candidate.dataset.parentId)){ids.add(candidate.dataset.itemId);result.push(candidate);changed=true;}});}return result;};
+        const ancestors=box=>{const byId=new Map(childBoxes.map(candidate=>[candidate.dataset.itemId,candidate])),result=[];let parent=box.dataset.parentId;while(parent&&byId.has(parent)){const candidate=byId.get(parent);result.push(candidate);parent=candidate.dataset.parentId;}return result;};
+        childBoxes.forEach(box=>box.addEventListener('change',()=>{descendants(box).forEach(candidate=>candidate.checked=box.checked);if(!box.checked)ancestors(box).forEach(candidate=>candidate.checked=false);syncPackage();rememberChecks(objectId);updateSubmit();}));
+        packageBox.addEventListener('change',()=>{childBoxes.forEach(box=>box.checked=packageBox.checked);packageBox.indeterminate=false;rememberChecks(objectId);updateSubmit();});
+        syncPackage();block.append(childList);
+      }else{
+        packageBox.name='branch_selections';packageBox.value=packageRow.value;packageBox.checked=remembered?remembered.has(packageRow.value):true;
+        packageBox.addEventListener('change',()=>{rememberChecks(objectId);updateSubmit();});
+      }
+      checklist.append(block);
+    });
+    composition.hidden=false;customized.value='1';rememberChecks(objectId);updateSubmit();
+  }
+  select.addEventListener('change', renderComposition);
+  dialog.querySelector('[data-branch-check-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=true;box.indeterminate=false;});if(select.value)rememberChecks(select.value.split(':')[1]);updateSubmit();});
+  dialog.querySelector('[data-branch-uncheck-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=false;box.indeterminate=false;});if(select.value)rememberChecks(select.value.split(':')[1]);updateSubmit();});
+  planForm.addEventListener('submit',event=>{if(currentLevel==='object'&&!composition.hidden&&!selectedChecks().length){event.preventDefault();updateSubmit();composition.scrollIntoView({block:'nearest'});}});
   objectFilter.addEventListener('change', () => {rebuildPackages(); refresh();});
   packageFilter.addEventListener('change', refresh);
   search.addEventListener('input', refresh);
   function openPicker(level, quickKind = '') {
     if(window.planWorkbench&&!window.planWorkbench.canLeave())return;
+    checkedByObject.clear();
     currentLevel = level;
     const levelField=dialog.querySelector('[name=branch_level]');if(levelField)levelField.value=currentLevel;
     dialog.querySelector('#branch-picker-title').textContent = copy[currentLevel][0];

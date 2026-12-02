@@ -7,7 +7,7 @@ from django.shortcuts import redirect
 from core.permissions import PLAN_ROLES,require_roles,require_planning_object
 from apps.works.models import ProjectWork
 from .models import GlobalPlanVersion,WorkMonthAllocation
-from .work_selection import choices,resolve,extend_allocation
+from .work_selection import choices,resolve_checked,extend_allocation
 
 
 def quick_catalogue(user,construction_object):
@@ -25,12 +25,15 @@ def quick_catalogue(user,construction_object):
 
 class BranchForm(forms.Form):
     selection=forms.ChoiceField(label='Добавить объект, комплекс или работу')
+    branch_selections=forms.MultipleChoiceField(required=False,widget=forms.MultipleHiddenInput)
+    object_customized=forms.BooleanField(required=False,widget=forms.HiddenInput)
     months=forms.MultipleChoiceField(label='Месяцы',widget=forms.CheckboxSelectMultiple)
     def __init__(self,*args,version,user=None,**kwargs):
         super().__init__(*args,**kwargs)
         from .bulk_add import editable_months
         self.works=ProjectWork.objects.filter(company=version.company,section__construction_object=version.construction_object,merged_source__isnull=True)
         self.fields['selection'].choices=choices(self.works,user=user)
+        self.fields['branch_selections'].choices=self.fields['selection'].choices
         self.fields['selection'].widget.attrs.update({'class':'form-select'})
         from .plan_workbench import catalogue_options
         self.catalogue_options=catalogue_options(self.works,self.fields['selection'].choices)
@@ -41,12 +44,15 @@ class BranchForm(forms.Form):
 
 class ScheduleBranchForm(forms.Form):
     selection=forms.ChoiceField(label='Добавить объект, комплекс или работу')
+    branch_selections=forms.MultipleChoiceField(required=False,widget=forms.MultipleHiddenInput)
+    object_customized=forms.BooleanField(required=False,widget=forms.HiddenInput)
     def __init__(self,*args,schedule,user=None,**kwargs):
         super().__init__(*args,**kwargs)
         from .estimate_catalog import alternatives
         from .plan_workbench import catalogue_options
         works=alternatives(schedule)
         self.fields['selection'].choices=choices(works,include_construction_object=True,user=user)
+        self.fields['branch_selections'].choices=self.fields['selection'].choices
         self.fields['selection'].widget.attrs.update({'class':'form-select'})
         self.catalogue_options=catalogue_options(works,self.fields['selection'].choices)
         self.quick_catalogue=quick_catalogue(user,schedule.construction_object) if user else {}
@@ -66,7 +72,7 @@ def add_branch(request,pk):
     form=BranchForm(request.POST,version=version,user=request.user)
     try:
         if not form.is_valid():raise ValidationError('Выберите доступную позицию и месяцы.')
-        branch=resolve(form.works,form.cleaned_data['selection'],user=request.user)
+        branch=resolve_checked(form.works,form.cleaned_data['selection'],form.cleaned_data['branch_selections'],form.cleaned_data['object_customized'],user=request.user)
         from datetime import date
         with transaction.atomic():
             for work,selected in branch:

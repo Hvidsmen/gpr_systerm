@@ -129,8 +129,15 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
   async function save(){await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('[data-plan-action-header] button[form=allocation-editor][value=save]').click()]);}
   await save();assert.equal(await field(c.a).inputValue(),'42');assert.equal(await page.locator('[data-plan-save-status]').innerText(),'Сохранено');
   await page.getByRole('button',{name:'Параметры',exact:true}).first().click();assert(await page.locator('[data-plan-settings-dialog]').isVisible());await page.locator('[data-plan-apply-settings]').click();assert.equal(await page.locator('[data-plan-save-status]').innerText(),'Сохранено');
+  await page.locator('[data-open-branch=object]:visible').click();
+  let branch=page.locator('#planning-branch-picker');await branch.locator('select[name=selection]').selectOption('object:'+c.facility);
+  assert(await branch.locator('[data-branch-composition]').isVisible());
+  assert.equal(await branch.locator('[name=branch_selections]').count(),2);assert.equal(await branch.locator('[name=branch_selections]:checked').count(),2);
+  await branch.locator('[name=branch_selections][value="item:'+c.a+'"]').uncheck();
+  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),branch.locator('[data-submit-branch]').click()]);
+  assert.equal(await field(c.a).inputValue(),'42');assert.equal(await field(c.b).inputValue(),'0');
   await page.locator('[data-open-branch=work]:visible').click();
-  const branch=page.locator('#planning-branch-picker');await branch.locator('[data-branch-search]').fill('Оборудование');
+  branch=page.locator('#planning-branch-picker');await branch.locator('[data-branch-search]').fill('Оборудование');
   assert.equal(await branch.locator('[data-branch-object-filter] .search-select-button,[data-branch-package-filter] .search-select-button,select[name=selection] + .search-select-shell .search-select-button').count(),3,'Object, package and work filters must be searchable');
   await branch.locator('select[name=selection] + .search-select-shell .search-select-button').click();
   const branchPopup=branch.locator('.search-select-popup:not([hidden])');await branchPopup.locator('.search-select-search').fill('Оборудование');

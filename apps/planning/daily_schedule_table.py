@@ -61,7 +61,7 @@ def save_table(user,schedule,changes):
 def add_entry(user,schedule,data):
     schedule=locked(user,schedule);kind=data['kind']
     if kind=='work' and data.get('selection'):
-        return add_work_branch(user,schedule,data['selection'])
+        return add_work_branch(user,schedule,data['selection'],branches=data.get('branch_selections'),customized=data.get('object_customized',False))
     from .workspace_services import specification
     from .estimate_catalog import alternatives,local_work
     metadata={};original=[]
@@ -119,16 +119,16 @@ def add_entry(user,schedule,data):
 
 
 @transaction.atomic
-def add_work_branch(user,schedule,selection,*,selected_items=None):
+def add_work_branch(user,schedule,selection,*,selected_items=None,branches=None,customized=False):
     from .estimate_catalog import alternatives,local_work
     from .workspace_services import specification
-    from .work_selection import resolve
+    from .work_selection import resolve_checked
     from .models import DailyScheduleEntry
     from copy import deepcopy
     require_roles(user,PLAN_ROLES)
     schedule=locked(user,schedule)
     result=[]
-    for work,selected in resolve(alternatives(schedule),selection,user=user):
+    for work,selected in resolve_checked(alternatives(schedule),selection,branches,customized,user=user):
         if selected_items is not None:
             if not set(selected_items)<=set(work.items.values_list('pk',flat=True)):raise ValidationError('Состав работы общего ГПР изменён. Проверьте справочник.')
             selected=list(selected_items)

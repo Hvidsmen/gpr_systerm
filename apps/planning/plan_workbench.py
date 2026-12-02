@@ -23,16 +23,19 @@ def decimal(value):
 
 def catalogue_options(works,choices):
     parents={w.pk:w for w in works.select_related('complex_object')}
-    item_parents={i.pk:w.pk for w in works.prefetch_related('items') for i in w.items.all()}
+    items={i.pk:(w,i) for w in works.prefetch_related('items') for i in w.items.all()}
     result=[]
     for _,group in choices:
         if not isinstance(group,(list,tuple)):continue
         for token,label in group:
             kind,pk=token.split(':');pk=int(pk)
-            work=parents.get(pk) if kind=='package' else parents.get(item_parents.get(pk)) if kind=='item' else None
+            work=parents.get(pk) if kind=='package' else items.get(pk,(None,None))[0] if kind=='item' else None
+            item=items.get(pk,(None,None))[1] if kind=='item' else None
             level='object' if kind=='object' else 'package' if kind=='package' and work.kind=='COMPOSITE' else 'work'
             result.append({'value':token,'label':label,'level':level,'object_id':str(pk) if kind=='object' else str(work.complex_object_id or '') if work else '',
-                'package_id':str(work.pk) if work and work.kind=='COMPOSITE' else ''})
+                'package_id':str(work.pk) if work and work.kind=='COMPOSITE' else '',
+                'name':item.name if item else work.name if work else label,'work_kind':work.kind if work else '',
+                'parent_id':str(item.parent_id or '') if item else ''})
     return result
 
 

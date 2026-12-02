@@ -7,6 +7,8 @@ from .models import ResourceMonthAllocation
 class AddEntryForm(forms.Form):
     kind=forms.ChoiceField(label='Раздел',choices=[('work','Работы'),('labor','Должность'),('equipment','Техника'),('fuel','ГСМ')])
     selection=forms.ChoiceField(label='Объект / комплекс / работа',required=False)
+    branch_selections=forms.MultipleChoiceField(required=False,widget=forms.MultipleHiddenInput)
+    object_customized=forms.BooleanField(required=False,widget=forms.HiddenInput)
     work=forms.ModelChoiceField(label='Работа',queryset=ProjectWork.objects.none(),required=False)
     brigade=forms.ModelChoiceField(label='Должность',queryset=Brigade.objects.none(),required=False)
     equipment=forms.ModelChoiceField(label='Техника для планирования',queryset=EquipmentType.objects.none(),required=False)
@@ -23,6 +25,7 @@ class AddEntryForm(forms.Form):
         self.fields['work'].queryset=planning_works(alternatives(schedule),user,whole=True)
         from .work_selection import choices
         self.fields['selection'].choices=choices(alternatives(schedule),include_construction_object=True,user=user)
+        self.fields['branch_selections'].choices=self.fields['selection'].choices
         from .subobject_smg import parent_reference
         from .models import DailySchedule
         if isinstance(schedule,DailySchedule) and parent_reference(schedule):self.fields['selection'].label='Работа · каталог субобъекта и общего ГПР'

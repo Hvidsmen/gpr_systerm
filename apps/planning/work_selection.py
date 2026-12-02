@@ -56,6 +56,34 @@ def resolve(works,selection,*,user=None):
     raise ValidationError('Позиция не относится к доступному строительному объекту.')
 
 
+def resolve_checked(works,selection,branches=None,customized=False,*,user=None):
+    """Resolve an object and, when requested, only its checked packages/items."""
+    if not customized:return resolve(works,selection,user=user)
+    try:kind,raw=selection.split(':');object_id=int(raw)
+    except (AttributeError,ValueError):raise ValidationError('Выберите комплексный объект.')
+    if kind!='object':raise ValidationError('Выбор состава применяется только к комплексному объекту.')
+    if not branches:raise ValidationError('Отметьте хотя бы один комплекс или работу для добавления.')
+    merged={}
+    for token in branches:
+        if str(token).startswith('object:'):raise ValidationError('В составе объекта выберите комплексы или работы.')
+        for work,selected in resolve(works,token,user=user):
+            if work.complex_object_id!=object_id:raise ValidationError('Выбранная работа не относится к комплексному объекту.')
+            current=merged.get(work.pk)
+            if current is None:
+                merged[work.pk]=[work,None if not selected else set(selected)]
+            elif current[1] is not None:
+                if not selected:current[1]=None
+                else:current[1].update(selected)
+    result=[]
+    for work,selected in merged.values():
+        if selected is None:result.append((work,[]));continue
+        allowed=set(allowed_item_ids(work,user))
+        all_items=set(work.items.values_list('pk',flat=True))
+        result.append((work,[] if allowed==all_items and selected>=allowed else sorted(selected)))
+    if not result:raise ValidationError('В выбранном объекте нет отмеченных доступных работ.')
+    return result
+
+
 def select_spec(spec,selected):
     if not selected or spec['kind']!='COMPOSITE':return spec
     result=deepcopy(spec)

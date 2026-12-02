@@ -5,6 +5,7 @@ from django.urls import reverse
 from apps.accounts.models import User,Role,Company
 from apps.resources.models import Employee,EquipmentCrewPosition
 from apps.resources.position_catalog import position_for
+from apps.works.models import ComplexObject
 from . import test_workspace as fixtures,monthly_grid
 from .models import WorkMonthAllocation,ResourceMonthAllocation,GlobalPlanVersion
 from .workspace_services import WorkspaceService
@@ -79,6 +80,14 @@ class MonthlyGridTests(TestCase):
         response=self.client.post(self.url,{'action':'add_work','selection':'package:'+str(self.simple.pk),'months':[str(JAN),str(FEB)]})
         self.assertEqual(response.status_code,302,response.content);self.simple_row.refresh_from_db();self.assertEqual(self.simple_row.quantity,5)
         self.assertTrue(self.version.work_allocations.filter(work=self.simple,month=FEB,quantity=0).exists())
+    def test_adding_checked_object_scope_to_grid_uses_only_selected_work(self):
+        facility=ComplexObject.objects.create(company=self.company,construction_object=self.obj,section=self.composite.section,name='УЗА 44')
+        self.composite.complex_object=facility;self.composite.save(update_fields=['complex_object'])
+        response=self.client.post(self.url,{'action':'add_work','selection':f'object:{facility.pk}','object_customized':'1',
+            'branch_selections':[f'item:{self.b.pk}'],'months':[str(FEB)]})
+        self.assertEqual(response.status_code,302,response.content)
+        row=self.version.work_allocations.get(work=self.composite,month=FEB)
+        self.assertEqual(row.selected_item_ids,[self.b.pk])
     def test_equipment_count_recalculates_monthly_crew(self):
         EquipmentCrewPosition.objects.create(company=self.company,equipment_type=self.equipment,position=self.position,count=2)
         machine=ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=0)
