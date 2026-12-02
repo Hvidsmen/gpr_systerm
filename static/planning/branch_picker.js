@@ -9,6 +9,7 @@
   const objectFilter = dialog.querySelector('[data-branch-object]');
   const packageFilter = dialog.querySelector('[data-branch-package]');
   let currentLevel = 'object';
+  let openQuickPanel = null;
   const copy = {
     object: ['Добавить комплексный объект', 'Комплексный объект', 'Комплексный объект добавляется со всеми своими комплексами и работами.'],
     package: ['Добавить комплексную работу', 'Комплексная работа', 'Комплексная работа добавляется со всеми своими работами в составе своего комплексного объекта. Соседние комплексы не добавляются.'],
@@ -40,9 +41,9 @@
   objectFilter.addEventListener('change', () => {rebuildPackages(); refresh();});
   packageFilter.addEventListener('change', refresh);
   search.addEventListener('input', refresh);
-  document.querySelectorAll('[data-open-branch]').forEach(button => button.addEventListener('click', () => {
+  function openPicker(level, quickKind = '') {
     if(window.planWorkbench&&!window.planWorkbench.canLeave())return;
-    currentLevel = button.dataset.openBranch;
+    currentLevel = level;
     const levelField=dialog.querySelector('[name=branch_level]');if(levelField)levelField.value=currentLevel;
     dialog.querySelector('#branch-picker-title').textContent = copy[currentLevel][0];
     dialog.querySelector('[data-branch-label]').textContent = copy[currentLevel][1];
@@ -60,7 +61,13 @@
     select.required = true;
     refresh();
     dialog.showModal();
-    search.focus();
+    if (quickKind && openQuickPanel) openQuickPanel(quickKind, '');
+    else search.focus();
+  }
+  document.querySelectorAll('[data-open-branch]').forEach(button => button.addEventListener('click', () => openPicker(button.dataset.openBranch)));
+  document.querySelectorAll('[data-open-quick-work]').forEach(button => button.addEventListener('click', () => {
+    const kind=button.dataset.openQuickWork;
+    openPicker(kind==='object'?'object':kind==='composite'?'package':'work',kind);
   }));
   const quick = dialog.querySelector('[data-branch-quick-create]');
   if (quick) {
@@ -89,6 +96,7 @@
       save.textContent=saveLabel();
       quick.scrollIntoView({block:'nearest'});name.focus();
     }
+    openQuickPanel=openQuick;
     function closeQuick() {quick.hidden=true;showErrors([]);showStatus('');}
     dialog.querySelectorAll('[data-branch-quick-open]').forEach(button => button.addEventListener('click', () => openQuick(button.dataset.branchQuickOpen)));
     quick.querySelectorAll('[data-branch-quick-cancel]').forEach(button => button.addEventListener('click', closeQuick));

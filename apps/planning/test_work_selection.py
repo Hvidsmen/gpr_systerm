@@ -50,6 +50,9 @@ class BranchSelectionTests(TestCase):
         self.assertIn('Создать обычную работу',html)
         self.assertIn('Создать комплексный объект',html)
         self.assertIn('Создать комплексную работу',html)
+        self.assertIn('data-open-quick-work="simple"',html)
+        self.assertIn('data-open-quick-work="object"',html)
+        self.assertIn('data-open-quick-work="composite"',html)
         self.assertIn(reverse('planning:quick_work_create'),html)
 
     def test_single_item_adds_only_its_parents_and_survives_snapshot(self):
