@@ -29,8 +29,11 @@ from .recruitment_employment import (REVIEW_KEY,employment_confirmed,link_candid
 FUNNEL_GROUPS=[
     ('work','В работе',{'NEW','SCREENING','HR_INTERVIEW','MANAGER_APPROVAL','SECURITY_CHECK','MEDICAL_DOCUMENTS','PASS_PROCESSING'}),
     ('security','На СБ',{'SECURITY_CHECK'}),
+    ('security_rejected','Не согласован СБ',{'SECURITY_REJECTED'}),
     ('medical','На МК',{'MEDICAL_DOCUMENTS'}),
+    ('medical_rejected','Не прошёл МК (по состоянию здоровья)',{'MEDICAL_REJECTED'}),
     ('pass','На пропуске',{'PASS_PROCESSING'}),
+    ('pass_rejected','Отказ в пропуске',{'PASS_REJECTED'}),
     ('selected','Магазин',{'SELECTED','READY'}),
     ('reserve','Резерв',{'RESERVE'}),
     ('ready','Готов к заезду',{'READY'}),

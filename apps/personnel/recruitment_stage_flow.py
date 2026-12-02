@@ -29,7 +29,10 @@ STEP_CONFIRMATIONS={
         ('pass_ready','pass_ready_on','готовый пропуск'),
     ),
 }
-MANUAL_EXIT_STAGES={'RESERVE','REJECTED','WITHDRAWN','NOT_REQUIRED','NO_SHOW','BLACKLIST'}
+MANUAL_EXIT_STAGES={
+    'RESERVE','REJECTED','WITHDRAWN','NOT_REQUIRED','NO_SHOW','BLACKLIST',
+    'SECURITY_REJECTED','MEDICAL_REJECTED','PASS_REJECTED',
+}
 
 
 def stage_from_confirmation_values(manager,security,medical,pass_documents,pass_ready):

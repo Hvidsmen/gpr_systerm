@@ -1552,9 +1552,12 @@ class RecruitmentTests(TestCase):
         from .models import TalentPoolCandidate
         labels=dict(TalentPoolCandidate._meta.get_field('stage').choices)
         self.assertEqual({code:labels[code] for code in ('EMPLOYED','DISMISSED','MEDICAL_DOCUMENTS','SECURITY_CHECK',
-            'PASS_PROCESSING','READY','BLACKLIST')},{
+            'PASS_PROCESSING','READY','BLACKLIST','SECURITY_REJECTED','MEDICAL_REJECTED','PASS_REJECTED')},{
             'EMPLOYED':'Трудоустроен','DISMISSED':'Уволен','MEDICAL_DOCUMENTS':'На МК','SECURITY_CHECK':'На СБ',
-            'PASS_PROCESSING':'На пропуске','READY':'Готов к заезду','BLACKLIST':'Черный список'})
+            'PASS_PROCESSING':'На пропуске','READY':'Готов к заезду','BLACKLIST':'Черный список',
+            'SECURITY_REJECTED':'Не согласован СБ',
+            'MEDICAL_REJECTED':'Не прошёл МК (по состоянию здоровья)',
+            'PASS_REJECTED':'Отказ в пропуске'})
         pool=TalentPoolCandidate.objects.create(company=self.company,full_name='Кандидат Черного списка',stage='SELECTED',
             position=self.position,construction_object=self.obj,created_by=self.recruiter)
         self.client.force_login(self.recruiter)
@@ -1563,13 +1566,25 @@ class RecruitmentTests(TestCase):
         self.assertEqual(response.status_code,200)
         pool.refresh_from_db();self.assertEqual(pool.stage,'BLACKLIST');self.assertFalse(pool.is_active)
         self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=pool,to_stage='BLACKLIST').exists())
+        for number,(source,target) in enumerate((('SECURITY_CHECK','SECURITY_REJECTED'),
+                ('MEDICAL_DOCUMENTS','MEDICAL_REJECTED'),('PASS_PROCESSING','PASS_REJECTED')),1):
+            candidate=TalentPoolCandidate.objects.create(company=self.company,full_name=f'Отказ этапа {number}',stage=source,
+                position=self.position,construction_object=self.obj,created_by=self.recruiter)
+            rejected=self.client.post(reverse('personnel:recruitment_candidate_stage',args=[candidate.pk]),
+                {'stage':target,'note':'Отрицательный результат проверки'})
+            self.assertEqual(rejected.status_code,200)
+            candidate.refresh_from_db();self.assertEqual(candidate.stage,target);self.assertFalse(candidate.is_active)
+            self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=candidate,to_stage=target).exists())
 
     def test_requested_bank_stages_have_separate_funnel_cards_and_filters(self):
         from .models import TalentPoolCandidate
         stages={
             'security':('SECURITY_CHECK','На СБ'),
+            'security_rejected':('SECURITY_REJECTED','Не согласован СБ'),
             'medical':('MEDICAL_DOCUMENTS','На МК'),
+            'medical_rejected':('MEDICAL_REJECTED','Не прошёл МК (по состоянию здоровья)'),
             'pass':('PASS_PROCESSING','На пропуске'),
+            'pass_rejected':('PASS_REJECTED','Отказ в пропуске'),
             'ready':('READY','Готов к заезду'),
             'employed':('EMPLOYED','Трудоустроены'),
             'dismissed':('DISMISSED','Уволены'),
