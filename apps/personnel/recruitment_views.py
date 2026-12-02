@@ -590,7 +590,7 @@ def pool_edit(request,pk=None):
 @login_required
 @require_http_methods(['GET','POST'])
 def reserve_create(request):
-    """Create a deliberately small candidate card directly on the reserve stage."""
+    """Create a candidate card directly on the reserve stage."""
     require_roles(request.user,service.RECRUIT)
     form=ReserveCandidateForm(request.POST if request.method=='POST' else None,
         company=request.user.company,user=request.user)
@@ -605,16 +605,17 @@ def reserve_create(request):
             position_name=data['position_name'];matches=list(Position.objects.filter(
                 company=request.user.company,name__iexact=position_name)[:2]) if position_name else []
             position=matches[0] if len(matches)==1 else None
-            started_on=timezone.localdate()
+            started_on=data['started_on'] or timezone.localdate();responsible=data['responsible_hr']
             source={'origin':'manual_reserve','source_sheet':'Ручной резерв','funnel_stage':'RESERVE',
                 'full_name':data['full_name'],'phone':data['phone'],'position':position_name,
+                'notes':data['notes'],'responsible_hr':responsible.name if responsible else '',
                 'reserve_started_on':started_on.isoformat()}
             source['funnel_sources']=[{'sheet':'Ручной резерв','row':0,'stage':'RESERVE','stage_label':'Резерв',
                 'event_date':started_on.isoformat(),'position':position_name,'construction_site':'','phone':data['phone'],
-                'details':'','data':dict(source)}]
+                'details':data['notes'],'data':dict(source)}]
             with transaction.atomic():
                 row=TalentPoolCandidate.objects.create(company=request.user.company,full_name=data['full_name'],phone=data['phone'],
-                    position=position,stage='RESERVE',is_active=True,
+                    notes=data['notes'],position=position,responsible_hr=responsible,stage='RESERVE',is_active=True,
                     source_data=source,created_by=request.user)
                 TalentPoolStageEvent.objects.create(company=request.user.company,candidate=row,from_stage='RESERVE',
                     to_stage='RESERVE',actor=request.user,note='Создана быстрая запись в кадровом резерве.')

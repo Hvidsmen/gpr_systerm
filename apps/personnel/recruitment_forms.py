@@ -254,13 +254,6 @@ class TalentPoolForm(forms.ModelForm):
             'security_approved','security_approved_on','skzi_until','medical_exam_passed','medical_exam_on',
             'pass_documents_sent','pass_documents_sent_on','pass_ready','pass_ready_on',
             'responsible_hr','notes'])
-        if self.instance.stage=='RESERVE':
-            # Кадровый резерв — быстрая карточка. Остальные сведения остаются
-            # в модели и снова становятся доступны после перевода в работу.
-            reserve_fields={'full_name','phone','position'}
-            for field_name in tuple(self.fields):
-                if field_name not in reserve_fields:self.fields.pop(field_name)
-            self.order_fields(['full_name','phone','position'])
     def save(self,commit=True):
         instance=super().save(commit=False);source=dict(instance.source_data or {})
         new_city=self.cleaned_data.get('new_base_city','')
@@ -334,8 +327,18 @@ class ReserveCandidateForm(forms.Form):
     full_name=forms.CharField(label='ФИО',max_length=250)
     phone=forms.CharField(label='Телефон',max_length=100,required=False)
     position_name=forms.CharField(label='Профессия / должность',max_length=250,required=False)
+    notes=forms.CharField(label='Примечание',required=False,widget=forms.Textarea(attrs={'rows':3}))
+    responsible_hr=forms.ModelChoiceField(label='Рекрутер',required=False,queryset=RecruitmentSpecialist.objects.none(),
+        empty_label='Не назначен')
+    started_on=forms.DateField(label='Дата добавления в резерв',required=False,
+        widget=forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}))
     def __init__(self,*args,company,user,**kwargs):
         super().__init__(*args,**kwargs)
+        specialists=RecruitmentSpecialist.objects.filter(company=company,is_active=True).order_by('name','pk')
+        self.fields['responsible_hr'].queryset=specialists
+        linked=specialists.filter(user=user).first()
+        if linked:self.initial.setdefault('responsible_hr',linked.pk)
+        self.initial.setdefault('started_on',timezone.localdate())
     def clean_full_name(self):return ' '.join((self.cleaned_data.get('full_name') or '').split())
     def clean_phone(self):return ' '.join((self.cleaned_data.get('phone') or '').split())
     def clean_position_name(self):return ' '.join((self.cleaned_data.get('position_name') or '').split())

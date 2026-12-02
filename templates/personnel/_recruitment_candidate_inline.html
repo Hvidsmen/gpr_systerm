@@ -7,13 +7,6 @@
 </div>
 {% if form.non_field_errors %}<div class="app-form-errors candidate-inline-errors" role="alert">{{ form.non_field_errors }}</div>{% endif %}
 <div class="candidate-inline-compact-grid">
-  {% if row.stage == 'RESERVE' %}
-  <div class="candidate-inline-form-row candidate-inline-form-row-primary candidate-reserve-fields" aria-label="Данные кадрового резерва">
-    {% include 'personnel/_recruitment_inline_field.html' with field=form.full_name span='candidate-span-4' %}
-    {% include 'personnel/_recruitment_inline_field.html' with field=form.phone span='candidate-span-4' %}
-    {% include 'personnel/_recruitment_inline_field.html' with field=form.position span='candidate-span-4' %}
-  </div>
-  {% else %}
   <div class="candidate-inline-form-row candidate-inline-form-row-primary" aria-label="Основные данные кандидата">
     <div class="candidate-compact-field candidate-span-2{% if form.full_name.errors or form.base_documents.errors %} app-field-invalid{% endif %}"><span class="candidate-compact-label candidate-compact-label-with-attachment"><label for="{{ form.full_name.id_for_label }}">{{ form.full_name.label }} <span class="app-required" aria-hidden="true">*</span></label>{% include 'personnel/_recruitment_attachment.html' with field=form.base_documents documents=base_documents %}</span>{{ form.full_name }}{% if form.full_name.errors %}<div class="app-form-errors" role="alert">{{ form.full_name.errors }}</div>{% endif %}{% include 'personnel/_recruitment_attachment_files.html' with field=form.base_documents documents=base_documents %}</div>
     {% include 'personnel/_recruitment_inline_field.html' with field=form.stage span='candidate-span-2' %}
@@ -47,7 +40,6 @@
     <div class="candidate-compact-field candidate-span-2{% if form.pass_ready.errors or form.pass_ready_on.errors %} app-field-invalid{% endif %}"><span class="candidate-compact-label">Пропуск сделан</span><div class="candidate-compact-check-date"><span>{{ form.pass_ready }} <label for="{{ form.pass_ready.id_for_label }}">Да</label></span>{{ form.pass_ready_on }}</div>{% if form.pass_ready.errors %}<div class="app-form-errors" role="alert">{{ form.pass_ready.errors }}</div>{% endif %}{% if form.pass_ready_on.errors %}<div class="app-form-errors" role="alert">{{ form.pass_ready_on.errors }}</div>{% endif %}</div>
     {% include 'personnel/_recruitment_inline_field.html' with field=form.notes span='candidate-span-3' %}
   </div>
-  {% endif %}
 </div>
 {% if not can_edit %}<p class="small text-muted mb-0">Для изменения карточки нужна роль подбора персонала.</p>{% endif %}
 </form>
