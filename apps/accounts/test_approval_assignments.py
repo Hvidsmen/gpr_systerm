@@ -97,6 +97,32 @@ class ApprovalAssignmentTests(TestCase):
             self.assertEqual(rule.resource_kind,'labor');self.assertTrue(rule.can_add);self.assertTrue(rule.can_edit)
             self.assertEqual(list(rule.users.all()),[rmm])
 
+    def test_admin_matrix_combines_groups_into_one_role_row_and_edits_them_together(self):
+        from apps.resources.models import BrigadeGroup
+        first=BrigadeGroup.objects.create(company=self.company,name='Водители спецтехники')
+        second=BrigadeGroup.objects.create(company=self.company,name='Водительский состав')
+        rules=[PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='labor',group=group,can_add=True,can_edit=True,can_delete=True)
+            for group in (first,second)]
+        ungrouped=PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='labor',ungrouped_only=True,can_add=True,can_edit=True,can_delete=True)
+        self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
+        page=self.client.get(url)
+        bundle=next(row for matrix in page.context['formation_matrices'] if matrix['code']=='GPR'
+            for row in matrix['rules'] if row['role_code']=='TECH_HEAD' and row['resource_kind']=='labor')
+        self.assertEqual(len(bundle['rules']),3);self.assertTrue(bundle['ungrouped'])
+        self.assertContains(page,'Без группы')
+        response=self.client.post(url,{'action':'save_formation_rule',
+            'rule_ids':','.join(str(rule.pk) for rule in [*rules,ungrouped]),
+            'formation_groups_submitted':'1','formation_groups':[str(first.pk),'__ungrouped__'],
+            'can_add':'on','reason':'Уточнили группы технической службы'})
+        self.assertRedirects(response,url)
+        saved=PlanFormationRule.objects.filter(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='labor')
+        self.assertEqual(saved.count(),2)
+        self.assertEqual(set(saved.values_list('group_id','ungrouped_only')),{(first.pk,False),(None,True)})
+        self.assertTrue(all(rule.can_add and not rule.can_edit and not rule.can_delete for rule in saved))
+
     def test_portal_role_change_synchronizes_open_gpr_and_smg_routes(self):
         with patch('apps.accounts.approval_assignments.sync_active') as sync:
             with self.captureOnCommitCallbacks(execute=True):

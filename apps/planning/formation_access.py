@@ -60,9 +60,11 @@ def can_edit_resource(user,owner,kind,brigade=None,action='edit'):
         if not resource_editor_allowed(user,owner):return False
     if not _configured(owner,role):return _legacy_allowed(user,owner,kind,brigade)
     rules=_rules(user,owner,kind,action)
-    if kind!='labor':return rules.filter(group__isnull=True).exists()
+    if kind!='labor':return rules.filter(group__isnull=True,ungrouped_only=False).exists()
     group_id=getattr(brigade,'group_id',None)
-    return rules.filter(Q(group__isnull=True)|Q(group_id=group_id)).exists() if group_id else rules.filter(group__isnull=True).exists()
+    if group_id:
+        return rules.filter(Q(group__isnull=True,ungrouped_only=False)|Q(group_id=group_id)).exists()
+    return rules.filter(group__isnull=True).exists()
 
 
 def can_edit_kind(user,owner,kind,action='edit'):
@@ -90,8 +92,10 @@ def allowed_group_ids(user,owner=None,action='edit'):
         if role_code(user) in {'MANAGER','SITE_CHIEF'}:return None
         return _legacy_group_ids(user)
     rules=_rules(user,owner,'labor',action)
-    if rules.filter(group__isnull=True).exists():return None
-    return set(rules.exclude(group__isnull=True).values_list('group_id',flat=True))
+    if rules.filter(group__isnull=True,ungrouped_only=False).exists():return None
+    groups=set(rules.exclude(group__isnull=True).values_list('group_id',flat=True))
+    if rules.filter(ungrouped_only=True).exists():groups.add(None)
+    return groups
 
 
 def entry_brigade(entry):
@@ -116,5 +120,9 @@ def configure_add_form(form,user,owner):
     form.fields['kind'].choices=[choice for choice in form.fields['kind'].choices if choice[0] in kinds]
     if 'brigade' in form.fields and 'labor' in kinds:
         groups=allowed_group_ids(user,owner,'add')
-        if groups is not None:form.fields['brigade'].queryset=form.fields['brigade'].queryset.filter(group_id__in=groups)
+        if groups is not None:
+            grouped={group_id for group_id in groups if group_id is not None}
+            scope=Q(group_id__in=grouped)
+            if None in groups:scope|=Q(group__isnull=True)
+            form.fields['brigade'].queryset=form.fields['brigade'].queryset.filter(scope)
     return form

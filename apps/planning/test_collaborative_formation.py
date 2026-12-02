@@ -152,6 +152,26 @@ class CollaborativeFormationTests(TestCase):
             resource_kind='labor',group=first,can_add=True,can_edit=True,can_delete=False)
         self.assertTrue(can_edit_resource(rmm,schedule,'labor',allowed,'add'))
 
+    def test_matrix_explicitly_allows_positions_without_a_group(self):
+        from .formation_access import allowed_group_ids,can_edit_resource
+
+        allowed_group=BrigadeGroup.objects.create(company=self.company,name='Технические должности')
+        denied_group=BrigadeGroup.objects.create(company=self.company,name='Прочие должности')
+        grouped=Brigade.objects.create(company=self.company,name='Механик',group=allowed_group)
+        ungrouped=Brigade.objects.create(company=self.company,name='Новая должность без группы')
+        denied=Brigade.objects.create(company=self.company,name='Монтажник',group=denied_group)
+        tech=User.objects.create_user(username='ungrouped-tech',company=self.company,
+            role=Role.objects.get(code='TECH_HEAD'))
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='labor',group=allowed_group,can_add=True,can_edit=True,can_delete=False)
+        self.assertFalse(can_edit_resource(tech,self.version,'labor',ungrouped,'add'))
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='labor',ungrouped_only=True,can_add=True,can_edit=True,can_delete=False)
+        self.assertTrue(can_edit_resource(tech,self.version,'labor',grouped,'add'))
+        self.assertTrue(can_edit_resource(tech,self.version,'labor',ungrouped,'add'))
+        self.assertFalse(can_edit_resource(tech,self.version,'labor',denied,'add'))
+        self.assertEqual(allowed_group_ids(tech,self.version,'add'),{allowed_group.pk,None})
+
     def test_smg_submission_is_also_controlled_by_planner(self):
         from .independent_smg import create
         from .daily_schedule_table import add_entry

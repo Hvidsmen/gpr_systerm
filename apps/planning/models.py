@@ -1584,6 +1584,7 @@ class PlanFormationRule(BaseCompanyModel):
     resource_kind=models.CharField('Раздел плана',max_length=20,choices=RESOURCE_CHOICES)
     group=models.ForeignKey('resources.BrigadeGroup',null=True,blank=True,on_delete=models.CASCADE,
         related_name='plan_formation_rules',verbose_name='Группа должностей')
+    ungrouped_only=models.BooleanField('Должности без группы',default=False)
     construction_object=models.ForeignKey('projects.ConstructionObject',null=True,blank=True,
         on_delete=models.CASCADE,related_name='plan_formation_rules',verbose_name='Строительный объект')
     users=models.ManyToManyField('accounts.User',blank=True,related_name='plan_formation_rules',
@@ -1604,17 +1605,19 @@ class PlanFormationRule(BaseCompanyModel):
             raise ValidationError('Группа должностей другой компании.')
         if self.construction_object_id and self.construction_object.company_id!=self.company_id:
             raise ValidationError('Строительный объект другой компании.')
-        if self.resource_kind!='labor' and self.group_id:
+        if self.group_id and self.ungrouped_only:
+            raise ValidationError('Нельзя одновременно выбрать группу должностей и область «Без группы».')
+        if self.resource_kind!='labor' and (self.group_id or self.ungrouped_only):
             raise ValidationError('Группа должностей применяется только к разделу «Люди / должности».')
         if self.role_code=='RMM_SERVICE' and self.resource_kind!='labor':
             raise ValidationError('Службе РММ можно разрешить только раздел «Люди / должности».')
-        if self.role_code=='RMM_SERVICE' and not self.group_id:
-            raise ValidationError('Для службы РММ выберите конкретную группу должностей.')
+        if self.role_code=='RMM_SERVICE' and not (self.group_id or self.ungrouped_only):
+            raise ValidationError('Для службы РММ выберите конкретную группу должностей или область «Без группы».')
         if not any((self.can_add,self.can_edit,self.can_delete)):
             raise ValidationError('Разрешите хотя бы одно действие.')
 
     def __str__(self):
-        scope=self.group.name if self.group_id else self.construction_object.name if self.construction_object_id else 'весь раздел'
+        scope='Без группы' if self.ungrouped_only else self.group.name if self.group_id else self.construction_object.name if self.construction_object_id else 'весь раздел'
         return f'{self.get_process_display()} · {self.get_role_code_display()} · {self.get_resource_kind_display()} · {scope}'
 
 from .object_plan_models import ObjectWorkPlan, ObjectWorkPlanRow
