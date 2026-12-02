@@ -1538,6 +1538,29 @@ class RecruitmentTests(TestCase):
         pool.refresh_from_db();self.assertEqual(pool.stage,'BLACKLIST');self.assertFalse(pool.is_active)
         self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=pool,to_stage='BLACKLIST').exists())
 
+    def test_requested_bank_stages_have_separate_funnel_cards_and_filters(self):
+        from .models import TalentPoolCandidate
+        stages={
+            'security':('SECURITY_CHECK','На СБ'),
+            'medical':('MEDICAL_DOCUMENTS','На МК'),
+            'pass':('PASS_PROCESSING','На пропуске'),
+            'ready':('READY','Готов к заезду'),
+            'employed':('EMPLOYED','Трудоустроены'),
+            'dismissed':('DISMISSED','Уволены'),
+            'blacklist':('BLACKLIST','Черный список'),
+        }
+        people={value:TalentPoolCandidate.objects.create(company=self.company,full_name=f'Этап {stage}',stage=stage,
+            position=self.position,construction_object=self.obj,created_by=self.recruiter)
+            for value,(stage,label) in stages.items()}
+        self.client.force_login(self.recruiter)
+        page=self.client.get(reverse('personnel:recruitment_list'))
+        cards={row['value']:row for row in page.context['funnel_groups']}
+        for value,(stage,label) in stages.items():
+            self.assertEqual(cards[value]['label'],label)
+            self.assertGreaterEqual(cards[value]['count'],1)
+            filtered=self.client.get(reverse('personnel:recruitment_list'),{'candidate_stage':value})
+            self.assertContains(filtered,people[value].full_name)
+
     def test_medical_stage_deadline_counts_working_days(self):
         from .recruitment_stage_flow import stage_status
         candidate=self.candidate(status='MEDICAL_DOCUMENTS',ready_on=None);pool=candidate.pool_candidate
