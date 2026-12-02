@@ -30,6 +30,18 @@ class MonthlyGridTests(TestCase):
         self.assertEqual(page.context['months'],[JAN,FEB,MAR]);self.assertContains(page,'data-grid-month="2026-03-01"')
         self.assertContains(page,'Показатель / ед.');self.assertContains(page,'Связи работ и ресурсов')
         self.assertContains(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])),'По месяцам · весь период')
+    def test_work_rows_show_period_totals_without_summing_resource_averages(self):
+        WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=Decimal('7.5'))
+        page=self.client.get(self.url);self.assertEqual(page.status_code,200)
+        work_section=next(section for section in page.context['sections'] if section['kind']=='work')
+        simple=next(entry for group in work_section['groups'] for entry in group['entries'] if entry['metadata']['id']==self.simple.pk)
+        self.assertEqual(simple['measures'][0]['total'],Decimal('12.5'))
+        labor_section=next(section for section in page.context['sections'] if section['kind']=='labor')
+        labor=next(entry for group in labor_section['groups'] for entry in group['entries'] if not entry.get('assignment'))
+        self.assertIsNone(labor['measures'][0]['total'])
+        self.assertContains(page,'data-grid-period-header')
+        self.assertContains(page,'data-grid-row-total')
+        self.assertContains(page,'--grid-column-count:4')
     def test_atomic_save_of_different_months_creates_only_changed_cells(self):
         response=self.send([self.patch(self.simple_row,JAN,'quantity',8),self.patch(self.simple_row,FEB,'quantity','12,5'),self.patch(self.people,MAR,'count',4)])
         self.assertEqual(response.status_code,200,response.content)

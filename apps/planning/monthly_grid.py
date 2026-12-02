@@ -89,6 +89,10 @@ def matrix(user,version):
                 elif row:value=item_values(row).get(str(item.pk),ZERO) if item else row.quantity if iswork else getattr(row,field)
                 else:value=None
                 measure['cells'].append({'month':month,'value':value,'id':row.pk if row else '', 'revision':row.updated_at.isoformat() if row else 'missing','editable':allowed})
+            # A period total is meaningful for work volumes. Resource rows use
+            # monthly averages (people/equipment) or balances, so summing them
+            # would present a misleading value in the common total column.
+            measure['total']=sum((Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None),ZERO) if iswork else None
             entry['measures'].append(measure)
         groups[kind][group].append(entry)
     for kind,title in [('work','Работы'),('labor','Должности'),('equipment','Техника'),('fuel','ГСМ')]:

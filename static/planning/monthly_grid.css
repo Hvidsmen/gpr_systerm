@@ -1,4 +1,4 @@
-.month-grid{--name-width:300px;--measure-width:240px;--value-width:108px;--grid-width:max(var(--month-grid-viewport,100%),calc(var(--name-width) + var(--measure-width) + var(--month-count)*var(--value-width)));min-width:0}
+.month-grid{--name-width:300px;--measure-width:240px;--value-width:108px;--grid-width:max(var(--month-grid-viewport,100%),calc(var(--name-width) + var(--measure-width) + var(--grid-column-count)*var(--value-width)));min-width:0}
 .month-grid-toolbar{gap:12px}.month-grid-filters{display:flex;align-items:end;flex-wrap:wrap;gap:12px}.month-grid-filters label{font-size:12px;min-width:180px}.month-grid-filters label:first-child{flex:1}
 /* The same section cards as the single-month editor, with a shared month axis. */
 .month-grid-axis{position:sticky;top:var(--month-grid-header-top,60px);z-index:1008;margin:14px 0 12px;background:#edf4fa;border:1px solid #cfdeeb;border-radius:6px;box-shadow:0 3px 8px #183b5614;overflow:hidden}
@@ -14,6 +14,7 @@
 .month-grid-table{width:var(--grid-width);min-width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}
 .month-grid-name-col{width:var(--name-width)}.month-grid-measure-col{width:var(--measure-width)}.month-grid-value-col{width:var(--value-width)}
 .month-grid-table th,.month-grid-table td{padding:8px 10px;border-right:1px solid #e0e8f0;border-bottom:1px solid #e0e8f0;vertical-align:middle;background:white;overflow-wrap:anywhere}
+.month-grid-table .month-grid-period-total,.month-grid-period-total{position:sticky;right:0;z-index:2;background:#e8f2f8;font-weight:700;border-left:2px solid #b9cfde;box-shadow:-3px 0 6px #183b5612}
 .month-grid-table td{text-align:right}.month-grid-table thead th{background:#edf4fa;color:#48667f;height:40px;white-space:nowrap;font-weight:500;text-align:center}
 .month-grid-table thead th:first-child,.month-grid-name{position:sticky;left:0;z-index:2;text-align:left}.month-grid-table thead th:nth-child(2),.month-grid-measure{position:sticky;left:var(--name-width);z-index:2;text-align:left}
 .month-grid-table thead th:first-child,.month-grid-table thead th:nth-child(2){z-index:3}
@@ -27,7 +28,7 @@
 
 .month-grid-completion{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0;font-size:11px}.month-grid-completion-value{white-space:nowrap}.month-grid [data-grid-completion-row][hidden]{display:none!important}
 
-.month-grid-scroll .month-grid-package-summary{display:grid;grid-template-columns:var(--month-grid-label-width,calc(var(--name-width) + var(--measure-width))) repeat(var(--month-count),var(--month-grid-cell-width,var(--value-width)));width:var(--grid-width);max-width:none!important;margin-left:calc(-1 * var(--grid-inset,0px));padding:0!important;position:static;list-style:none}.month-grid-package-summary::-webkit-details-marker{display:none}.month-grid-package-label{position:sticky;left:0;padding:8px 10px 8px calc(10px + var(--grid-inset,0px));background:#f6f8fa}.month-grid-package-label::before{content:'▸';margin-right:6px}details[open]>.month-grid-package-summary>.month-grid-package-label::before{content:'▾'}.month-grid-ready-value{padding:8px 10px;text-align:right;font-size:12px;border-left:1px solid #e0e8f0;font-variant-numeric:tabular-nums}
+.month-grid-scroll .month-grid-package-summary{display:grid;grid-template-columns:var(--month-grid-label-width,calc(var(--name-width) + var(--measure-width))) repeat(var(--grid-column-count),var(--month-grid-cell-width,var(--value-width)));width:var(--grid-width);max-width:none!important;margin-left:calc(-1 * var(--grid-inset,0px));padding:0!important;position:static;list-style:none}.month-grid-package-summary::-webkit-details-marker{display:none}.month-grid-package-label{position:sticky;left:0;padding:8px 10px 8px calc(10px + var(--grid-inset,0px));background:#f6f8fa}.month-grid-package-label::before{content:'▸';margin-right:6px}details[open]>.month-grid-package-summary>.month-grid-package-label::before{content:'▾'}.month-grid-ready-value{padding:8px 10px;text-align:right;font-size:12px;border-left:1px solid #e0e8f0;font-variant-numeric:tabular-nums}
 
 /* Preserve continuous ancestor guides beside aligned work rows and package totals. */
 .month-grid-scroll .month-grid-table,.month-grid-scroll .month-grid-package-summary{clip-path:inset(0 0 0 var(--grid-inset,0px))}

@@ -5,7 +5,11 @@
  const rowVisible=row=>{if(row.hidden||row.closest('tbody').hidden)return false;for(let node=row.parentElement;node&&node!==root;node=node.parentElement)if(node.hidden||node.tagName==='DETAILS'&&!node.open)return false;return true;};
  const dirty=()=>inputs.filter(input=>input.value!==input.dataset.initial),numeric=value=>Number(String(value).replace(/\s/g,'').replace(',','.'));
  function say(text,error=false){status.textContent=text;status.classList.toggle('text-danger',error);const header=document.querySelector('[data-plan-save-status]');if(header){header.textContent=text;header.dataset.state=error?'error':'saved';}}
- function changed(input){input.toggleAttribute('data-dirty',input.value!==input.dataset.initial);if(dirty().length)window.gprSaveUI?.markPlanDirty();else form.dataset.dirty='false';status.textContent=dirty().length?'Есть изменения по месяцам':'Сохранено';recalculate(input.closest('[data-grid-entry]'));resourceTotals();}
+ const periodNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:6});
+ function periodTotals(entry){
+  entry.querySelectorAll('[data-grid-measure]').forEach(row=>{const target=row.querySelector('[data-grid-row-total]'),number=target?.querySelector('[data-grid-total-number]');if(!number)return;let total=0;row.querySelectorAll('[data-column]').forEach(cell=>{const value=numeric(cell.querySelector('input')?.value??cell.querySelector('[data-grid-number]')?.textContent??cell.dataset.value);if(Number.isFinite(value))total+=value;});target.dataset.value=String(total);number.textContent=periodNumber.format(total);if(row.dataset.field==='ready'){const heading=root.querySelector('[data-grid-ready-source="'+entry.dataset.workId+'"] [data-grid-ready-total] [data-grid-total-number]');if(heading)heading.textContent=periodNumber.format(total);}});
+ }
+ function changed(input){input.toggleAttribute('data-dirty',input.value!==input.dataset.initial);if(dirty().length)window.gprSaveUI?.markPlanDirty();else form.dataset.dirty='false';status.textContent=dirty().length?'Есть изменения по месяцам':'Сохранено';const entry=input.closest('[data-grid-entry]');recalculate(entry);periodTotals(entry);resourceTotals();}
  function resourceTotals(){
   root.querySelectorAll('[data-grid-resource-group]').forEach(group=>{
    const rows=[...group.querySelectorAll('[data-grid-entry]')].filter(entry=>!entry.hidden);
@@ -49,8 +53,8 @@
   resourceTotals();
  }
  root.querySelector('[data-grid-search]').addEventListener('input',filter);root.querySelector('[data-grid-filter]').addEventListener('change',filter);
- root.querySelector('[data-grid-copy]').addEventListener('click',async()=>{const rows=[['Работа / ресурс','Показатель',...[...root.querySelectorAll('[data-grid-month]')].map(cell=>cell.innerText)]];
-  entries.filter(entry=>!entry.hidden).forEach(entry=>entry.querySelectorAll('[data-grid-measure]').forEach(row=>rows.push([entry.querySelector('.month-grid-name').childNodes[0].textContent.trim(),row.querySelector('.month-grid-measure>span').textContent.trim(),...[...row.querySelectorAll('[data-column]')].map(cell=>cell.querySelector('input')?.value??cell.innerText.trim())])));
+ root.querySelector('[data-grid-copy]').addEventListener('click',async()=>{const rows=[['Работа / ресурс','Показатель',...[...root.querySelectorAll('[data-grid-month]')].map(cell=>cell.innerText),'Итого']];
+  entries.filter(entry=>!entry.hidden).forEach(entry=>entry.querySelectorAll('[data-grid-measure]').forEach(row=>rows.push([entry.querySelector('.month-grid-name').childNodes[0].textContent.trim(),row.querySelector('.month-grid-measure>span').textContent.trim(),...[...row.querySelectorAll('[data-column]')].map(cell=>cell.querySelector('input')?.value??cell.innerText.trim()),row.querySelector('[data-grid-row-total]')?.innerText.trim()||'—'])));
   try{await navigator.clipboard.writeText(rows.map(row=>row.map(value=>value.replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n'));say('Таблица скопирована для Excel.');}catch{say('Браузер не разрешил копирование. Используйте экспорт Excel.',true);}
  });
  function canLeave(){if(dirty().length){say('Сначала сохраните изменения месяцев.',true);return false;}return true;}window.planWorkbench={canLeave,filter};
