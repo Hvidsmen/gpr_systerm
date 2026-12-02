@@ -42,6 +42,8 @@ class MonthlyGridTests(TestCase):
         self.assertContains(page,'data-grid-period-header')
         self.assertContains(page,'data-grid-row-total')
         self.assertContains(page,'--grid-column-count:4')
+        header=page.content.decode().split('data-grid-header-scroll',1)[1].split('</thead>',1)[0]
+        self.assertLess(header.index('data-grid-period-header'),header.index('Показатель / ед.'))
     def test_atomic_save_of_different_months_creates_only_changed_cells(self):
         response=self.send([self.patch(self.simple_row,JAN,'quantity',8),self.patch(self.simple_row,FEB,'quantity','12,5'),self.patch(self.people,MAR,'count',4)])
         self.assertEqual(response.status_code,200,response.content)
