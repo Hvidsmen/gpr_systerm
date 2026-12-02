@@ -438,8 +438,8 @@ def candidate_inline(request,pk):
                 TalentPoolStageEvent.objects.create(company=request.user.company,candidate=row,from_stage=previous_stage,
                     to_stage=row.stage,actor=request.user,note=form.cleaned_data.get('stage_reason','').strip())
             service.save_pool_documents(request.user,row,{
-                'BASE':form.cleaned_data['base_documents'],'MANAGER':form.cleaned_data['manager_documents'],
-                'SECURITY':form.cleaned_data['security_documents']})
+                'BASE':form.cleaned_data.get('base_documents',[]),'MANAGER':form.cleaned_data.get('manager_documents',[]),
+                'SECURITY':form.cleaned_data.get('security_documents',[])})
         saved=True;form=TalentPoolForm(company=request.user.company,user=request.user,instance=row,
             auto_id=f'id_candidate_{row.pk}_%s')
     if not can_edit:
@@ -564,14 +564,24 @@ def pool_edit(request,pk=None):
     form=TalentPoolForm(request.POST if request.method=='POST' else None,request.FILES if request.method=='POST' else None,
         company=request.user.company,user=request.user,instance=row,allow_duplicate=create_anyway)
     if request.method=='POST' and form.is_valid():
+        activate_reserve=previous_stage=='RESERVE' and request.POST.get('reserve_action')=='work'
         with transaction.atomic():
             saved=form.save()
             if previous_stage and previous_stage!=saved.stage:
                 TalentPoolStageEvent.objects.create(company=request.user.company,candidate=saved,from_stage=previous_stage,
                     to_stage=saved.stage,actor=request.user,note=form.cleaned_data.get('stage_reason','').strip())
             service.save_pool_documents(request.user,saved,{
-                'BASE':form.cleaned_data['base_documents'],'MANAGER':form.cleaned_data['manager_documents'],
-                'SECURITY':form.cleaned_data['security_documents']})
+                'BASE':form.cleaned_data.get('base_documents',[]),'MANAGER':form.cleaned_data.get('manager_documents',[]),
+                'SECURITY':form.cleaned_data.get('security_documents',[])})
+            if activate_reserve:
+                source=dict(saved.source_data or {});source['funnel_stage']='NEW'
+                saved.stage='NEW';saved.stage_started_at=timezone.now();saved.is_active=True;saved.source_data=source
+                saved.save(update_fields=['stage','stage_started_at','is_active','source_data','updated_at'])
+                TalentPoolStageEvent.objects.create(company=request.user.company,candidate=saved,from_stage='RESERVE',
+                    to_stage='NEW',actor=request.user,note='Переведён из кадрового резерва в работу.')
+        if activate_reserve:
+            messages.success(request,f'{saved.full_name} переведён из резерва в работу.')
+            return redirect('personnel:recruitment_pool_edit',pk=saved.pk)
         messages.success(request,'Кандидат сохранён в общем пуле.');return redirect('personnel:recruitment_pool')
     return render(request,'personnel/recruitment_form.html',{**context(request.user),'title':'Карточка кандидата общего пула','form':form,
         'pool_form':True,'editing_pool_candidate':row,'duplicate_candidates':form.duplicate_candidates})
@@ -595,17 +605,16 @@ def reserve_create(request):
             position_name=data['position_name'];matches=list(Position.objects.filter(
                 company=request.user.company,name__iexact=position_name)[:2]) if position_name else []
             position=matches[0] if len(matches)==1 else None
-            started_on=data['started_on'] or timezone.localdate();responsible=data['responsible_hr']
+            started_on=timezone.localdate()
             source={'origin':'manual_reserve','source_sheet':'Ручной резерв','funnel_stage':'RESERVE',
                 'full_name':data['full_name'],'phone':data['phone'],'position':position_name,
-                'notes':data['notes'],'responsible_hr':responsible.name if responsible else '',
                 'reserve_started_on':started_on.isoformat()}
             source['funnel_sources']=[{'sheet':'Ручной резерв','row':0,'stage':'RESERVE','stage_label':'Резерв',
                 'event_date':started_on.isoformat(),'position':position_name,'construction_site':'','phone':data['phone'],
-                'details':data['notes'],'data':dict(source)}]
+                'details':'','data':dict(source)}]
             with transaction.atomic():
                 row=TalentPoolCandidate.objects.create(company=request.user.company,full_name=data['full_name'],phone=data['phone'],
-                    notes=data['notes'],position=position,responsible_hr=responsible,stage='RESERVE',is_active=True,
+                    position=position,stage='RESERVE',is_active=True,
                     source_data=source,created_by=request.user)
                 TalentPoolStageEvent.objects.create(company=request.user.company,candidate=row,from_stage='RESERVE',
                     to_stage='RESERVE',actor=request.user,note='Создана быстрая запись в кадровом резерве.')

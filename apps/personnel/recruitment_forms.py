@@ -254,6 +254,13 @@ class TalentPoolForm(forms.ModelForm):
             'security_approved','security_approved_on','skzi_until','medical_exam_passed','medical_exam_on',
             'pass_documents_sent','pass_documents_sent_on','pass_ready','pass_ready_on',
             'responsible_hr','notes'])
+        if self.instance.stage=='RESERVE':
+            # Кадровый резерв — быстрая карточка. Остальные сведения остаются
+            # в модели и снова становятся доступны после перевода в работу.
+            reserve_fields={'full_name','phone','position'}
+            for field_name in tuple(self.fields):
+                if field_name not in reserve_fields:self.fields.pop(field_name)
+            self.order_fields(['full_name','phone','position'])
     def save(self,commit=True):
         instance=super().save(commit=False);source=dict(instance.source_data or {})
         new_city=self.cleaned_data.get('new_base_city','')
@@ -261,19 +268,25 @@ class TalentPoolForm(forms.ModelForm):
             instance.base_city=base_cities.find(instance.company,new_city,active=True)
             if instance.base_city is None:instance.base_city=BaseCity.objects.create(company=instance.company,name=new_city)
         for field in self.source_fields:
+            if field not in self.cleaned_data:continue
             value=self.cleaned_data.get(field)
             source[field]=value.isoformat() if hasattr(value,'isoformat') else (value or '').strip()
-        source['position']=instance.position.name if instance.position_id else source.get('position','')
-        source['construction_site']=instance.construction_object.name if instance.construction_object_id else source.get('construction_site','')
+        if 'position' in self.cleaned_data:
+            source['position']=instance.position.name if instance.position_id else ''
+        if 'construction_object' in self.cleaned_data:
+            source['construction_site']=instance.construction_object.name if instance.construction_object_id else ''
         source['base_city']=instance.base_city.name if instance.base_city_id else source.get('base_city','')
         source['readiness']=instance.ready_for_arrival_on.isoformat() if instance.ready_for_arrival else source.get('readiness','')
         source['manager_approval']=instance.manager_approved_on.isoformat() if instance.manager_approved else source.get('manager_approval','')
         source['security_approval']=instance.security_approved_on.isoformat() if instance.security_approved else source.get('security_approval','')
         source['medical_exam']=instance.medical_exam_on.isoformat() if instance.medical_exam_passed else source.get('medical_exam','')
-        source['pass_documents']=instance.pass_documents_sent_on.isoformat() if instance.pass_documents_sent else ''
-        source['pass_submitted']=source['pass_documents']
-        source['pass_received']=instance.pass_ready_on.isoformat() if instance.pass_ready else ''
-        source['responsible_hr']=instance.responsible_hr.name if instance.responsible_hr_id else ''
+        if 'pass_documents_sent' in self.cleaned_data:
+            source['pass_documents']=instance.pass_documents_sent_on.isoformat() if instance.pass_documents_sent else ''
+            source['pass_submitted']=source['pass_documents']
+        if 'pass_ready' in self.cleaned_data:
+            source['pass_received']=instance.pass_ready_on.isoformat() if instance.pass_ready else ''
+        if 'responsible_hr' in self.cleaned_data:
+            source['responsible_hr']=instance.responsible_hr.name if instance.responsible_hr_id else ''
         source['full_name']=instance.full_name;source['phone']=instance.phone;source['notes']=instance.notes
         source['funnel_stage']=instance.stage
         instance.source_data=source;instance.is_active=instance.stage not in POOL_UNAVAILABLE_STAGES
@@ -295,6 +308,7 @@ class TalentPoolForm(forms.ModelForm):
             self.add_error('new_base_city','Такой город находится в архиве. Восстановите его в справочнике базовых городов.')
         data['new_base_city']=new_city
         for flag,date_field in self.confirmation_pairs:
+            if flag not in self.fields:continue
             if self._original_confirmations.get(flag):
                 data[flag]=True
                 data[date_field]=data.get(date_field) or self._original_confirmations.get(date_field)
@@ -320,18 +334,8 @@ class ReserveCandidateForm(forms.Form):
     full_name=forms.CharField(label='ФИО',max_length=250)
     phone=forms.CharField(label='Телефон',max_length=100,required=False)
     position_name=forms.CharField(label='Профессия / должность',max_length=250,required=False)
-    notes=forms.CharField(label='Примечание',required=False,widget=forms.Textarea(attrs={'rows':3}))
-    responsible_hr=forms.ModelChoiceField(label='Рекрутер',required=False,queryset=RecruitmentSpecialist.objects.none(),
-        empty_label='Не назначен')
-    started_on=forms.DateField(label='Дата добавления в резерв',required=False,
-        widget=forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}))
     def __init__(self,*args,company,user,**kwargs):
         super().__init__(*args,**kwargs)
-        specialists=RecruitmentSpecialist.objects.filter(company=company,is_active=True).order_by('name','pk')
-        self.fields['responsible_hr'].queryset=specialists
-        linked=specialists.filter(user=user).first()
-        if linked:self.initial.setdefault('responsible_hr',linked.pk)
-        self.initial.setdefault('started_on',timezone.localdate())
     def clean_full_name(self):return ' '.join((self.cleaned_data.get('full_name') or '').split())
     def clean_phone(self):return ' '.join((self.cleaned_data.get('phone') or '').split())
     def clean_position_name(self):return ' '.join((self.cleaned_data.get('position_name') or '').split())

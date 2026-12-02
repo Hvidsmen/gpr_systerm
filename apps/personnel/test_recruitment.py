@@ -810,19 +810,39 @@ class RecruitmentTests(TestCase):
     def test_quick_reserve_record_can_be_created_edited_and_deleted(self):
         from .models import TalentPoolCandidate,TalentPoolStageEvent
         self.client.force_login(self.recruiter);url=reverse('personnel:recruitment_reserve_create')
-        self.assertContains(self.client.get(url),'Достаточно указать ФИО')
+        create_page=self.client.get(url)
+        self.assertContains(create_page,'только ФИО, телефон и должность')
+        self.assertEqual(set(create_page.context['form'].fields),{'full_name','phone','position_name'})
         response=self.client.post(url,{'full_name':'  Быстрый   Кандидат ','phone':'8 900 000-00-01',
-            'position_name':'Новая профессия','notes':'Позвонить через неделю','responsible_hr':'','started_on':'2026-11-26'})
+            'position_name':'Новая профессия'})
         row=TalentPoolCandidate.objects.get(full_name='Быстрый Кандидат')
         self.assertRedirects(response,reverse('personnel:recruitment_candidate_card',args=[row.pk]))
         self.assertEqual(row.stage,'RESERVE');self.assertEqual(row.source_data['position'],'Новая профессия')
         self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=row,to_stage='RESERVE',note__contains='быстрая запись').exists())
         edit=self.client.get(reverse('personnel:recruitment_pool_edit',args=[row.pk]))
-        self.assertFalse(edit.context['form'].fields['position'].required)
-        self.assertFalse(edit.context['form'].fields['construction_object'].required)
-        duplicate=self.client.post(url,{'full_name':'Быстрый Кандидат','phone':'89000000001',
-            'position_name':'','notes':'','responsible_hr':'','started_on':'2026-11-26'})
+        self.assertEqual(set(edit.context['form'].fields),{'full_name','phone','position'})
+        inline_url=reverse('personnel:recruitment_candidate_inline',args=[row.pk])
+        inline=self.client.get(inline_url)
+        self.assertContains(inline,'candidate-reserve-fields',html=False)
+        self.assertContains(inline,'Перевести в работу')
+        self.assertNotContains(inline,'<select name="stage"',html=False)
+        for field_name in ('construction_object','base_city','responsible_hr','notes'):
+            self.assertNotContains(inline,f'name="{field_name}"',html=False)
+        row.notes='Исторический комментарий';row.source_data={**row.source_data,'birth_date':'1990-01-01'}
+        row.save(update_fields=['notes','source_data','updated_at'])
+        saved=self.client.post(inline_url,{'full_name':'Быстрый Кандидат 2','phone':'89000000002','position':''})
+        self.assertEqual(saved.status_code,200)
+        row.refresh_from_db();self.assertEqual(row.notes,'Исторический комментарий')
+        self.assertEqual(row.source_data['birth_date'],'1990-01-01')
+        duplicate=self.client.post(url,{'full_name':'Быстрый Кандидат 2','phone':'89000000002',
+            'position_name':''})
         self.assertContains(duplicate,'Возможный дубль');self.assertEqual(TalentPoolCandidate.objects.count(),1)
+        edit_url=reverse('personnel:recruitment_pool_edit',args=[row.pk])
+        activated=self.client.post(edit_url,{'full_name':row.full_name,'phone':row.phone,'position':'',
+            'reserve_action':'work'})
+        self.assertRedirects(activated,edit_url,fetch_redirect_response=False)
+        row.refresh_from_db();self.assertEqual(row.stage,'NEW')
+        self.assertIn('construction_object',self.client.get(edit_url).context['form'].fields)
         deleted=self.client.post(reverse('personnel:recruitment_candidate_delete',args=[row.pk]),{'return_to':'bank'})
         self.assertRedirects(deleted,reverse('personnel:recruitment_list'))
         self.assertFalse(TalentPoolCandidate.objects.filter(pk=row.pk).exists())
