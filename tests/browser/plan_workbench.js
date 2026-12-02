@@ -131,7 +131,7 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
   await page.getByRole('button',{name:'Параметры',exact:true}).first().click();assert(await page.locator('[data-plan-settings-dialog]').isVisible());await page.locator('[data-plan-apply-settings]').click();assert.equal(await page.locator('[data-plan-save-status]').innerText(),'Сохранено');
   await page.locator('[data-open-branch=work]:visible').click();
   const branch=page.locator('#planning-branch-picker');await branch.locator('[data-branch-search]').fill('Оборудование');
-  assert.equal(await branch.locator('.search-select-button').count(),3,'Object, package and work filters must be searchable');
+  assert.equal(await branch.locator('[data-branch-object-filter] .search-select-button,[data-branch-package-filter] .search-select-button,select[name=selection] + .search-select-shell .search-select-button').count(),3,'Object, package and work filters must be searchable');
   await branch.locator('select[name=selection] + .search-select-shell .search-select-button').click();
   const branchPopup=branch.locator('.search-select-popup:not([hidden])');await branchPopup.locator('.search-select-search').fill('Оборудование');
   await branchPopup.locator('[role=option]').click();assert.equal(await branch.locator('select[name=selection]').inputValue(),'item:'+c.b);
@@ -164,8 +164,14 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
 
   await page.goto(c.base+c.smg,{waitUntil:'networkidle'});await assertHierarchy();assert.equal(await page.locator('.plan-workbench-add').innerText(),gprAdd);
   assert.equal(await page.locator('[data-plan-month-input]').count(),0);assert.equal(await page.locator('.smg-day-input').count(),31);
+  const workTotal=page.locator('[data-smg-total-input]').first();await workTotal.fill('31');await workTotal.press('Tab');
+  assert((await page.locator('[data-smg-section=work] .smg-day-input').evaluateAll(inputs=>inputs.map(input=>input.value))).every(value=>value==='1'));
+  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('#smg-save-table').click()]);
+  await page.locator('[data-smg-total-input]').first().fill('62');await page.locator('[data-smg-total-input]').first().press('Tab');
+  assert((await page.locator('[data-smg-section=work] .smg-day-input').evaluateAll(inputs=>inputs.map(input=>input.value))).every(value=>value==='2'));
+  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('#smg-save-table').click()]);
   assert.equal(await page.locator('[data-workbench-year]').count(),1);
-  await page.locator('[data-plan-copy-table]').click();copy=await page.evaluate(()=>navigator.clipboard.readText());assert.equal(copy.split('\r\n')[0].split('\t').length,34);
+  await page.locator('[data-plan-copy-table]').click();await page.waitForFunction(async()=>{const text=await navigator.clipboard.readText();return text.split('\r\n')[0].split('\t').length===34;});copy=await page.evaluate(()=>navigator.clipboard.readText());assert.equal(copy.split('\r\n')[0].split('\t').length,34);
   await addEquipmentCrew();
   await page.screenshot({path:'/tmp/unified-smg-wide.png',fullPage:false});
   for(const url of [c.gpr,c.smg]){

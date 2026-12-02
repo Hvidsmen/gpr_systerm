@@ -93,6 +93,7 @@ def matrix(user,version):
             # monthly averages (people/equipment) or balances, so summing them
             # would present a misleading value in the common total column.
             measure['total']=sum((Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None),ZERO) if iswork else None
+            measure['total_editable']=iswork and field!='ready' and any(cell['editable'] for cell in measure['cells'])
             entry['measures'].append(measure)
         groups[kind][group].append(entry)
     for kind,title in [('work','Работы'),('labor','Должности'),('equipment','Техника'),('fuel','ГСМ')]:

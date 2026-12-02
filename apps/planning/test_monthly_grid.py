@@ -41,6 +41,7 @@ class MonthlyGridTests(TestCase):
         self.assertIsNone(labor['measures'][0]['total'])
         self.assertContains(page,'data-grid-period-header')
         self.assertContains(page,'data-grid-row-total')
+        self.assertContains(page,'data-grid-total-input',count=3)
         self.assertContains(page,'--grid-column-count:4')
         header=page.content.decode().split('data-grid-header-scroll',1)[1].split('</thead>',1)[0]
         self.assertLess(header.index('data-grid-period-header'),header.index('Показатель / ед.'))

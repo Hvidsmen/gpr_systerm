@@ -36,6 +36,12 @@ class PlanWorkbenchTests(TestCase):
         self.assertEqual(len(response.context['plan_sections'][0]['groups'][0]['entries'][0].comparison),2)
         self.assertEqual(response.context['plan_sections'][0]['groups'][0]['entries'][0].comparison[1]['after'],'20',repr([(f.instance.item_quantities,f['edited_item_quantities'].value(),f['selected_item_ids'].value()) for f in response.context['work_forms']]))
 
+    def test_smg_work_total_is_editable_while_derived_package_total_is_not(self):
+        add_entry(self.planner,self.schedule,{'kind':'work','work':self.composite})
+        response=self.client.get(self.smg_url)
+        self.assertContains(response,'data-smg-total-input',count=2)
+        self.assertContains(response,'data-plan-completion-row')
+
     def test_same_resource_addition_creates_zero_rows_by_type_without_numbers(self):
         for url in [self.url,self.smg_url]:
             response=self.client.post(url,{'action':'add_table_resource','kind':'equipment','equipment':self.equipment.pk,'reference':'IGNORE','rate':'15'})

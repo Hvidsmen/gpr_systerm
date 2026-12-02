@@ -1,13 +1,14 @@
 (()=>{
  'use strict';const root=document.querySelector('[data-month-grid]');if(!root)return;
- const form=document.getElementById('allocation-editor'),status=root.querySelector('[data-grid-status]'),inputs=[...root.querySelectorAll('[data-grid-input]')],entries=[...root.querySelectorAll('[data-grid-entry]')],filters={};let saving=false;
+ const form=document.getElementById('allocation-editor'),status=root.querySelector('[data-grid-status]'),inputs=[...root.querySelectorAll('[data-grid-input]')],totalInputs=[...root.querySelectorAll('[data-grid-total-input]')],entries=[...root.querySelectorAll('[data-grid-entry]')],filters={};let saving=false;
  const folded=()=>[...root.querySelectorAll('[data-grid-fold]')].filter(node=>!node.open).map(node=>node.dataset.gridFold);
  const rowVisible=row=>{if(row.hidden||row.closest('tbody').hidden)return false;for(let node=row.parentElement;node&&node!==root;node=node.parentElement)if(node.hidden||node.tagName==='DETAILS'&&!node.open)return false;return true;};
  const dirty=()=>inputs.filter(input=>input.value!==input.dataset.initial),numeric=value=>Number(String(value).replace(/\s/g,'').replace(',','.'));
  function say(text,error=false){status.textContent=text;status.classList.toggle('text-danger',error);const header=document.querySelector('[data-plan-save-status]');if(header){header.textContent=text;header.dataset.state=error?'error':'saved';}}
  const periodNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:6});
+ const fieldNumber=(value,step)=>{const text=String(step),digits=text.includes('.')?text.split('.')[1].length:0;return Number(value.toFixed(digits)).toString();};
  function periodTotals(entry){
-  entry.querySelectorAll('[data-grid-measure]').forEach(row=>{const target=row.querySelector('[data-grid-row-total]'),number=target?.querySelector('[data-grid-total-number]');if(!number)return;let total=0;row.querySelectorAll('[data-column]').forEach(cell=>{const value=numeric(cell.querySelector('input')?.value??cell.querySelector('[data-grid-number]')?.textContent??cell.dataset.value);if(Number.isFinite(value))total+=value;});target.dataset.value=String(total);number.textContent=periodNumber.format(total);if(row.dataset.field==='ready'){const heading=root.querySelector('[data-grid-ready-source="'+entry.dataset.workId+'"] [data-grid-ready-total] [data-grid-total-number]');if(heading)heading.textContent=periodNumber.format(total);}});
+  entry.querySelectorAll('[data-grid-measure]').forEach(row=>{const target=row.querySelector('[data-grid-row-total]'),number=target?.querySelector('[data-grid-total-number]'),control=target?.querySelector('[data-grid-total-input]');if(!number&&!control)return;let total=0;row.querySelectorAll('[data-column]').forEach(cell=>{const value=numeric(cell.querySelector('input')?.value??cell.querySelector('[data-grid-number]')?.textContent??cell.dataset.value);if(Number.isFinite(value))total+=value;});target.dataset.value=String(total);if(number)number.textContent=periodNumber.format(total);if(control&&document.activeElement!==control)control.value=fieldNumber(total,control.step);if(row.dataset.field==='ready'){const heading=root.querySelector('[data-grid-ready-source="'+entry.dataset.workId+'"] [data-grid-ready-total] [data-grid-total-number]');if(heading)heading.textContent=periodNumber.format(total);}});
  }
  function changed(input){input.toggleAttribute('data-dirty',input.value!==input.dataset.initial);if(dirty().length)window.gprSaveUI?.markPlanDirty();else form.dataset.dirty='false';status.textContent=dirty().length?'Есть изменения по месяцам':'Сохранено';const entry=input.closest('[data-grid-entry]');recalculate(entry);periodTotals(entry);resourceTotals();}
  function resourceTotals(){
@@ -26,14 +27,26 @@
   });
  }
  inputs.forEach(input=>input.addEventListener('input',()=>changed(input)));
+ root.querySelectorAll('[data-grid-total-input]').forEach(total=>total.addEventListener('change',()=>{
+  const row=total.closest('[data-grid-measure]'),cells=[...row.querySelectorAll('[data-column]')],editable=cells.map(cell=>cell.querySelector('[data-grid-input]')).filter(Boolean);
+  const fixed=cells.filter(cell=>!cell.querySelector('[data-grid-input]')).reduce((sum,cell)=>sum+(Number.isFinite(numeric(cell.dataset.value))?numeric(cell.dataset.value):0),0);
+  try{
+   total.setCustomValidity('');
+   if(!total.value||!total.checkValidity())throw new Error('Введите корректный неотрицательный итог.');
+   const values=window.planTotalDistribution.distribute(total.value,editable.map(input=>input.value||0),total.step,fixed);
+   total.setCustomValidity('');editable.forEach((input,index)=>{input.value=values[index];input.dispatchEvent(new Event('input',{bubbles:true}));});
+   say('Итог распределён по месяцам. Нажмите «Сохранить».');
+  }catch(error){total.setCustomValidity(error instanceof RangeError?'Итог не может быть меньше уже зафиксированных месяцев.':error.message);say(total.validationMessage,true);total.reportValidity();}
+ }));
  form.addEventListener('submit',async event=>{
   event.preventDefault();if(saving)return;
+  const invalidTotal=totalInputs.find(input=>!input.checkValidity());if(invalidTotal){say('Проверьте итог работы за период.',true);invalidTotal.focus();invalidTotal.reportValidity();return;}
   const changedInputs=dirty();if(!changedInputs.length){say('Все изменения сохранены');return;}
   const invalid=changedInputs.find(input=>!input.value.trim()||!input.checkValidity());if(invalid){say('Проверьте число: требуется значение не меньше 0. Для нуля введите 0.',true);invalid.focus();invalid.reportValidity();return;}
   const changes=changedInputs.map(input=>{const cell=input.closest('td'),entry=input.closest('[data-grid-entry]');return {kind:entry.dataset.kind,key:entry.dataset.key,source:entry.dataset.source,month:cell.dataset.month,id:cell.dataset.id,revision:cell.dataset.revision,field:input.closest('[data-grid-measure]').dataset.field,value:input.value};});
   saving=true;inputs.forEach(input=>input.disabled=true);document.querySelectorAll('button[form="allocation-editor"]').forEach(button=>button.disabled=true);say('Сохранение месяцев…');
   try{const response=await fetch(root.dataset.url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':form.querySelector('[name=csrfmiddlewaretoken]').value},body:JSON.stringify({changes})});let result;try{result=await response.json();}catch{throw new Error('Сервер не смог сохранить план. Введённые значения остались в форме; повторите сохранение.');}if(!response.ok)throw new Error(result.error||'Не удалось сохранить план.');
-   form.dataset.dirty='false';changedInputs.forEach(input=>input.dataset.initial=input.value);sessionStorage.setItem('gpr-month-grid:'+location.pathname,JSON.stringify({left:root.querySelector('[data-grid-header-scroll]').scrollLeft,top:scrollY,folded:folded()}));saving=false;location.reload();
+   form.dataset.dirty='false';changedInputs.forEach(input=>input.dataset.initial=input.value);totalInputs.forEach(input=>input.dataset.originalTotal=input.value);sessionStorage.setItem('gpr-month-grid:'+location.pathname,JSON.stringify({left:root.querySelector('[data-grid-header-scroll]').scrollLeft,top:scrollY,folded:folded()}));saving=false;location.reload();
   }catch(error){say(error.message,true);}finally{saving=false;inputs.forEach(input=>input.disabled=false);document.querySelectorAll('button[form="allocation-editor"]').forEach(button=>button.disabled=false);}
  },true);
  root.addEventListener('paste',event=>{
@@ -54,10 +67,10 @@
  }
  root.querySelector('[data-grid-search]').addEventListener('input',filter);root.querySelector('[data-grid-filter]').addEventListener('change',filter);
  root.querySelector('[data-grid-copy]').addEventListener('click',async()=>{const rows=[['Работа / ресурс','Итого','Показатель',...[...root.querySelectorAll('[data-grid-month]')].map(cell=>cell.innerText)]];
-  entries.filter(entry=>!entry.hidden).forEach(entry=>entry.querySelectorAll('[data-grid-measure]').forEach(row=>rows.push([entry.querySelector('.month-grid-name').childNodes[0].textContent.trim(),row.querySelector('[data-grid-row-total]')?.innerText.trim()||'—',row.querySelector('.month-grid-measure>span').textContent.trim(),...[...row.querySelectorAll('[data-column]')].map(cell=>cell.querySelector('input')?.value??cell.innerText.trim())])));
+  entries.filter(entry=>!entry.hidden).forEach(entry=>entry.querySelectorAll('[data-grid-measure]').forEach(row=>{const total=row.querySelector('[data-grid-row-total]'),totalText=total?.querySelector('[data-grid-total-input]')?.value??total?.innerText.trim();rows.push([entry.querySelector('.month-grid-name').childNodes[0].textContent.trim(),totalText||'—',row.querySelector('.month-grid-measure>span').textContent.trim(),...[...row.querySelectorAll('[data-column]')].map(cell=>cell.querySelector('input')?.value??cell.innerText.trim())]);}));
   try{await navigator.clipboard.writeText(rows.map(row=>row.map(value=>value.replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n'));say('Таблица скопирована для Excel.');}catch{say('Браузер не разрешил копирование. Используйте экспорт Excel.',true);}
  });
- function canLeave(){if(dirty().length){say('Сначала сохраните изменения месяцев.',true);return false;}return true;}window.planWorkbench={canLeave,filter};
+ function canLeave(){if(dirty().length||totalInputs.some(input=>input.value!==input.dataset.originalTotal)){say('Сначала сохраните изменения месяцев.',true);return false;}return true;}window.planWorkbench={canLeave,filter};
  const resource=root.querySelector('[data-plan-add-dialog]');
  function resourceKind(value){const kind=resource.querySelector('[name=kind]');kind.value=value;const fields={labor:['brigade','rate'],equipment:['equipment','shifts_per_day','add_crew','rate'],fuel:['fuel','rate']}[value]||[];resource.querySelectorAll('[data-add-field]').forEach(field=>field.hidden=!fields.includes(field.dataset.addField));resource.querySelector('#plan-add-title').textContent='Добавить '+{labor:'должность',equipment:'технику',fuel:'ГСМ'}[value];}
  root.querySelectorAll('[data-plan-add-resource]').forEach(button=>button.addEventListener('click',()=>{if(canLeave()){resourceKind(button.dataset.planAddResource);resource.showModal();}}));
@@ -77,5 +90,5 @@
  root.addEventListener('toggle',layout,true);window.addEventListener('resize',layout);
  if(window.ResizeObserver){const observer=new ResizeObserver(layout);[root,view,action,root.querySelector('.plan-workbench-add')].filter(Boolean).forEach(el=>observer.observe(el));}size();
  try{const key='gpr-month-grid:'+location.pathname,saved=JSON.parse(sessionStorage.getItem(key)||'null');sessionStorage.removeItem(key);if(saved){root.querySelectorAll('[data-grid-fold]').forEach(node=>node.open=!(saved.folded||[]).includes(node.dataset.gridFold));requestAnimationFrame(()=>{view.scrollLeft=saved.left;sync(view);scrollTo(0,saved.top);});}}catch{}
- window.addEventListener('beforeunload',event=>{if(saving||dirty().length){event.preventDefault();event.returnValue='';}});
+ window.addEventListener('beforeunload',event=>{if(saving||dirty().length||totalInputs.some(input=>input.value!==input.dataset.originalTotal)){event.preventDefault();event.returnValue='';}});
 })();

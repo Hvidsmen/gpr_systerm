@@ -75,6 +75,7 @@ def matrix(schedule,entries):
             comparison['cells']=[{'before':values['before'][day.isoformat()],'after':values['after'][day.isoformat()],'delta':values['after'][day.isoformat()]-values['before'][day.isoformat()]} for day in days]
             for cell,day in zip(comparison['cells'],days):
                 cell['date']=day.isoformat();cell['locked']=bool(schedule.locked_before and day<schedule.locked_before)
+            comparison['total_editable']=entry.kind=='work' and comparison['field']=='quantity' and any(not cell['locked'] for cell in comparison['cells']) and not entry.metadata.get('resource_assignment_id')
             open_counts={cell['after'] for cell in comparison['cells'] if not cell['locked']}
             comparison['month_fill']=entry.kind in {'labor','equipment'} and comparison['field']=='planned_count' and bool(open_counts) and not entry.metadata.get('resource_assignment_id')
             comparison['month_fill_value']=next(iter(open_counts)) if len(open_counts)==1 else ''

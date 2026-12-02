@@ -267,7 +267,26 @@
   const average=cells.reduce((sum,cell)=>sum+Number(cell.querySelector('input')?.value||cell.dataset.value||0),0)/Math.max(1,cells.length);
   row.querySelector('[data-smg-month-average]').textContent=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:6}).format(Math.ceil(average-Number.EPSILON*Math.max(1,Math.abs(average))*8));
  }
+ function refreshWorkTotal(row,normalizeOriginal=false){
+  const total=row.querySelector('[data-smg-total-input]');if(!total)return;
+  const cells=[...row.querySelectorAll('[data-smg-day-cell]')],value=cells.reduce((sum,cell)=>sum+Number(cell.querySelector('.smg-day-input')?.value||cell.dataset.value||0),0);
+  const fixed=cells.filter(cell=>!cell.querySelector('.smg-day-input')).reduce((sum,cell)=>sum+Number(cell.dataset.value||0),0);
+  const step=String(total.step),digits=step.includes('.')?step.split('.')[1].length:0;
+  total.min=String(fixed);total.setCustomValidity('');if(document.activeElement!==total){total.value=Number(value.toFixed(digits)).toString();if(normalizeOriginal)total.dataset.originalTotal=total.value;}
+ }
  if(daily){
+  matrix.addEventListener('change',event=>{
+   const total=event.target.closest('[data-smg-total-input]');if(!total)return;
+   const row=total.closest('tr'),cells=[...row.querySelectorAll('[data-smg-day-cell]')],editable=cells.map(cell=>cell.querySelector('.smg-day-input')).filter(Boolean);
+   const fixed=cells.filter(cell=>!cell.querySelector('.smg-day-input')).reduce((sum,cell)=>sum+Number(cell.dataset.value||0),0);
+   try{
+    total.setCustomValidity('');
+    if(!total.value||!total.checkValidity())throw new Error('Введите корректный неотрицательный итог.');
+    const values=window.planTotalDistribution.distribute(total.value,editable.map(input=>input.value||0),total.step,fixed);
+    total.setCustomValidity('');editable.forEach((input,index)=>{input.value=values[index];input.dispatchEvent(new Event('input',{bubbles:true}));});
+    message('Итог распределён по открытым дням. Нажмите «Сохранить».');
+   }catch(error){total.setCustomValidity(error instanceof RangeError?'Итог не может быть меньше значения закрытых дней.':error.message);message(total.validationMessage);total.reportValidity();}
+  });
   matrix.addEventListener('input',event=>{
    const fill=event.target.closest('[data-smg-fill-month]');
    if(fill){
@@ -279,7 +298,7 @@
     message('Количество повторено на все открытые дни. Нажмите «Сохранить».');
    }else if(event.target.matches('.smg-day-input')){
     event.target.closest('td').dataset.value=event.target.value;
-    refreshMonthFill(event.target.closest('tr'));
+    refreshMonthFill(event.target.closest('tr'));refreshWorkTotal(event.target.closest('tr'));
    }
   });
  }
@@ -320,7 +339,7 @@
   }finally{crewUpdating=false;}
  }
  matrix.addEventListener('input',event=>{if(event.target.closest('[data-smg-section=equipment]'))syncTableCrew();});
- requestAnimationFrame(()=>{syncTableCrew();if(daily)matrix.querySelectorAll('[data-smg-fill-month]').forEach(fill=>refreshMonthFill(fill.closest('tr')));refreshResourceTotals();});
+ requestAnimationFrame(()=>{syncTableCrew();if(daily){matrix.querySelectorAll('[data-smg-fill-month]').forEach(fill=>refreshMonthFill(fill.closest('tr')));matrix.querySelectorAll('[data-smg-total-input]').forEach(total=>refreshWorkTotal(total.closest('tr'),true));}refreshResourceTotals();});
  filter();
 })();
 

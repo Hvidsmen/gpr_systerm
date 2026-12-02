@@ -27,7 +27,7 @@ class MonthlyGridBrowserTests(StaticLiveServerTestCase):
         script=Path(__file__).resolve().parents[2]/'tests/browser/monthly_grid.js'
         result=subprocess.run(['node',str(script)],capture_output=True,text=True,env=dict(os.environ,MONTHLY_GRID_CONFIG=json.dumps(config)),timeout=120)
         self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
-        self.assertEqual(version.work_allocations.get(work=self.simple,month=date(2026,12,1)).quantity,12.5)
+        self.assertEqual(version.work_allocations.get(work=self.simple,month=date(2026,12,1)).quantity,25)
         self.assertEqual(version.work_allocations.get(work=self.composite,month=date(2027,2,1)).quantity,15)
         self.assertEqual(version.resource_allocations.get(kind='labor',month=date(2026,12,1)).count,6)
         print(result.stdout.strip())
