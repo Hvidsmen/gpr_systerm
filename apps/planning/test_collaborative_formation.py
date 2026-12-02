@@ -121,11 +121,15 @@ class CollaborativeFormationTests(TestCase):
         denied=Brigade.objects.create(company=self.company,name='Монтажник',group=second)
         rmm=User.objects.create_user(username='matrix-rmm',company=self.company,
             role=Role.objects.get(code='RMM_SERVICE'))
+        other_rmm=User.objects.create_user(username='matrix-other-rmm',company=self.company,
+            role=Role.objects.get(code='RMM_SERVICE'))
         from .formation_access import can_edit_resource
         self.assertFalse(can_edit_resource(rmm,self.version,'labor',allowed,'add'))
-        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='RMM_SERVICE',
+        rule=PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='RMM_SERVICE',
             resource_kind='labor',group=first,can_add=True,can_edit=True,can_delete=False)
+        rule.users.add(rmm)
         self.assertTrue(can_edit_resource(rmm,self.version,'labor',allowed,'add'))
+        self.assertFalse(can_edit_resource(other_rmm,self.version,'labor',allowed,'add'))
         self.assertTrue(can_edit_resource(rmm,self.version,'labor',allowed,'edit'))
         self.assertFalse(can_edit_resource(rmm,self.version,'labor',allowed,'delete'))
         self.assertFalse(can_edit_resource(rmm,self.version,'labor',denied,'add'))

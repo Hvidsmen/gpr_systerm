@@ -45,7 +45,9 @@ def _rules(user,owner,kind,action):
     return PlanFormationRule.objects.filter(
         company=user.company,process=process_code(owner),role_code=role_code(user),resource_kind=kind,
         **{field:True},
-    ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=object_id))
+    ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=object_id)).filter(
+        Q(users__isnull=True)|Q(users=user)
+    ).distinct()
 
 
 def can_edit_resource(user,owner,kind,brigade=None,action='edit'):

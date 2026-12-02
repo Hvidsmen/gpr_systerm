@@ -77,18 +77,25 @@ class ApprovalAssignmentTests(TestCase):
     def test_admin_matrix_offers_rmm_only_for_labor(self):
         from apps.resources.models import BrigadeGroup
         group=BrigadeGroup.objects.create(company=self.company,name='Должности РММ')
+        second_group=BrigadeGroup.objects.create(company=self.company,name='Вторая группа РММ')
+        rmm=User.objects.create_user(username='approval-rmm',company=self.company,
+            role=Role.objects.get(code='RMM_SERVICE'))
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
-        self.assertContains(self.client.get(url),'Служба РММ')
+        page=self.client.get(url);self.assertContains(page,'Служба РММ');self.assertContains(page,'Системное правило')
         response=self.client.post(url,{'action':'add_formation_rule','formation_process':'GPR',
             'formation_role':'RMM_SERVICE','formation_resource':'equipment','can_add':'on'})
         self.assertRedirects(response,url)
         self.assertFalse(PlanFormationRule.objects.filter(company=self.company,role_code='RMM_SERVICE').exists())
         response=self.client.post(url,{'action':'add_formation_rule','formation_process':'GPR',
-            'formation_role':'RMM_SERVICE','formation_resource':'labor','formation_group':group.pk,
+            'formation_role':'RMM_SERVICE','formation_resource':'labor',
+            'formation_groups':[group.pk,second_group.pk],'formation_users':[rmm.pk],
             'can_add':'on','can_edit':'on'})
         self.assertRedirects(response,url)
-        rule=PlanFormationRule.objects.get(company=self.company,role_code='RMM_SERVICE')
-        self.assertEqual(rule.resource_kind,'labor');self.assertTrue(rule.can_add);self.assertTrue(rule.can_edit)
+        rules=PlanFormationRule.objects.filter(company=self.company,role_code='RMM_SERVICE')
+        self.assertEqual(rules.count(),2);self.assertEqual(set(rules.values_list('group_id',flat=True)),{group.pk,second_group.pk})
+        for rule in rules:
+            self.assertEqual(rule.resource_kind,'labor');self.assertTrue(rule.can_add);self.assertTrue(rule.can_edit)
+            self.assertEqual(list(rule.users.all()),[rmm])
 
     def test_portal_role_change_synchronizes_open_gpr_and_smg_routes(self):
         with patch('apps.accounts.approval_assignments.sync_active') as sync:

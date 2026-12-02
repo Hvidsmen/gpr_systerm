@@ -1586,6 +1586,8 @@ class PlanFormationRule(BaseCompanyModel):
         related_name='plan_formation_rules',verbose_name='Группа должностей')
     construction_object=models.ForeignKey('projects.ConstructionObject',null=True,blank=True,
         on_delete=models.CASCADE,related_name='plan_formation_rules',verbose_name='Строительный объект')
+    users=models.ManyToManyField('accounts.User',blank=True,related_name='plan_formation_rules',
+        verbose_name='Конкретные сотрудники')
     can_add=models.BooleanField('Добавление',default=True)
     can_edit=models.BooleanField('Изменение',default=True)
     can_delete=models.BooleanField('Удаление',default=True)

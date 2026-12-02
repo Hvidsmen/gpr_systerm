@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.shortcuts import redirect, render
 
 from core.permissions import require_roles
@@ -22,38 +23,65 @@ def settings_view(request):
                     reason=request.POST.get('reason','').strip()
                     if not reason:raise ValidationError('Укажите причину удаления правила корректировки.')
                     rule=PlanFormationRule.objects.get(pk=request.POST.get('rule_id'),company=request.user.company)
+                    assigned=list(rule.users.values_list('pk',flat=True))
                     AuditLog.objects.create(user=request.user,action='DELETE',entity_type='planning.planformationrule',
                         entity_id=str(rule.pk),old_value={'process':rule.process,'role':rule.role_code,'resource':rule.resource_kind,
-                        'group':rule.group_id,'object':rule.construction_object_id,'add':rule.can_add,'edit':rule.can_edit,'delete':rule.can_delete},comment=reason)
+                        'group':rule.group_id,'object':rule.construction_object_id,'users':assigned,
+                        'add':rule.can_add,'edit':rule.can_edit,'delete':rule.can_delete},comment=reason)
                     rule.delete();messages.success(request,'Правило корректировки удалено. История сохранена.')
                 elif request.POST['action']=='save_formation_rule':
                     reason=request.POST.get('reason','').strip()
                     if not reason:raise ValidationError('Укажите причину изменения правила корректировки.')
                     rule=PlanFormationRule.objects.get(pk=request.POST.get('rule_id'),company=request.user.company)
-                    old={'add':rule.can_add,'edit':rule.can_edit,'delete':rule.can_delete}
+                    user_ids=request.POST.getlist('formation_users')
+                    users=list(User.objects.filter(company=request.user.company,is_active=True,archived_at__isnull=True,
+                        pk__in=user_ids).select_related('role'))
+                    if len(users)!=len(set(user_ids)) or any(not user.role_id or user.role.code!=rule.role_code for user in users):
+                        raise ValidationError('Выберите активных сотрудников с ролью этого правила.')
+                    old={'add':rule.can_add,'edit':rule.can_edit,'delete':rule.can_delete,
+                        'users':list(rule.users.values_list('pk',flat=True))}
                     rule.can_add=bool(request.POST.get('can_add'));rule.can_edit=bool(request.POST.get('can_edit'))
                     rule.can_delete=bool(request.POST.get('can_delete'));rule.changed_by=request.user
-                    rule.full_clean();rule.save(update_fields=['can_add','can_edit','can_delete','changed_by','updated_at'])
+                    with transaction.atomic():
+                        rule.full_clean();rule.save(update_fields=['can_add','can_edit','can_delete','changed_by','updated_at'])
+                        rule.users.set(users)
                     AuditLog.objects.create(user=request.user,action='UPDATE',entity_type='planning.planformationrule',
-                        entity_id=str(rule.pk),old_value=old,new_value={'add':rule.can_add,'edit':rule.can_edit,'delete':rule.can_delete},comment=reason)
-                    messages.success(request,'Разрешённые действия обновлены.')
+                        entity_id=str(rule.pk),old_value=old,new_value={'add':rule.can_add,'edit':rule.can_edit,
+                        'delete':rule.can_delete,'users':[user.pk for user in users]},comment=reason)
+                    messages.success(request,'Разрешённые действия и исполнители обновлены.')
                 else:
-                    object_id=request.POST.get('formation_object','').strip();group_id=request.POST.get('formation_group','').strip()
-                    rule=PlanFormationRule(company=request.user.company,process=request.POST.get('formation_process',''),
-                        role_code=request.POST.get('formation_role',''),resource_kind=request.POST.get('formation_resource',''),
-                        construction_object=ConstructionObject.objects.get(pk=object_id,company=request.user.company) if object_id else None,
-                        group=BrigadeGroup.objects.get(pk=group_id,company=request.user.company) if group_id else None,
-                        can_add=bool(request.POST.get('can_add')),can_edit=bool(request.POST.get('can_edit')),
-                        can_delete=bool(request.POST.get('can_delete')),changed_by=request.user)
-                    duplicate=PlanFormationRule.objects.filter(company=rule.company,process=rule.process,role_code=rule.role_code,
-                        resource_kind=rule.resource_kind,construction_object=rule.construction_object,group=rule.group).exists()
-                    if duplicate:raise ValidationError('Такое правило корректировки уже существует. Удалите его или создайте правило с другой областью.')
-                    rule.full_clean();rule.save()
-                    AuditLog.objects.create(user=request.user,action='CREATE',entity_type='planning.planformationrule',
-                        entity_id=str(rule.pk),new_value={'process':rule.process,'role':rule.role_code,'resource':rule.resource_kind,
-                        'group':rule.group_id,'object':rule.construction_object_id,'add':rule.can_add,'edit':rule.can_edit,'delete':rule.can_delete},comment='Добавлено правило матрицы корректировки')
-                    messages.success(request,'Правило корректировки добавлено.')
-            except (ValidationError,ConstructionObject.DoesNotExist,BrigadeGroup.DoesNotExist) as exc:
+                    process=request.POST.get('formation_process','');role=request.POST.get('formation_role','')
+                    resource=request.POST.get('formation_resource','');object_id=request.POST.get('formation_object','').strip()
+                    object_value=ConstructionObject.objects.get(pk=object_id,company=request.user.company) if object_id else None
+                    user_ids=request.POST.getlist('formation_users')
+                    users=list(User.objects.filter(company=request.user.company,is_active=True,archived_at__isnull=True,
+                        pk__in=user_ids).select_related('role'))
+                    if len(users)!=len(set(user_ids)) or any(not user.role_id or user.role.code!=role for user in users):
+                        raise ValidationError('Выберите активных сотрудников с выбранной ролью портала.')
+                    group_ids=request.POST.getlist('formation_groups')
+                    groups=list(BrigadeGroup.objects.filter(company=request.user.company,pk__in=group_ids))
+                    if len(groups)!=len(set(group_ids)):raise ValidationError('Выберите группы должностей своей компании.')
+                    if resource!='labor':groups=[None]
+                    elif not groups:groups=[None]
+                    created=[]
+                    with transaction.atomic():
+                        for group in groups:
+                            rule=PlanFormationRule(company=request.user.company,process=process,role_code=role,
+                                resource_kind=resource,construction_object=object_value,group=group,
+                                can_add=bool(request.POST.get('can_add')),can_edit=bool(request.POST.get('can_edit')),
+                                can_delete=bool(request.POST.get('can_delete')),changed_by=request.user)
+                            duplicate=PlanFormationRule.objects.filter(company=rule.company,process=rule.process,
+                                role_code=rule.role_code,resource_kind=rule.resource_kind,
+                                construction_object=rule.construction_object,group=rule.group).exists()
+                            if duplicate:raise ValidationError('Такое правило корректировки уже существует. Измените существующее правило или выберите другую область.')
+                            rule.full_clean();rule.save();rule.users.set(users);created.append(rule)
+                            AuditLog.objects.create(user=request.user,action='CREATE',entity_type='planning.planformationrule',
+                                entity_id=str(rule.pk),new_value={'process':rule.process,'role':rule.role_code,
+                                'resource':rule.resource_kind,'group':rule.group_id,'object':rule.construction_object_id,
+                                'users':[user.pk for user in users],'add':rule.can_add,'edit':rule.can_edit,
+                                'delete':rule.can_delete},comment='Добавлено правило матрицы корректировки')
+                    messages.success(request,f'Добавлено правил корректировки: {len(created)}.')
+            except (ValidationError,ConstructionObject.DoesNotExist,BrigadeGroup.DoesNotExist,ValueError) as exc:
                 messages.error(request,'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Выберите объект и группу своей компании.')
             return redirect('accounts:approval_settings')
         if request.POST.get('action')=='save_formation_groups':
@@ -61,7 +89,6 @@ def settings_view(request):
             if role not in {'TECH_HEAD','SBO_HEAD'}:
                 messages.error(request,'Неизвестная служба формирования плана.')
                 return redirect('accounts:approval_settings')
-            from django.db import transaction
             from apps.resources.models import BrigadeGroup
             from apps.planning.models import PlanLaborGroupPermission
             groups=list(BrigadeGroup.objects.filter(company=request.user.company,pk__in=request.POST.getlist('groups')))
@@ -165,12 +192,16 @@ def settings_view(request):
     labor_groups=list(BrigadeGroup.objects.filter(company=request.user.company).order_by('sort_order','name'))
     formation_selected={role:set(PlanLaborGroupPermission.objects.filter(company=request.user.company,role_code=role).values_list('group_id',flat=True)) for role in ['TECH_HEAD','SBO_HEAD']}
     formation_groups=[{'code':role,'label':label,'groups':[{'group':group,'selected':group.pk in formation_selected[role]} for group in labor_groups]} for role,label in [('TECH_HEAD','Техническая служба'),('SBO_HEAD','Служба СБО')]]
+    formation_people=list(User.objects.filter(company=request.user.company,is_active=True,archived_at__isnull=True,
+        role__code__in=[code for code,label in PlanFormationRule.ROLE_CHOICES]).select_related('role').order_by(
+        'role__name','last_name','first_name','username'))
     formation_rules=list(PlanFormationRule.objects.filter(company=request.user.company).select_related(
-        'group','construction_object','changed_by'))
+        'group','construction_object','changed_by').prefetch_related('users__role'))
+    for rule in formation_rules:rule.formation_user_ids={person.pk for person in rule.users.all()}
     formation_matrices=[{'code':code,'label':label,'rules':[rule for rule in formation_rules if rule.process==code]}
         for code,label in PlanFormationRule.PROCESS_CHOICES]
     return render(request,'accounts/approval_settings.html',{'processes':rows,'history':history,'notices':notices,
         'observers':observers,'observer_choices':observer_choices,'approval_objects':objects,'approval_camps':camps,
         'formation_groups':formation_groups,'formation_matrices':formation_matrices,
         'formation_roles':PlanFormationRule.ROLE_CHOICES,'formation_resources':PlanFormationRule.RESOURCE_CHOICES,
-        'formation_labor_groups':labor_groups})
+        'formation_labor_groups':labor_groups,'formation_people':formation_people})
