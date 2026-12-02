@@ -82,7 +82,7 @@ class CompanyUserAccessForm(forms.ModelForm):
 
     def __init__(self, *args, company, **kwargs):
         super().__init__(*args, **kwargs)
-        from core.permissions import ROLES
+        from core.permissions import ASSIGNABLE_ROLES
         from apps.projects.models import ConstructionObject
         self.instance.company = company
         if self.instance.archived_at:
@@ -91,7 +91,7 @@ class CompanyUserAccessForm(forms.ModelForm):
         self.fields['access_group'].queryset = self.fields['access_group'].queryset.filter(company=company)
         self.fields['access_group'].help_text = 'Роль и объекты наследуются от группы. Для индивидуальной настройки оставьте пустым.'
         self.fields['role'].required = False
-        self.fields['role'].queryset = self.fields['role'].queryset.filter(code__in=ROLES)
+        self.fields['role'].queryset = self.fields['role'].queryset.filter(code__in=ASSIGNABLE_ROLES)
         self.fields['assigned_objects'].queryset = ConstructionObject.objects.filter(company=company)
         self.fields['production_additional_objects'].queryset = ConstructionObject.objects.filter(company=company)
         self.fields['assigned_objects'].help_text = 'Планировщик видит и редактирует ГПР, СМГ и плановые данные только по назначенным объектам; без назначений доступа к объектным планам нет. Мастер и диспетчер видят и вводят факты только на назначенных объектах. Диспетчеру ежедневно создаются задания за вчера по каждому назначенному объекту.'

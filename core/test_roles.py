@@ -182,6 +182,23 @@ class RoleAccessTests(TestCase):
         self.login('FOREMAN')
         self.assertRedirects(self.client.get('/dashboard/'), reverse('production:fact_day_workspace'))
 
+    def test_rmm_service_role_is_assignable_but_has_no_work_permissions_yet(self):
+        from apps.accounts.access_groups import GroupForm
+        from apps.accounts.directory_admin import AccessForm
+        from apps.accounts.forms import CompanyUserAccessForm
+        from core.permissions import ASSIGNABLE_ROLES,ROLES
+        role=Role.objects.get(code='RMM_SERVICE')
+        self.assertEqual(role.name,'Служба РММ')
+        self.assertIn(role.code,ASSIGNABLE_ROLES);self.assertNotIn(role.code,ROLES)
+        self.assertIn(role,CompanyUserAccessForm(company=self.company,instance=self.no_role).fields['role'].queryset)
+        self.assertIn(role,AccessForm(company=self.company).fields['role'].queryset)
+        self.assertIn(role,GroupForm(company=self.company).fields['role'].queryset)
+        user=User.objects.create_user(username='rmm-service',company=self.company,role=role)
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(reverse('accounts:settings')).status_code,200)
+        for route in ('dashboard:index','planning:workspace_list','production:fact_list','resources:employee_list'):
+            with self.subTest(route=route):self.assertEqual(self.client.get(reverse(route)).status_code,403)
+
     def test_manager_and_planner_can_read_but_cannot_post_facts(self):
         for role in ('MANAGER','PLANNER'):
             self.login(role)

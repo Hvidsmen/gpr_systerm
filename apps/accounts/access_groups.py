@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models.signals import post_save, m2m_changed, pre_save
 from django.dispatch import receiver
 from django.shortcuts import get_object_or_404, redirect, render
-from core.permissions import require_roles, ROLES
+from core.permissions import require_roles, ASSIGNABLE_ROLES
 from core.fixture_loading import is_loading_fixture
 from .models import AccessGroup, User
 
@@ -86,7 +86,7 @@ class GroupForm(forms.ModelForm):
     def __init__(self, *args, company, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance.company = company
-        self.fields['role'].queryset = self.fields['role'].queryset.filter(code__in=ROLES - {'ADMIN'})
+        self.fields['role'].queryset = self.fields['role'].queryset.filter(code__in=ASSIGNABLE_ROLES - {'ADMIN'})
         commandant_id=self.fields['role'].queryset.filter(code='COMMANDANT').values_list('pk',flat=True).first()
         if commandant_id:self.fields['role'].widget.attrs['data-commandant-role']=str(commandant_id)
         self.fields['assigned_objects'].queryset = self.fields['assigned_objects'].queryset.filter(company=company)
@@ -178,7 +178,7 @@ def groups(request, pk=None):
         row.scope_empty=(not row.assigned_camps.all()) if row.role.code=='COMMANDANT' else row.scope_limited and not row.assigned_objects.all()
         row.ad_label=row.ad_group_dn.split(',')[0].removeprefix('CN=').removeprefix('cn=')
     params=request.GET.copy();params.pop('page',None)
-    return render(request,'accounts/access_groups.html',{'form':form,'editing':bool(pk),'edited_group':group,'groups':page.object_list,'page':page,'stats':stats,'q':search,'role_filter':role,'ad_filter':ad,'filter_query':params.urlencode(),'roles':Role.objects.filter(code__in=ROLES-{'ADMIN'}),'editor_open':bool(pk or request.method=='POST' or request.GET.get('create')=='1')})
+    return render(request,'accounts/access_groups.html',{'form':form,'editing':bool(pk),'edited_group':group,'groups':page.object_list,'page':page,'stats':stats,'q':search,'role_filter':role,'ad_filter':ad,'filter_query':params.urlencode(),'roles':Role.objects.filter(code__in=ASSIGNABLE_ROLES-{'ADMIN'}),'editor_open':bool(pk or request.method=='POST' or request.GET.get('create')=='1')})
 
 
 def map_directory_group(user, identity):

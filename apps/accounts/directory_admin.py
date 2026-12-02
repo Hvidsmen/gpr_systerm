@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction,IntegrityError
 from django.shortcuts import render,redirect
 from django.views.decorators.http import require_http_methods
-from core.permissions import require_roles,ROLES
+from core.permissions import require_roles,ASSIGNABLE_ROLES
 from apps.projects.models import ConstructionObject
 from .models import User,Role,AccessGroup
 
@@ -88,7 +88,7 @@ class AccessForm(forms.Form):
     def __init__(self,*args,company,**kwargs):
         super().__init__(*args,**kwargs)
         self.fields['production_additional_objects'].queryset=ConstructionObject.objects.filter(company=company)
-        self.fields['role'].queryset=Role.objects.filter(code__in=ROLES)
+        self.fields['role'].queryset=Role.objects.filter(code__in=ASSIGNABLE_ROLES)
         self.fields['objects'].queryset=ConstructionObject.objects.filter(company=company)
         self.fields['access_group'].queryset=AccessGroup.objects.filter(company=company).select_related('role').prefetch_related('assigned_objects')
         from .access_presentation import configure_access
@@ -117,7 +117,7 @@ def provision(actor,identity,role,objects,group=None,production_additional_objec
         group=AccessGroup.objects.select_for_update().filter(pk=group.pk,company=actor.company).select_related('role').first()
         if group is None:raise ValidationError('Группа другой компании или удалена.')
         role=group.role;objects=list(group.assigned_objects.filter(company=actor.company));production_additional_objects=list(group.production_additional_objects.filter(company=actor.company))
-    if role is None or role.code not in ROLES or any(obj.company_id!=actor.company_id for obj in [*objects,*production_additional_objects]):raise ValidationError('Недопустимые роль или объекты.')
+    if role is None or role.code not in ASSIGNABLE_ROLES or any(obj.company_id!=actor.company_id for obj in [*objects,*production_additional_objects]):raise ValidationError('Недопустимые роль или объекты.')
     guid=UUID(identity['guid'])
     try:
         user,created=User.objects.get_or_create(ldap_guid=guid,defaults={'username':'ad:'+guid.hex,'auth_source':'LDAP','password':make_password(None)})
