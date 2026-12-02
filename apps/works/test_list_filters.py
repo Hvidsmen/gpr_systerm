@@ -83,6 +83,7 @@ class WorkListFilterTests(TestCase):
         response = self.get(subwork="A")
         self.assertEqual(len(response.context["works"]), 1)
         self.assertEqual(response.context["works"][0].items_count, 3)
+        self.assertNotIn('GROUP BY',str(response.context['object_list'].query).upper())
 
     def test_cascading_choices_and_foreign_company_excluded(self):
         form = self.get(

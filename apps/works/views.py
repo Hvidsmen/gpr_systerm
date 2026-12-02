@@ -13,7 +13,7 @@ from django.views.generic import (
 )
 from django.urls import reverse_lazy
 from django.utils.translation import gettext_lazy as _
-from django.db.models import Count, Sum, DecimalField, Exists, OuterRef, Q, Prefetch
+from django.db.models import Sum, DecimalField, Exists, OuterRef, Q, Prefetch
 from .list_filters import WorkListFilterForm
 from .services import WorkItemGeneratorService
 from apps.accounts.models import Company
@@ -85,7 +85,7 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
                 queryset = queryset.filter(Exists(matching_items))
         else:
             queryset = queryset.none()
-        return queryset.annotate(items_count=Count('items',filter=Q(items__in=visible_items))).select_related(
+        return queryset.select_related(
             'section', 'complex_object', 'section__construction_object', 'section__construction_object__project'
         ).prefetch_related(Prefetch('items',queryset=visible_items)).order_by('code', 'pk')
 
@@ -111,6 +111,7 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
         for work in context['works']:
             work.catalogue_match = bool(context['search_query'] and context['search_query'].casefold() in work.name.casefold())
             work.catalogue_items = list(work.items.all())
+            work.items_count = len(work.catalogue_items)
             for item in work.catalogue_items:
                 item.catalogue_match = bool(context['search_query'] and context['search_query'].casefold() in item.name.casefold())
             work.catalogue_matching_items = [i for i in work.catalogue_items if i.catalogue_match]
