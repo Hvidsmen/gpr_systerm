@@ -1136,7 +1136,9 @@ class RecruitmentTests(TestCase):
         restart_url=reverse('personnel:recruitment_candidate_restart',args=[dismissed.pk])
         card=self.client.get(card_url)
         self.assertContains(card,restart_url);self.assertContains(card,'Повторный приём — вернуть в работу')
-        restarted=self.client.post(restart_url,{'return_to':'card'})
+        # Повторный приём из банка сотрудников сразу открывает новый цикл карточки,
+        # а не возвращает пользователя к общему списку.
+        restarted=self.client.post(restart_url,{'return_to':'bank'})
         self.assertRedirects(restarted,card_url,fetch_redirect_response=False)
         dismissed.refresh_from_db();application.refresh_from_db()
         self.assertEqual(dismissed.stage,'NEW');self.assertTrue(dismissed.is_active)

@@ -487,7 +487,9 @@ def candidate_restart(request,pk):
     try:row=service.restart_dismissed_candidate(request.user,pk)
     except TalentPoolCandidate.DoesNotExist:raise Http404
     except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
-    else:messages.success(request,f'{row.full_name}: начат новый цикл повторного приёма. Предыдущая история сохранена.')
+    else:
+        messages.success(request,f'{row.full_name}: начат новый цикл повторного приёма. Предыдущая история сохранена.')
+        return redirect('personnel:recruitment_candidate_card',pk=row.pk)
     if request.POST.get('return_to')=='card':return redirect('personnel:recruitment_candidate_card',pk=pk)
     return redirect('personnel:recruitment_list')
 
