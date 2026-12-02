@@ -114,6 +114,40 @@ class CollaborativeFormationTests(TestCase):
         self.assertTrue(can_edit_resource(tech,schedule,'fuel',action='add'))
         self.assertFalse(can_edit_resource(tech,schedule,'labor',allowed,'edit'))
 
+    def test_rmm_service_adds_only_configured_position_groups(self):
+        first=BrigadeGroup.objects.create(company=self.company,name='Ремонтные должности')
+        second=BrigadeGroup.objects.create(company=self.company,name='Чужие должности')
+        allowed=Brigade.objects.create(company=self.company,name='Слесарь РММ',group=first)
+        denied=Brigade.objects.create(company=self.company,name='Монтажник',group=second)
+        rmm=User.objects.create_user(username='matrix-rmm',company=self.company,
+            role=Role.objects.get(code='RMM_SERVICE'))
+        from .formation_access import can_edit_resource
+        self.assertFalse(can_edit_resource(rmm,self.version,'labor',allowed,'add'))
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='RMM_SERVICE',
+            resource_kind='labor',group=first,can_add=True,can_edit=True,can_delete=False)
+        self.assertTrue(can_edit_resource(rmm,self.version,'labor',allowed,'add'))
+        self.assertTrue(can_edit_resource(rmm,self.version,'labor',allowed,'edit'))
+        self.assertFalse(can_edit_resource(rmm,self.version,'labor',allowed,'delete'))
+        self.assertFalse(can_edit_resource(rmm,self.version,'labor',denied,'add'))
+        self.assertFalse(can_edit_resource(rmm,self.version,'equipment',action='add'))
+        self.assertFalse(can_edit_resource(rmm,self.version,'fuel',action='add'))
+
+        invalid=PlanFormationRule(company=self.company,process='GPR',role_code='RMM_SERVICE',
+            resource_kind='equipment',can_add=True,can_edit=False,can_delete=False)
+        with self.assertRaisesMessage(ValidationError,'только раздел «Люди / должности»'):
+            invalid.full_clean()
+        all_groups=PlanFormationRule(company=self.company,process='GPR',role_code='RMM_SERVICE',
+            resource_kind='labor',can_add=True,can_edit=True,can_delete=False)
+        with self.assertRaisesMessage(ValidationError,'конкретную группу должностей'):
+            all_groups.full_clean()
+
+        from .independent_smg import create
+        schedule=create(self.planner,self.obj,JAN)
+        self.assertFalse(can_edit_resource(rmm,schedule,'labor',allowed,'add'))
+        PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='RMM_SERVICE',
+            resource_kind='labor',group=first,can_add=True,can_edit=True,can_delete=False)
+        self.assertTrue(can_edit_resource(rmm,schedule,'labor',allowed,'add'))
+
     def test_smg_submission_is_also_controlled_by_planner(self):
         from .independent_smg import create
         from .daily_schedule_table import add_entry

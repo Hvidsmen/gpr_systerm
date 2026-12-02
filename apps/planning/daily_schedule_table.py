@@ -11,7 +11,8 @@ from . import daily_schedule as service
 
 
 def locked(user,schedule):
-    require_roles(user,PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'})
+    from .formation_access import FORMATION_RESOURCE_ROLES
+    require_roles(user,PLAN_ROLES | FORMATION_RESOURCE_ROLES)
     frozen=getattr(schedule,'_smg_frozen_specs',None)
     schedule=DailySchedule.objects.select_for_update().select_related('source').defer('source__snapshot').get(pk=schedule.pk,company=user.company)
     if frozen and frozen[0]==(schedule.source_id,schedule.month):schedule._smg_frozen_specs=frozen

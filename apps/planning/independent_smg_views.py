@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
-from core.permissions import READ_ROLES, PLAN_ROLES, require_roles, scope_queryset
+from core.permissions import READ_ROLES, PLAN_ROLES, RMM_SERVICE, require_roles, scope_queryset
 from apps.projects.models import ConstructionObject
 from .models import DailySchedule, GlobalPlanVersion
 from . import independent_smg as service
@@ -43,7 +43,7 @@ class ReferenceForm(SMGForm):
 
 class SMGList(View):
     def get(self,request):
-        require_roles(request.user,READ_ROLES)
+        require_roles(request.user,READ_ROLES | {RMM_SERVICE})
         objects = scope_queryset(ConstructionObject.objects.all(),request.user)
         schedules = scope_queryset(DailySchedule.objects.all(),request.user).select_related('construction_object__parent','source__construction_object').defer('source__snapshot').order_by('-month','construction_object__name','-revision')
         obj=request.GET.get('object','');month=request.GET.get('month','');status=request.GET.get('status','')

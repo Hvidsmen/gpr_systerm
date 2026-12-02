@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.shortcuts import get_object_or_404, render, redirect
 from django.http import JsonResponse
 from django.views import View
-from core.permissions import require_roles, READ_ROLES, PLAN_ROLES, role_code,scope_queryset
+from core.permissions import require_roles, READ_ROLES, PLAN_ROLES, RMM_SERVICE, role_code,scope_queryset
 from .models import GlobalPlanVersion, DailySchedule, DailyScheduleEntry
 from . import daily_schedule as service
 
@@ -57,7 +57,7 @@ class DailyScheduleCreate(View):
 
 class DailyScheduleDetail(View):
     def get(self,request,pk,add_form=None):
-        require_roles(request.user,READ_ROLES)
+        require_roles(request.user,READ_ROLES | {RMM_SERVICE})
         schedule=get_object_or_404(scope_queryset(DailySchedule.objects.select_related('construction_object','source').defer('source__snapshot'),request.user),pk=pk)
         from .preparation import record
         preparation=record(schedule)
@@ -122,7 +122,8 @@ class DailyScheduleDetail(View):
         return render(request,'planning/daily_schedule_detail.html',dict(gpr_copy_form=copy_form,linked_object_plans=linked_plans(schedule,request.user),schedule=schedule,entries=entries,reference_form=reference_form,can_activate_smg=resource_manager and schedule.status=='APPROVED',can_edit=role_code(request.user) in PLAN_ROLES,table_editable=editable,add_form=add_form or (AddEntryForm(schedule=schedule,user=request.user) if editable else None),has_deviations=any(service.differences(e,e.rows) for e in entries),is_subobject_smg=is_subobject,has_direct_reference=bool(schedule.source_id) and not is_subobject,parent_work_choices=parent_choices,parent_comparison=parent_data,**approval,**layout,**editor,**unified))
 
     def post(self,request,pk):
-        require_roles(request.user,PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'})
+        from .formation_access import FORMATION_RESOURCE_ROLES
+        require_roles(request.user,PLAN_ROLES | FORMATION_RESOURCE_ROLES)
         schedule=get_object_or_404(DailySchedule,pk=pk,company=request.user.company)
         if schedule.status!='DRAFT':raise PermissionDenied('СМГ зафиксирован. Создайте новую редакцию.')
         from .daily_schedule_table import save_table,add_entry
@@ -158,8 +159,10 @@ class DailyScheduleDetail(View):
 
 class DailyScheduleEdit(View):
     def display(self,request,pk,bound=False):
-        require_roles(request.user,READ_ROLES)
-        if bound:require_roles(request.user,PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'})
+        require_roles(request.user,READ_ROLES | {RMM_SERVICE})
+        if bound:
+            from .formation_access import FORMATION_RESOURCE_ROLES
+            require_roles(request.user,PLAN_ROLES | FORMATION_RESOURCE_ROLES)
         entry=get_object_or_404(DailyScheduleEntry.objects.select_related('schedule__source__construction_object').defer('schedule__source__snapshot'),pk=pk,schedule__in=scope_queryset(DailySchedule.objects.all(),request.user))
         if entry.kind=='work':
             allowed=role_code(request.user) in PLAN_ROLES

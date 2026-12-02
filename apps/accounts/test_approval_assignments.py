@@ -74,6 +74,22 @@ class ApprovalAssignmentTests(TestCase):
         response=self.client.post(url,{'action':'delete_formation_rule','rule_id':rule.pk,'reason':'Передача функции'})
         self.assertRedirects(response,url);self.assertFalse(PlanFormationRule.objects.filter(pk=rule.pk).exists())
 
+    def test_admin_matrix_offers_rmm_only_for_labor(self):
+        from apps.resources.models import BrigadeGroup
+        group=BrigadeGroup.objects.create(company=self.company,name='Должности РММ')
+        self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
+        self.assertContains(self.client.get(url),'Служба РММ')
+        response=self.client.post(url,{'action':'add_formation_rule','formation_process':'GPR',
+            'formation_role':'RMM_SERVICE','formation_resource':'equipment','can_add':'on'})
+        self.assertRedirects(response,url)
+        self.assertFalse(PlanFormationRule.objects.filter(company=self.company,role_code='RMM_SERVICE').exists())
+        response=self.client.post(url,{'action':'add_formation_rule','formation_process':'GPR',
+            'formation_role':'RMM_SERVICE','formation_resource':'labor','formation_group':group.pk,
+            'can_add':'on','can_edit':'on'})
+        self.assertRedirects(response,url)
+        rule=PlanFormationRule.objects.get(company=self.company,role_code='RMM_SERVICE')
+        self.assertEqual(rule.resource_kind,'labor');self.assertTrue(rule.can_add);self.assertTrue(rule.can_edit)
+
     def test_portal_role_change_synchronizes_open_gpr_and_smg_routes(self):
         with patch('apps.accounts.approval_assignments.sync_active') as sync:
             with self.captureOnCommitCallbacks(execute=True):

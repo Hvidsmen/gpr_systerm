@@ -169,7 +169,8 @@ def value_rows(entry,values):
 
 @transaction.atomic
 def save_entry(user,entry,values,revision,*,sync_crew=True,access_action='edit'):
-    require_roles(user,PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'})
+    from .formation_access import FORMATION_RESOURCE_ROLES
+    require_roles(user,PLAN_ROLES | FORMATION_RESOURCE_ROLES)
     schedule=DailySchedule.objects.select_for_update().get(pk=entry.schedule_id,company=user.company)
     from core.permissions import require_planning_object
     require_planning_object(user,schedule.construction_object_id)

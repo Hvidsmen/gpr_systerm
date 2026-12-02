@@ -6,7 +6,7 @@ from core.permissions import role_code
 from .models import DailySchedule,PlanFormationRule,PlanLaborGroupPermission
 
 
-FORMATION_RESOURCE_ROLES={'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'}
+FORMATION_RESOURCE_ROLES={'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD','RMM_SERVICE'}
 ACTIONS={'add':'can_add','edit':'can_edit','delete':'can_delete'}
 
 

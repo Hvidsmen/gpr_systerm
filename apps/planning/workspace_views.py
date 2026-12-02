@@ -395,7 +395,8 @@ class WorkspaceEdit(View):
     def get(self, request, pk):
         from core.permissions import scope_queryset
         version=get_object_or_404(scope_queryset(GlobalPlanVersion.objects.filter(workspace__isnull=False),request.user),pk=pk)
-        if version.status not in {'DRAFT','REJECTED'} or role_code(request.user) not in {'ADMIN','PLANNER','MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'}:
+        from .formation_access import FORMATION_RESOURCE_ROLES
+        if version.status not in {'DRAFT','REJECTED'} or role_code(request.user) not in {'ADMIN','PLANNER'} | FORMATION_RESOURCE_ROLES:
             from .global_views import GlobalDetail
             request.gpr_single_page=True
             return GlobalDetail.as_view()(request,pk=pk)
@@ -409,7 +410,8 @@ class WorkspaceEdit(View):
 
     def post(self, request, pk):
         from core.permissions import require_roles
-        require_roles(request.user,{'ADMIN','PLANNER','MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'})
+        from .formation_access import FORMATION_RESOURCE_ROLES
+        require_roles(request.user,{'ADMIN','PLANNER'} | FORMATION_RESOURCE_ROLES)
         version, selected, months = self.setup_version(request, pk)
         if role_code(request.user) not in {'ADMIN','PLANNER'}:
             from .formation_access import can_edit_any_resource

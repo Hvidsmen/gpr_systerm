@@ -1576,6 +1576,7 @@ class PlanFormationRule(BaseCompanyModel):
     ROLE_CHOICES=[
         ('MANAGER','Руководитель проекта'),('SITE_CHIEF','Начальник участка'),
         ('TECH_HEAD','Техническая служба'),('SBO_HEAD','Служба СБО'),
+        ('RMM_SERVICE','Служба РММ'),
     ]
     RESOURCE_CHOICES=[('labor','Люди / должности'),('equipment','Техника'),('fuel','ГСМ')]
     process=models.CharField('Процесс',max_length=10,choices=PROCESS_CHOICES)
@@ -1595,12 +1596,18 @@ class PlanFormationRule(BaseCompanyModel):
         ordering=['process','role_code','resource_kind','construction_object_id','group__sort_order','group__name','pk']
 
     def clean(self):
+        from django.core.exceptions import ValidationError
+
         if self.group_id and self.group.company_id!=self.company_id:
             raise ValidationError('Группа должностей другой компании.')
         if self.construction_object_id and self.construction_object.company_id!=self.company_id:
             raise ValidationError('Строительный объект другой компании.')
         if self.resource_kind!='labor' and self.group_id:
             raise ValidationError('Группа должностей применяется только к разделу «Люди / должности».')
+        if self.role_code=='RMM_SERVICE' and self.resource_kind!='labor':
+            raise ValidationError('Службе РММ можно разрешить только раздел «Люди / должности».')
+        if self.role_code=='RMM_SERVICE' and not self.group_id:
+            raise ValidationError('Для службы РММ выберите конкретную группу должностей.')
         if not any((self.can_add,self.can_edit,self.can_delete)):
             raise ValidationError('Разрешите хотя бы одно действие.')
 

@@ -24,8 +24,8 @@ RECRUITMENT_HEAD='RECRUITMENT_HEAD'
 RECRUITMENT_ROLES={RECRUITER,RECRUITMENT_HEAD}
 ROLES |= CATALOG_MANAGER_ROLES | RECRUITMENT_ROLES
 RMM_SERVICE='RMM_SERVICE'
-# Roles available to administrators are kept separate from roles with portal
-# permissions. RMM access will be added only after its permission matrix is approved.
+# The role stays outside the general portal roles: its only work access is the
+# explicitly whitelisted planning flow below, further restricted by the matrix.
 ASSIGNABLE_ROLES=ROLES | {RMM_SERVICE}
 PERSONNEL_CATALOG_EDIT_ROLES = PLAN_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
 PERSONNEL_CATALOG_READ_ROLES = READ_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
@@ -175,6 +175,19 @@ def check_route(user, match, method):
         require_roles(user,ROLES)
         if method not in {'GET','HEAD'}:raise PermissionDenied
         return
+    if role == RMM_SERVICE:
+        require_roles(user,{RMM_SERVICE})
+        own_account = namespace == 'accounts' and (
+            name in {'settings','logout','password_change','access_pending','impersonation_stop'}
+            or name == 'user_detail' and match.kwargs.get('pk') == user.pk
+        )
+        planning_routes = namespace == 'planning' and name in {
+            'workspace_list','workspace_detail','workspace_edit','workspace_months',
+            'daily_schedule_list','daily_schedule_detail','daily_schedule_edit',
+        }
+        if own_account or planning_routes:
+            return
+        raise PermissionDenied('Службе РММ доступно только добавление назначенных групп должностей в ГПР и СМГ.')
     if role in RECRUITMENT_ROLES:
         require_roles(user,RECRUITMENT_ROLES)
         own_account = namespace == 'accounts' and (name in {'settings','logout','password_change','access_pending','impersonation_stop'} or name == 'user_detail' and match.kwargs.get('pk') == user.pk)
@@ -296,9 +309,9 @@ def check_route(user, match, method):
     if namespace == 'planning' and name in {'resource_replace_gpr','resource_replace_smg'}:
         require_roles(user, PLAN_ROLES | {'MANAGER'}); return
     if namespace == 'planning' and name in {'workspace_edit','workspace_months'}:
-        require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'});return
+        require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
     if namespace == 'planning' and name=='daily_schedule_detail':
-        require_roles(user,READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'});return
+        require_roles(user,READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
     if namespace == 'planning' and name=='smg_cancel_approval':
         require_roles(user,{'ADMIN','CEO'});return
     if namespace == 'planning' and name=='smg_compare':
@@ -424,7 +437,7 @@ def check_route(user, match, method):
             require_roles(user, {'ADMIN','PLANNER','ESTIMATOR'})
             return
         if name == 'daily_schedule_edit':
-            require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'})
+            require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE})
             return
         if name=='version_submit':
             require_roles(user,{'ADMIN','PLANNER'});return
