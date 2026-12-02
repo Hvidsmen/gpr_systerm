@@ -17,7 +17,7 @@
   let openQuickPanel = null;
   const copy = {
     object: ['Добавить комплексный объект', 'Комплексный объект', 'Выберите объект, затем отметьте комплексы и работы, которые нужно добавить в план.'],
-    package: ['Добавить комплексную работу', 'Комплексная работа', 'Комплексная работа добавляется со всеми своими работами в составе своего комплексного объекта. Соседние комплексы не добавляются.'],
+    package: ['Добавить комплексную работу', 'Комплексная работа', 'Выберите комплексную работу, затем отметьте работы из её состава, которые нужно добавить в план.'],
     work: ['Добавить работу', 'Работа', 'Работа добавляется в своём комплексе и комплексном объекте, без соседних работ. Можно выбрать и самостоятельную работу.']
   };
   const matchesObject = row => !objectFilter.value || (objectFilter.value === '__none__' ? !row.object_id : row.object_id === objectFilter.value);
@@ -45,7 +45,7 @@
   const submit = dialog.querySelector('[data-submit-branch]');
   const selectedChecks = () => [...checklist.querySelectorAll('[name="branch_selections"]:checked')];
   function updateSubmit() {
-    const missing = currentLevel === 'object' && !composition.hidden && !selectedChecks().length;
+    const missing = !composition.hidden && !selectedChecks().length;
     submit.disabled = !select.value || missing;
     checkError.hidden = !missing;
   }
@@ -54,9 +54,12 @@
   }
   function renderComposition() {
     checklist.replaceChildren();composition.hidden=true;customized.value='';checkError.hidden=true;
-    if(currentLevel!=='object'||!select.value.startsWith('object:')){updateSubmit();return;}
-    const objectId=select.value.split(':')[1],packages=options.filter(row=>row.object_id===objectId&&row.value.startsWith('package:'));
-    const remembered=checkedByObject.get(objectId);
+    const objectMode=currentLevel==='object'&&select.value.startsWith('object:'),packageMode=currentLevel==='package'&&select.value.startsWith('package:');
+    if(!objectMode&&!packageMode){updateSubmit();return;}
+    const scopeKey=select.value,scopeId=select.value.split(':')[1];
+    const packages=objectMode?options.filter(row=>row.object_id===scopeId&&row.value.startsWith('package:')):options.filter(row=>row.value===select.value);
+    if(packageMode&&!options.some(row=>row.value.startsWith('item:')&&row.package_id===scopeId)){updateSubmit();return;}
+    const remembered=checkedByObject.get(scopeKey);
     packages.forEach(packageRow=>{
       const packageId=packageRow.value.split(':')[1],children=options.filter(row=>row.value.startsWith('item:')&&row.package_id===packageId);
       const block=document.createElement('div');block.className='branch-object-package';
@@ -71,21 +74,21 @@
         const syncPackage=()=>{const count=childBoxes.filter(box=>box.checked).length;packageBox.checked=count===childBoxes.length;packageBox.indeterminate=count>0&&count<childBoxes.length;};
         const descendants=box=>{const ids=new Set([box.dataset.itemId]),result=[];let changed=true;while(changed){changed=false;childBoxes.forEach(candidate=>{if(!ids.has(candidate.dataset.itemId)&&ids.has(candidate.dataset.parentId)){ids.add(candidate.dataset.itemId);result.push(candidate);changed=true;}});}return result;};
         const ancestors=box=>{const byId=new Map(childBoxes.map(candidate=>[candidate.dataset.itemId,candidate])),result=[];let parent=box.dataset.parentId;while(parent&&byId.has(parent)){const candidate=byId.get(parent);result.push(candidate);parent=candidate.dataset.parentId;}return result;};
-        childBoxes.forEach(box=>box.addEventListener('change',()=>{descendants(box).forEach(candidate=>candidate.checked=box.checked);if(!box.checked)ancestors(box).forEach(candidate=>candidate.checked=false);syncPackage();rememberChecks(objectId);updateSubmit();}));
-        packageBox.addEventListener('change',()=>{childBoxes.forEach(box=>box.checked=packageBox.checked);packageBox.indeterminate=false;rememberChecks(objectId);updateSubmit();});
+        childBoxes.forEach(box=>box.addEventListener('change',()=>{descendants(box).forEach(candidate=>candidate.checked=box.checked);if(!box.checked)ancestors(box).forEach(candidate=>candidate.checked=false);syncPackage();rememberChecks(scopeKey);updateSubmit();}));
+        packageBox.addEventListener('change',()=>{childBoxes.forEach(box=>box.checked=packageBox.checked);packageBox.indeterminate=false;rememberChecks(scopeKey);updateSubmit();});
         syncPackage();block.append(childList);
       }else{
         packageBox.name='branch_selections';packageBox.value=packageRow.value;packageBox.checked=remembered?remembered.has(packageRow.value):true;
-        packageBox.addEventListener('change',()=>{rememberChecks(objectId);updateSubmit();});
+        packageBox.addEventListener('change',()=>{rememberChecks(scopeKey);updateSubmit();});
       }
       checklist.append(block);
     });
-    composition.hidden=false;customized.value='1';rememberChecks(objectId);updateSubmit();
+    composition.hidden=false;customized.value='1';rememberChecks(scopeKey);updateSubmit();
   }
   select.addEventListener('change', renderComposition);
-  dialog.querySelector('[data-branch-check-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=true;box.indeterminate=false;});if(select.value)rememberChecks(select.value.split(':')[1]);updateSubmit();});
-  dialog.querySelector('[data-branch-uncheck-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=false;box.indeterminate=false;});if(select.value)rememberChecks(select.value.split(':')[1]);updateSubmit();});
-  planForm.addEventListener('submit',event=>{if(currentLevel==='object'&&!composition.hidden&&!selectedChecks().length){event.preventDefault();updateSubmit();composition.scrollIntoView({block:'nearest'});}});
+  dialog.querySelector('[data-branch-check-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=true;box.indeterminate=false;});if(select.value)rememberChecks(select.value);updateSubmit();});
+  dialog.querySelector('[data-branch-uncheck-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=false;box.indeterminate=false;});if(select.value)rememberChecks(select.value);updateSubmit();});
+  planForm.addEventListener('submit',event=>{if(!composition.hidden&&!selectedChecks().length){event.preventDefault();updateSubmit();composition.scrollIntoView({block:'nearest'});}});
   objectFilter.addEventListener('change', () => {rebuildPackages(); refresh();});
   packageFilter.addEventListener('change', refresh);
   search.addEventListener('input', refresh);

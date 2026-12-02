@@ -4,7 +4,7 @@ import re
 from django.test import TestCase
 from django.urls import reverse
 from django.core.exceptions import ValidationError
-from apps.works.models import ComplexObject,ProjectWork
+from apps.works.models import ComplexObject,ProjectWork,ProjectWorkItem
 from . import test_workspace as fixtures
 from . import test_daily_schedule as daily_fixtures
 from .models import WorkMonthAllocation
@@ -92,14 +92,23 @@ class BranchSelectionTests(TestCase):
         self.assertEqual(response.status_code,302)
         self.assertFalse(self.version.work_allocations.exists())
 
+    def test_package_checklist_adds_only_checked_work(self):
+        response=self.client.post(self.url,{'selection':f'package:{self.composite.pk}','object_customized':'1',
+            'branch_selections':[f'item:{self.b.pk}'],'months':['2026-01-01']})
+        self.assertEqual(response.status_code,302)
+        self.assertEqual(self.version.work_allocations.get().selected_item_ids,[self.b.pk])
+
     def test_checked_object_selection_is_scoped_and_all_children_become_full_package(self):
         selected=resolve_checked(ProjectWork.objects.filter(company=self.company),f'object:{self.facility.pk}',
             [f'item:{self.a.pk}',f'item:{self.b.pk}'],True,user=self.planner)
         self.assertEqual([(work.pk,items) for work,items in selected],[(self.composite.pk,[])])
         other=ComplexObject.objects.create(company=self.company,construction_object=self.obj,name='Другой объект')
         foreign=ProjectWork.objects.create(company=self.company,section=self.composite.section,kind='COMPOSITE',complex_object=other,name='Чужой комплекс',unit='шт')
+        foreign_item=ProjectWorkItem.objects.create(company=self.company,project_work=foreign,name='Чужая работа',unit='м',quantity_per_unit=1)
         with self.assertRaises(ValidationError):
             resolve_checked(ProjectWork.objects.filter(company=self.company),f'object:{self.facility.pk}',[f'package:{foreign.pk}'],True,user=self.planner)
+        with self.assertRaises(ValidationError):
+            resolve_checked(ProjectWork.objects.filter(company=self.company),f'package:{self.composite.pk}',[f'item:{foreign_item.pk}'],True,user=self.planner)
 
     def test_repeated_addition_and_expansion_preserve_existing_child_volume(self):
         self.add(f'item:{self.a.pk}')
@@ -246,6 +255,14 @@ class DailyBranchSelectionTests(TestCase):
         self.assertEqual(response.status_code,302)
         entry=self.schedule.entries.get(key='work:'+str(self.composite.pk))
         self.assertEqual([item['id'] for item in entry.metadata['items']],[self.b.pk])
+
+    def test_smg_package_checklist_adds_only_checked_work(self):
+        self.prepare()
+        url=reverse('planning:daily_schedule_detail',args=[self.schedule.pk])
+        response=self.client.post(url,{'kind':'work','selection':f'package:{self.composite.pk}','object_customized':'1','branch_selections':[f'item:{self.a.pk}']})
+        self.assertEqual(response.status_code,302)
+        entry=self.schedule.entries.get(key='work:'+str(self.composite.pk))
+        self.assertEqual([item['id'] for item in entry.metadata['items']],[self.a.pk])
 
     def test_creation_and_next_revision_retain_monthly_branch(self):
         from .workspace_services import specification

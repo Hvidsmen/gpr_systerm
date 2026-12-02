@@ -57,17 +57,24 @@ def resolve(works,selection,*,user=None):
 
 
 def resolve_checked(works,selection,branches=None,customized=False,*,user=None):
-    """Resolve an object and, when requested, only its checked packages/items."""
+    """Resolve an object/package and, when requested, only checked children."""
     if not customized:return resolve(works,selection,user=user)
-    try:kind,raw=selection.split(':');object_id=int(raw)
-    except (AttributeError,ValueError):raise ValidationError('Выберите комплексный объект.')
-    if kind!='object':raise ValidationError('Выбор состава применяется только к комплексному объекту.')
+    try:kind,raw=selection.split(':');scope_id=int(raw)
+    except (AttributeError,ValueError):raise ValidationError('Выберите комплексный объект или комплексную работу.')
+    if kind not in {'object','package'}:raise ValidationError('Выбор состава применяется только к объекту или комплексной работе.')
     if not branches:raise ValidationError('Отметьте хотя бы один комплекс или работу для добавления.')
+    package_scope=None
+    if kind=='package':
+        scoped=resolve(works,selection,user=user)
+        if len(scoped)!=1 or scoped[0][0].kind!='COMPOSITE':raise ValidationError('Выберите комплексную работу.')
+        package_scope=scoped[0][0]
     merged={}
     for token in branches:
         if str(token).startswith('object:'):raise ValidationError('В составе объекта выберите комплексы или работы.')
+        if package_scope and not str(token).startswith('item:'):raise ValidationError('В составе комплексной работы выберите отдельные работы.')
         for work,selected in resolve(works,token,user=user):
-            if work.complex_object_id!=object_id:raise ValidationError('Выбранная работа не относится к комплексному объекту.')
+            if kind=='object' and work.complex_object_id!=scope_id:raise ValidationError('Выбранная работа не относится к комплексному объекту.')
+            if package_scope and work.pk!=package_scope.pk:raise ValidationError('Выбранная работа не относится к комплексной работе.')
             current=merged.get(work.pk)
             if current is None:
                 merged[work.pk]=[work,None if not selected else set(selected)]
