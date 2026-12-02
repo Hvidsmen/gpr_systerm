@@ -63,7 +63,9 @@ class ApprovalAssignmentTests(TestCase):
             'can_add':'on','can_edit':'on'})
         self.assertRedirects(response,url)
         rule=PlanFormationRule.objects.get(company=self.company,process='GPR',role_code='TECH_HEAD')
+        paired=PlanFormationRule.objects.get(company=self.company,process='SMG',role_code='TECH_HEAD')
         self.assertEqual(rule.resource_kind,'equipment');self.assertEqual(rule.construction_object,self.parent)
+        self.assertEqual(paired.resource_kind,'equipment');self.assertEqual(paired.construction_object,self.parent)
         self.assertTrue(rule.can_add);self.assertTrue(rule.can_edit);self.assertFalse(rule.can_delete)
         page=self.client.get(url);self.assertContains(page,'Матрица формирования и корректировки ГПР/СМГ')
         response=self.client.post(url,{'action':'save_formation_rule','rule_id':rule.pk,
@@ -72,7 +74,8 @@ class ApprovalAssignmentTests(TestCase):
         response=self.client.post(url,{'action':'delete_formation_rule','rule_id':rule.pk,'reason':''})
         self.assertRedirects(response,url);self.assertTrue(PlanFormationRule.objects.filter(pk=rule.pk).exists())
         response=self.client.post(url,{'action':'delete_formation_rule','rule_id':rule.pk,'reason':'Передача функции'})
-        self.assertRedirects(response,url);self.assertFalse(PlanFormationRule.objects.filter(pk=rule.pk).exists())
+        self.assertRedirects(response,url);self.assertFalse(PlanFormationRule.objects.filter(
+            company=self.company,role_code='TECH_HEAD').exists())
 
     def test_admin_matrix_offers_rmm_only_for_labor(self):
         from apps.resources.models import BrigadeGroup
@@ -92,7 +95,8 @@ class ApprovalAssignmentTests(TestCase):
             'can_add':'on','can_edit':'on'})
         self.assertRedirects(response,url)
         rules=PlanFormationRule.objects.filter(company=self.company,role_code='RMM_SERVICE')
-        self.assertEqual(rules.count(),2);self.assertEqual(set(rules.values_list('group_id',flat=True)),{group.pk,second_group.pk})
+        self.assertEqual(rules.count(),4);self.assertEqual(set(rules.values_list('group_id',flat=True)),{group.pk,second_group.pk})
+        self.assertEqual(set(rules.values_list('process',flat=True)),{'GPR','SMG'})
         for rule in rules:
             self.assertEqual(rule.resource_kind,'labor');self.assertTrue(rule.can_add);self.assertTrue(rule.can_edit)
             self.assertEqual(list(rule.users.all()),[rmm])
@@ -108,8 +112,8 @@ class ApprovalAssignmentTests(TestCase):
             resource_kind='labor',ungrouped_only=True,can_add=True,can_edit=True,can_delete=True)
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
         page=self.client.get(url)
-        bundle=next(row for matrix in page.context['formation_matrices'] if matrix['code']=='GPR'
-            for row in matrix['rules'] if row['role_code']=='TECH_HEAD' and row['resource_kind']=='labor')
+        bundle=next(row for row in page.context['formation_rules']
+            if row['role_code']=='TECH_HEAD' and row['resource_kind']=='labor')
         self.assertEqual(len(bundle['rules']),3);self.assertTrue(bundle['ungrouped'])
         self.assertContains(page,'Без группы')
         response=self.client.post(url,{'action':'save_formation_rule',
@@ -117,11 +121,30 @@ class ApprovalAssignmentTests(TestCase):
             'formation_groups_submitted':'1','formation_groups':[str(first.pk),'__ungrouped__'],
             'can_add':'on','reason':'Уточнили группы технической службы'})
         self.assertRedirects(response,url)
-        saved=PlanFormationRule.objects.filter(company=self.company,process='GPR',role_code='TECH_HEAD',
+        saved=PlanFormationRule.objects.filter(company=self.company,role_code='TECH_HEAD',
             resource_kind='labor')
-        self.assertEqual(saved.count(),2)
+        self.assertEqual(saved.count(),4)
         self.assertEqual(set(saved.values_list('group_id','ungrouped_only')),{(first.pk,False),(None,True)})
+        self.assertEqual(set(saved.values_list('process',flat=True)),{'GPR','SMG'})
         self.assertTrue(all(rule.can_add and not rule.can_edit and not rule.can_delete for rule in saved))
+
+    def test_existing_gpr_and_smg_rules_are_merged_without_losing_access(self):
+        from django.apps import apps
+        from importlib import import_module
+        from apps.resources.models import BrigadeGroup
+
+        first=BrigadeGroup.objects.create(company=self.company,name='Группа только ГПР')
+        second=BrigadeGroup.objects.create(company=self.company,name='Группа только СМГ')
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='labor',group=first,can_add=True,can_edit=False,can_delete=False)
+        PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='TECH_HEAD',
+            resource_kind='labor',group=second,can_add=False,can_edit=True,can_delete=False)
+        import_module('apps.planning.migrations.0060_unify_gpr_smg_formation_rules').unify_rules(apps,None)
+        rules=PlanFormationRule.objects.filter(company=self.company,role_code='TECH_HEAD',resource_kind='labor')
+        self.assertEqual(rules.count(),4)
+        self.assertEqual(set(rules.values_list('process',flat=True)),{'GPR','SMG'})
+        self.assertEqual(set(rules.values_list('group_id',flat=True)),{first.pk,second.pk})
+        self.assertTrue(all(rule.can_add and rule.can_edit and not rule.can_delete for rule in rules))
 
     def test_portal_role_change_synchronizes_open_gpr_and_smg_routes(self):
         with patch('apps.accounts.approval_assignments.sync_active') as sync:

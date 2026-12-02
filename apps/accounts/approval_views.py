@@ -9,6 +9,9 @@ from .approval_assignments import PROCESS_STAGES, accepted_roles, disable, repla
 from .models import ApprovalAssignment, ApprovalAssignmentChange, ApprovalNotice, ApprovalObserver, Role, User
 
 
+FORMATION_PROCESSES=('GPR','SMG')
+
+
 def _formation_rule_ids(request):
     raw=request.POST.get('rule_ids') or request.POST.get('rule_id','')
     try:values={int(value) for value in raw.split(',') if value.strip()}
@@ -33,24 +36,37 @@ def _formation_scope_values(request,company,resource):
     return scopes or [(None,False)]
 
 
+def _expand_formation_bundle(company,rules):
+    if not rules:return rules
+    seed=rules[0]
+    user_ids=tuple(sorted(seed.users.values_list('pk',flat=True)))
+    candidates=type(seed).objects.filter(company=company,role_code=seed.role_code,
+        resource_kind=seed.resource_kind,construction_object_id=seed.construction_object_id,
+        process__in=FORMATION_PROCESSES).prefetch_related('users')
+    return [candidate for candidate in candidates
+        if tuple(sorted(candidate.users.values_list('pk',flat=True)))==user_ids]
+
+
 def _formation_bundles(rules):
     bundles={}
     for rule in rules:
         people=tuple(sorted(rule.users.all(),key=lambda person:person.pk))
-        key=(rule.process,rule.role_code,rule.resource_kind,rule.construction_object_id,
+        key=(rule.role_code,rule.resource_kind,rule.construction_object_id,
             tuple(person.pk for person in people))
         bundle=bundles.setdefault(key,{
-            'process':rule.process,'role_code':rule.role_code,'role_label':rule.get_role_code_display(),
+            'role_code':rule.role_code,'role_label':rule.get_role_code_display(),
             'resource_kind':rule.resource_kind,'resource_label':rule.get_resource_kind_display(),
             'construction_object':rule.construction_object,'users':people,
             'formation_user_ids':{person.pk for person in people},'rules':[],
+            'processes':set(),
             'groups':[],'group_ids':set(),'all_groups':False,'ungrouped':False,
             'can_add':False,'can_edit':False,'can_delete':False,
         })
-        bundle['rules'].append(rule);bundle['can_add']|=rule.can_add
+        bundle['rules'].append(rule);bundle['processes'].add(rule.process);bundle['can_add']|=rule.can_add
         bundle['can_edit']|=rule.can_edit;bundle['can_delete']|=rule.can_delete
         if rule.group_id:
-            bundle['groups'].append(rule.group);bundle['group_ids'].add(rule.group_id)
+            if rule.group_id not in bundle['group_ids']:bundle['groups'].append(rule.group)
+            bundle['group_ids'].add(rule.group_id)
         elif rule.ungrouped_only:bundle['ungrouped']=True
         else:bundle['all_groups']=True
     result=[]
@@ -77,6 +93,7 @@ def settings_view(request):
                     rule_ids=_formation_rule_ids(request)
                     rules=list(PlanFormationRule.objects.filter(pk__in=rule_ids,company=request.user.company).prefetch_related('users'))
                     if len(rules)!=len(rule_ids):raise ValidationError('Правило корректировки уже удалено или недоступно.')
+                    rules=_expand_formation_bundle(request.user.company,rules)
                     with transaction.atomic():
                         for rule in rules:
                             assigned=list(rule.users.values_list('pk',flat=True))
@@ -92,8 +109,9 @@ def settings_view(request):
                     rule_ids=_formation_rule_ids(request)
                     rules=list(PlanFormationRule.objects.filter(pk__in=rule_ids,company=request.user.company).prefetch_related('users'))
                     if len(rules)!=len(rule_ids):raise ValidationError('Правило корректировки уже удалено или недоступно.')
+                    rules=_expand_formation_bundle(request.user.company,rules)
                     rule=rules[0]
-                    signatures={(item.process,item.role_code,item.resource_kind,item.construction_object_id,
+                    signatures={(item.role_code,item.resource_kind,item.construction_object_id,
                         tuple(sorted(item.users.values_list('pk',flat=True)))) for item in rules}
                     if len(signatures)!=1:raise ValidationError('Выбранные правила относятся к разным областям доступа.')
                     user_ids=request.POST.getlist('formation_users')
@@ -104,7 +122,10 @@ def settings_view(request):
                     if request.POST.get('formation_groups_submitted'):
                         scopes=_formation_scope_values(request,request.user.company,rule.resource_kind)
                     else:
-                        scopes=[(item.group,item.ungrouped_only) for item in rules]
+                        scopes=[];seen_scopes=set()
+                        for item in rules:
+                            scope_key=(item.group_id,item.ungrouped_only)
+                            if scope_key not in seen_scopes:scopes.append((item.group,item.ungrouped_only));seen_scopes.add(scope_key)
                     if rule.role_code=='RMM_SERVICE' and any(group is None and not ungrouped for group,ungrouped in scopes):
                         raise ValidationError('Для службы РММ выберите группу должностей или область «Без группы».')
                     can_add=bool(request.POST.get('can_add'));can_edit=bool(request.POST.get('can_edit'))
@@ -112,27 +133,31 @@ def settings_view(request):
                     old={'rules':[{'id':item.pk,'group':item.group_id,'ungrouped':item.ungrouped_only,
                         'add':item.can_add,'edit':item.can_edit,'delete':item.can_delete} for item in rules],
                         'users':list(rule.users.values_list('pk',flat=True))}
+                    role=rule.role_code;resource=rule.resource_kind;object_value=rule.construction_object
                     with transaction.atomic():
                         reusable=list(rules)
                         saved=[]
-                        for group,ungrouped in scopes:
-                            item=reusable.pop(0) if reusable else PlanFormationRule(company=request.user.company,
-                                process=rule.process,role_code=rule.role_code,resource_kind=rule.resource_kind,
-                                construction_object=rule.construction_object)
-                            item.group=group;item.ungrouped_only=ungrouped;item.can_add=can_add
-                            item.can_edit=can_edit;item.can_delete=can_delete;item.changed_by=request.user
-                            item.full_clean();item.save();item.users.set(users);saved.append(item)
+                        for process in FORMATION_PROCESSES:
+                            for group,ungrouped in scopes:
+                                exact=next((item for item in reusable if item.process==process and
+                                    item.group_id==getattr(group,'pk',None) and item.ungrouped_only==ungrouped),None)
+                                item=exact or (reusable[0] if reusable else PlanFormationRule(company=request.user.company))
+                                if item in reusable:reusable.remove(item)
+                                item.process=process;item.role_code=role;item.resource_kind=resource
+                                item.construction_object=object_value;item.group=group;item.ungrouped_only=ungrouped
+                                item.can_add=can_add;item.can_edit=can_edit;item.can_delete=can_delete
+                                item.changed_by=request.user;item.full_clean();item.save();item.users.set(users);saved.append(item)
                         PlanFormationRule.objects.filter(pk__in=[item.pk for item in reusable]).delete()
                     AuditLog.objects.create(user=request.user,action='UPDATE',entity_type='planning.planformationrule',
                         entity_id=str(saved[0].pk),old_value=old,new_value={
-                        'groups':[item.group_id for item in saved if item.group_id],
+                        'groups':sorted({item.group_id for item in saved if item.group_id}),
                         'ungrouped':any(item.ungrouped_only for item in saved),'all_groups':any(
                             not item.group_id and not item.ungrouped_only for item in saved),
                         'add':can_add,'edit':can_edit,'delete':can_delete,
                         'users':[user.pk for user in users]},comment=reason)
                     messages.success(request,'Группы, действия и исполнители роли обновлены.')
                 else:
-                    process=request.POST.get('formation_process','');role=request.POST.get('formation_role','')
+                    role=request.POST.get('formation_role','')
                     resource=request.POST.get('formation_resource','');object_id=request.POST.get('formation_object','').strip()
                     object_value=ConstructionObject.objects.get(pk=object_id,company=request.user.company) if object_id else None
                     user_ids=request.POST.getlist('formation_users')
@@ -145,24 +170,25 @@ def settings_view(request):
                         raise ValidationError('Для службы РММ выберите группу должностей или область «Без группы».')
                     created=[]
                     with transaction.atomic():
-                        for group,ungrouped in scopes:
-                            rule=PlanFormationRule(company=request.user.company,process=process,role_code=role,
-                                resource_kind=resource,construction_object=object_value,group=group,ungrouped_only=ungrouped,
-                                can_add=bool(request.POST.get('can_add')),can_edit=bool(request.POST.get('can_edit')),
-                                can_delete=bool(request.POST.get('can_delete')),changed_by=request.user)
-                            duplicate=PlanFormationRule.objects.filter(company=rule.company,process=rule.process,
-                                role_code=rule.role_code,resource_kind=rule.resource_kind,
-                                construction_object=rule.construction_object,group=rule.group,
-                                ungrouped_only=rule.ungrouped_only).exists()
-                            if duplicate:raise ValidationError('Такое правило корректировки уже существует. Измените существующее правило или выберите другую область.')
-                            rule.full_clean();rule.save();rule.users.set(users);created.append(rule)
-                            AuditLog.objects.create(user=request.user,action='CREATE',entity_type='planning.planformationrule',
-                                entity_id=str(rule.pk),new_value={'process':rule.process,'role':rule.role_code,
-                                'resource':rule.resource_kind,'group':rule.group_id,'ungrouped':rule.ungrouped_only,
-                                'object':rule.construction_object_id,
-                                'users':[user.pk for user in users],'add':rule.can_add,'edit':rule.can_edit,
-                                'delete':rule.can_delete},comment='Добавлено правило матрицы корректировки')
-                    messages.success(request,f'Добавлено правил корректировки: {len(created)}.')
+                        for process in FORMATION_PROCESSES:
+                            for group,ungrouped in scopes:
+                                rule=PlanFormationRule(company=request.user.company,process=process,role_code=role,
+                                    resource_kind=resource,construction_object=object_value,group=group,ungrouped_only=ungrouped,
+                                    can_add=bool(request.POST.get('can_add')),can_edit=bool(request.POST.get('can_edit')),
+                                    can_delete=bool(request.POST.get('can_delete')),changed_by=request.user)
+                                duplicate=PlanFormationRule.objects.filter(company=rule.company,process=rule.process,
+                                    role_code=rule.role_code,resource_kind=rule.resource_kind,
+                                    construction_object=rule.construction_object,group=rule.group,
+                                    ungrouped_only=rule.ungrouped_only).exists()
+                                if duplicate:raise ValidationError('Такое правило корректировки уже существует. Измените существующее правило или выберите другую область.')
+                                rule.full_clean();rule.save();rule.users.set(users);created.append(rule)
+                                AuditLog.objects.create(user=request.user,action='CREATE',entity_type='planning.planformationrule',
+                                    entity_id=str(rule.pk),new_value={'process':rule.process,'role':rule.role_code,
+                                    'resource':rule.resource_kind,'group':rule.group_id,'ungrouped':rule.ungrouped_only,
+                                    'object':rule.construction_object_id,
+                                    'users':[user.pk for user in users],'add':rule.can_add,'edit':rule.can_edit,
+                                    'delete':rule.can_delete},comment='Добавлено общее правило матрицы корректировки ГПР/СМГ')
+                    messages.success(request,'Общее правило корректировки добавлено для ГПР и СМГ.')
             except (ValidationError,ConstructionObject.DoesNotExist,BrigadeGroup.DoesNotExist,ValueError) as exc:
                 messages.error(request,'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Выберите объект и группу своей компании.')
             return redirect('accounts:approval_settings')
@@ -280,10 +306,8 @@ def settings_view(request):
     formation_rules=list(PlanFormationRule.objects.filter(company=request.user.company).select_related(
         'group','construction_object','changed_by').prefetch_related('users__role'))
     formation_bundles=_formation_bundles(formation_rules)
-    formation_matrices=[{'code':code,'label':label,'rules':[bundle for bundle in formation_bundles if bundle['process']==code]}
-        for code,label in PlanFormationRule.PROCESS_CHOICES]
     return render(request,'accounts/approval_settings.html',{'processes':rows,'history':history,'notices':notices,
         'observers':observers,'observer_choices':observer_choices,'approval_objects':objects,'approval_camps':camps,
-        'formation_groups':formation_groups,'formation_matrices':formation_matrices,
+        'formation_groups':formation_groups,'formation_rules':formation_bundles,
         'formation_roles':PlanFormationRule.ROLE_CHOICES,'formation_resources':PlanFormationRule.RESOURCE_CHOICES,
         'formation_labor_groups':labor_groups,'formation_people':formation_people})

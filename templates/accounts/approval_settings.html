@@ -11,13 +11,12 @@
 <section class="card mb-3">
   <div class="card-header"><h2 class="h5 mb-0">Матрица формирования и корректировки ГПР/СМГ</h2></div>
   <div class="card-body">
-    <p class="text-muted">Определяет, какая роль и какие конкретные сотрудники могут добавлять, изменять и удалять людей, технику и ГСМ. Руководитель проекта и начальник участка дополнительно должны быть назначены участниками конкретного плана.</p>
-    {% for matrix in formation_matrices %}
-    <section class="border rounded p-3 mb-3"><h3 class="h5">{{ matrix.label }}</h3>
+    <p class="text-muted">Единые правила одновременно действуют в ГПР и СМГ. Они определяют, какая роль и какие конкретные сотрудники могут добавлять, изменять и удалять людей, технику и ГСМ. Руководитель проекта и начальник участка дополнительно должны быть назначены участниками конкретного плана.</p>
+    <section class="border rounded p-3 mb-3"><h3 class="h5">ГПР и СМГ</h3>
       <div class="table-responsive mb-3"><table class="table table-sm align-middle">
         <thead><tr><th>Роль</th><th>Сотрудники</th><th>Раздел</th><th>Область</th><th>Действия</th><th></th></tr></thead><tbody>
         <tr class="table-light"><td><strong>Планировщик</strong></td><td>Все активные планировщики</td><td>Все разделы плана</td><td>Все объекты и группы должностей</td><td><span class="badge bg-primary">Полный доступ</span></td><td class="text-muted text-end">Системное правило</td></tr>
-        {% for rule in matrix.rules %}
+        {% for rule in formation_rules %}
         <tr>
           <td>{{ rule.role_label }}</td>
           <td>{% if rule.formation_user_ids %}{% for person in rule.users %}<span class="badge bg-light text-dark border">{{ person.full_name }}</span> {% endfor %}{% else %}<span class="text-muted">Все пользователи роли</span>{% endif %}</td>
@@ -38,7 +37,7 @@
         </tr>
         {% empty %}<tr><td colspan="6" class="text-muted">Дополнительные правила ещё не настроены.</td></tr>{% endfor %}
         </tbody></table></div>
-      <details><summary class="btn btn-sm btn-primary">Добавить правило корректировки</summary><form method="post" class="card card-body mt-2">{% csrf_token %}<input type="hidden" name="action" value="add_formation_rule"><input type="hidden" name="formation_process" value="{{ matrix.code }}"><div class="row g-2">
+      <details><summary class="btn btn-sm btn-primary">Добавить правило корректировки</summary><form method="post" class="card card-body mt-2">{% csrf_token %}<input type="hidden" name="action" value="add_formation_rule"><div class="row g-2">
         <div class="col-lg-3"><label class="form-label">Роль портала</label><select class="form-select" name="formation_role" data-formation-role required>{% for code,label in formation_roles %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></div>
         <div class="col-lg-3"><label class="form-label">Раздел плана</label><select class="form-select" name="formation_resource" data-formation-resource required>{% for code,label in formation_resources %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></div>
         <div class="col-lg-3"><label class="form-label">Строительный объект</label><select class="form-select" name="formation_object"><option value="">Все объекты</option>{% for object in approval_objects %}<option value="{{ object.pk }}">{{ object.project.name }} → {{ object.name }}</option>{% endfor %}</select></div>
@@ -46,7 +45,6 @@
         <div class="col-12" data-formation-groups-wrap><label class="form-label">Группы должностей</label><select class="form-select" name="formation_groups" multiple size="7"><option value="__all__">Все группы, включая должности без группы</option><option value="__ungrouped__" selected>Без группы — группа должности не назначена</option>{% for group in formation_labor_groups %}<option value="{{ group.pk }}">{{ group.name }}</option>{% endfor %}</select><div class="form-text">«Без группы» включено по умолчанию. Можно добавить нужные группы; для службы РММ выберите хотя бы группу или «Без группы».</div></div>
       </div><fieldset class="d-flex flex-wrap gap-3 my-3"><legend class="h6 mb-1">Разрешённые действия</legend><label><input type="checkbox" name="can_add" checked> Добавлять</label><label><input type="checkbox" name="can_edit" checked> Изменять</label><label><input type="checkbox" name="can_delete" checked> Удалять</label></fieldset><button class="btn btn-primary align-self-start">Добавить правило</button></form></details>
     </section>
-    {% endfor %}
   </div>
 </section>
 
