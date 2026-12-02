@@ -13,14 +13,16 @@ from django.views.decorators.http import require_http_methods
 from core.permissions import require_roles,role_code
 from core.fact_edit_window import window_context,require_fact_day
 from . import transport,camp_fuel,fuel_access
-from .camp_fuel_models import CampFuelDay,FUEL_CHOICES,mass_kilograms,mass_tonnes,volume_liters
+from .camp_fuel_models import CampFuelDay,ENTRY_FUEL_CHOICES,FUEL_CHOICES,mass_kilograms,mass_tonnes,volume_liters
 
 
 class Selector(forms.Form):
     camp=forms.ModelChoiceField(label='Местонахождение',queryset=None)
     date=forms.DateField(label='Дата',widget=forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}))
-    def __init__(self,*args,user,**kwargs):
+    fuel_type=forms.ChoiceField(label='Вид топлива',choices=ENTRY_FUEL_CHOICES)
+    def __init__(self,*args,user,include_legacy=False,**kwargs):
         super().__init__(*args,**kwargs);self.fields['camp'].queryset=fuel_access.camps_for(user)
+        if include_legacy:self.fields['fuel_type'].choices=[*ENTRY_FUEL_CHOICES,('TOTAL','Общий ГСМ · архив')]
 
 
 class DayForm(forms.Form):
@@ -53,7 +55,7 @@ class DayForm(forms.Form):
 def excel(camp,fuel_type,rows):
     from openpyxl import Workbook
     from openpyxl.styles import Font
-    book=Workbook();sheet=book.active;sheet.title='ГСМ местонахождения'
+    book=Workbook();sheet=book.active;sheet.title=dict(FUEL_CHOICES)[fuel_type][:31]
     sheet.append(['Дата','Местонахождение','Остаток на начало, л','Плотность на начало, кг/л','Остаток на начало, кг','Приход, л','Плотность прихода, кг/л','Приход, кг','Расход, л','Плотность расхода, кг/л','Расход, кг','Движение за сутки, л','Движение за сутки, кг','Остаток на конец, л','Плотность на конец, кг/л','Остаток на конец, кг','Комментарий','Первоначальный автор'])
     for row in rows:
         sheet.append([row.date,camp.name,row.opening_liters,row.opening_density,row.opening_kilograms,row.received_volume_liters,row.received_density,row.received_kilograms,row.consumed_volume_liters,row.consumed_density,row.consumed_kilograms,row.movement_liters,row.movement_kilograms,row.closing_liters,row.closing_density,row.closing_kilograms,row.comment,str(row.recorded_by or '')])
@@ -67,7 +69,7 @@ def excel(camp,fuel_type,rows):
     for col in sheet.columns:sheet.column_dimensions[col[0].column_letter].width=min(55,max(18,max(len(str(c.value or '')) for c in col)+2))
     stream=BytesIO();book.save(stream)
     response=HttpResponse(stream.getvalue(),content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition']='attachment; filename="camp-fuel.xlsx"';return response
+    response['Content-Disposition']=f'attachment; filename="camp-fuel-{fuel_type.lower()}.xlsx"';return response
 
 
 @login_required
@@ -76,16 +78,16 @@ def board(request):
     require_roles(request.user,fuel_access.OPERATORS if request.method=='POST' else fuel_access.READERS)
     source=request.POST if request.method=='POST' else request.GET
     first=fuel_access.camps_for(request.user).first()
-    defaults={'camp':str(first.pk) if first else '', 'date':str(timezone.localdate())}
-    selector=Selector({**defaults,**source.dict()},user=request.user)
+    defaults={'camp':str(first.pk) if first else '', 'date':str(timezone.localdate()),'fuel_type':'DIESEL'}
+    selector=Selector({**defaults,**source.dict()},user=request.user,include_legacy=request.method=='GET' and source.get('fuel_type')=='TOTAL')
     context={'selector':selector}
     if not first:return render(request,'production/camp_fuel.html',context,status=400 if request.method=='POST' else 200)
     if not selector.is_valid():return render(request,'production/camp_fuel.html',context,status=400)
-    camp,day=(selector.cleaned_data[k] for k in ('camp','date'))
-    fuel_type='TOTAL'
+    camp,day,fuel_type=(selector.cleaned_data[k] for k in ('camp','date','fuel_type'))
+    if request.method=='POST' and fuel_type not in dict(ENTRY_FUEL_CHOICES):raise PermissionDenied('Общий журнал ГСМ доступен только для просмотра. Выберите дизельное топливо или бензин АИ-95.')
     fuel_access.authorize(request.user,camp,False)
     context.update(window_context(request.user,day))
-    editable=context['fact_day_editable'] and role_code(request.user) in fuel_access.OPERATORS
+    editable=context['fact_day_editable'] and role_code(request.user) in fuel_access.OPERATORS and fuel_type in dict(ENTRY_FUEL_CHOICES)
     if request.method=='POST':
         try:require_fact_day(request.user,day)
         except ValidationError as exc:raise PermissionDenied('; '.join(exc.messages))
@@ -103,22 +105,28 @@ def board(request):
         try:camp_fuel.save_day(request.user,camp,day,fuel_type,**values)
         except ValidationError as exc:form.add_error(None,'; '.join(exc.messages))
         else:
-            messages.success(request,'Баланс ГСМ сохранён. Остатки следующих дней пересчитаны; история изменений сохранена.')
+            messages.success(request,f'Баланс «{dict(FUEL_CHOICES)[fuel_type]}» сохранён. Остатки следующих дней пересчитаны; история изменений сохранена.')
             return redirect(reverse('production:camp_fuel')+'?'+urlencode(selector.cleaned_data|{'camp':camp.pk}))
     rows=camp_fuel.ledger(camp,fuel_type).filter(date__lte=day).select_related('recorded_by')
     if request.GET.get('export')=='xlsx':return excel(camp,fuel_type,rows)
     fragment=request.GET.get('fragment')
-    if fragment=='ledger':return render(request,'production/_camp_fuel_ledger.html',{'rows':rows.order_by('-date')[:60],'camp':camp})
+    if fragment=='ledger':return render(request,'production/_camp_fuel_ledger.html',{'rows':rows.order_by('-date')[:60],'camp':camp,'fuel_type':fuel_type})
     if fragment=='revisions':
         from .history_views import visible_revisions,changes
-        revisions=visible_revisions(request.user).filter(entity_type='production.campfuelday',camp_ids__0=camp.pk).order_by('-created_at')[:30]
+        entity_ids=[str(pk) for pk in camp_fuel.ledger(camp,fuel_type).values_list('pk',flat=True)]
+        revisions=visible_revisions(request.user).filter(entity_type='production.campfuelday',entity_id__in=entity_ids).order_by('-created_at')[:30]
         for revision in revisions:revision.changes=changes(revision)
         return render(request,'production/_camp_fuel_revisions.html',{'revisions':revisions})
     closing=current.actual_balance if current else opening
-    fragment_query=urlencode({'camp':camp.pk,'date':str(day)})
+    fragment_query=urlencode({'camp':camp.pk,'date':str(day),'fuel_type':fuel_type})
+    fuel_tabs=[{'value':value,'label':label,'active':value==fuel_type,
+        'url':'?'+urlencode({'camp':camp.pk,'date':str(day),'fuel_type':value})} for value,label in ENTRY_FUEL_CHOICES]
+    legacy_available=CampFuelDay.objects.filter(company=request.user.company,camp=camp,fuel_type='TOTAL').exists()
     context.update(camp=camp,day=day,fuel_type=fuel_type,fuel_label=dict(FUEL_CHOICES)[fuel_type],form=form,editable=editable,current=current,
         opening=opening,closing=closing,opening_liters=volume_liters(opening),closing_liters=volume_liters(closing),opening_density=initial['opening_density'],closing_density=initial['closing_density'],
         opening_kilograms=mass_kilograms(opening,initial['opening_density']),closing_kilograms=mass_kilograms(closing,initial['closing_density']),
         opening_tonnes=mass_tonnes(opening,initial['opening_density']),closing_tonnes=mass_tonnes(closing,initial['closing_density']),ledger_url='?'+fragment_query+'&fragment=ledger',revisions_url='?'+fragment_query+'&fragment=revisions',
-        query=urlencode({'camp':camp.pk,'date':str(day)}),camp_query=urlencode({'camp':camp.pk,'date':str(day)}))
+        fuel_tabs=fuel_tabs,legacy=fuel_type=='TOTAL',legacy_available=legacy_available,
+        legacy_url='?'+urlencode({'camp':camp.pk,'date':str(day),'fuel_type':'TOTAL'}),
+        query=urlencode({'camp':camp.pk,'date':str(day),'fuel_type':fuel_type}),camp_query=urlencode({'camp':camp.pk,'date':str(day),'fuel_type':fuel_type}))
     return render(request,'production/camp_fuel.html',context,status=400 if request.method=='POST' else 200)

@@ -181,30 +181,37 @@ class SmgPeriodReportTests(TestCase):
         self.assertEqual((row['plan'], row['actual']), (2, 1))
         self.assertEqual(row['unit'], 'чел.')
 
-    def test_fuel_object_plan_separate_from_shared_camp_total_no_legacy_double_count(self):
+    def test_fuel_object_plan_and_warehouse_facts_are_split_by_type_without_legacy_double_count(self):
         self.entry('fuel', [{'date': str(self.start), 'fuel_type': 'DIESEL', 'planned_liters': '2000'},
             {'date': str(self.later), 'fuel_type': 'DIESEL', 'planned_liters': '3000'}])
         CampFuelDay.objects.create(company=self.company, camp=self.housing_camp, date=self.start,
             fuel_type='TOTAL', received_liters='3.5', actual_liters='1.25', actual_balance='2.25')
         CampFuelDay.objects.create(company=self.company, camp=self.housing_camp, date=self.start,
-            fuel_type='DIESEL', received_liters='900', actual_liters='500', actual_balance='400')
+            fuel_type='DIESEL', received_liters='.9', actual_liters='.5', actual_balance='.4')
+        CampFuelDay.objects.create(company=self.company, camp=self.housing_camp, date=self.start,
+            fuel_type='PETROL_95', received_liters='.2', actual_liters='.1', actual_balance='.1')
         FuelFact.objects.create(company=self.company, construction_object=self.obj, date=self.start, actual_liters='999')
         report = build(self.obj, self.selected)
         self.assertEqual(report['fuel'][0]['plan'], 5000)
         self.assertEqual(report['fuel_total']['plan'], 5000)
         self.assertIsNone(report['fuel'][0]['actual'])
         self.assertEqual(report['fuel'][0]['unit'], 'л')
-        self.assertEqual(report['warehouse'][0]['actual'], Decimal('1.25'))
-        self.assertEqual(report['warehouse_total']['actual'], Decimal('1.25'))
-        self.assertEqual(report['warehouse'][0]['unit'], 'м³')
+        warehouse={row['fuel_type']:row for row in report['warehouse']}
+        self.assertEqual(warehouse['DIESEL']['actual'], Decimal('.5'))
+        self.assertEqual(warehouse['PETROL_95']['actual'], Decimal('.1'))
+        self.assertNotIn('TOTAL',warehouse)
+        self.assertEqual(report['warehouse_total']['actual'], Decimal('.6'))
+        self.assertEqual(warehouse['DIESEL']['unit'], 'м³')
         self.assertContains(self.request(), 'Расход, м³')
+        self.assertContains(self.request(), 'Дизельное топливо');self.assertContains(self.request(), 'Бензин АИ-95')
         self.assertContains(self.request(), 'data-resource-total="fuel"')
         self.assertContains(self.request(), 'Факт расхода местонахождений')
         response = self.request(export=True)
         self.assertEqual(response.status_code, 200)
         book = load_workbook(BytesIO(b''.join(response.streaming_content)))
         self.assertEqual(book['ГСМ · план объекта']['C5'].value, 5000)
-        self.assertEqual(book['ГСМ · факт местонахождения']['D5'].value, 1.25)
+        self.assertEqual(book['ГСМ · факт местонахождения']['D5'].value, .5)
+        self.assertEqual(book['ГСМ · факт местонахождения']['D6'].value, .1)
 
     def test_read_requests_do_not_change_catalogues_or_facts(self):
         from apps.resources.models import PositionPlanningBrigade

@@ -8,7 +8,8 @@ from django.db.models.functions import Round
 from core.fact_history import ActualHistoryMixin
 from core.models import BaseCompanyModel
 
-# Historical type rows remain as source records; the current ledger is TOTAL.
+# TOTAL remains only for the archived combined ledger. Current entry is split by fuel type.
+ENTRY_FUEL_CHOICES=[('DIESEL','Дизельное топливо'),('PETROL_95','Бензин АИ-95')]
 FUEL_CHOICES=[('TOTAL','ГСМ местонахождения'),('DIESEL','Дизельное топливо'),('PETROL_92','Бензин АИ-92'),('PETROL_95','Бензин АИ-95'),
     ('PETROL_98','Бензин АИ-98'),('GAS','Газ'),('OIL','Моторное масло'),('OTHER','Другое')]
 

@@ -13,7 +13,7 @@ from apps.works.models import ProjectWork
 from apps.personnel.models import Camp
 from .models import DailyFact, EmployeeActivity, EquipmentActivity, LaborFact, EquipmentFact
 from .transport_models import EquipmentDayRecord
-from .camp_fuel_models import CampFuelDay
+from .camp_fuel_models import CampFuelDay,ENTRY_FUEL_CHOICES,FUEL_CHOICES
 from .report_grouping import resource_groups, work_groups, daily_rows, selected_daily_totals, totals
 from apps.resources.group_order import NONE, labor_group_order, equipment_group_order, position_group
 
@@ -276,15 +276,21 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
     camps = [] if equipment_only or not include_fuel else list(Camp.objects.filter(company=obj.company, object_links__company=obj.company,
         object_links__construction_object=obj).distinct().order_by('name', 'pk'))
     fuel_days = defaultdict(list)
-    for record in (CampFuelDay.objects.none() if equipment_only or not include_fuel else CampFuelDay.objects.filter(company=obj.company, camp__in=camps,
-            fuel_type='TOTAL', date__range=(start, end)).order_by('date', 'pk')):
-        fuel_days[record.camp_id].append(record)
+    fuel_records=list(CampFuelDay.objects.none() if equipment_only or not include_fuel else CampFuelDay.objects.filter(company=obj.company, camp__in=camps,
+            fuel_type__in=['TOTAL',*dict(ENTRY_FUEL_CHOICES)], date__range=(start, end)).order_by('date', 'pk'))
+    detailed_days={(record.camp_id,record.date) for record in fuel_records if record.fuel_type!='TOTAL'}
+    for record in fuel_records:
+        if record.fuel_type=='TOTAL' and (record.camp_id,record.date) in detailed_days:continue
+        fuel_days[(record.camp_id,record.fuel_type)].append(record)
     warehouse = []
     for camp in camps:
-        records = fuel_days[camp.pk]
-        warehouse.append(dict(label=camp.name, unit='м³', recorded_days=len(records),
-            received=sum((r.received_liters for r in records), Decimal(0)) if records else None,
-            actual=sum((r.actual_liters for r in records), Decimal(0)) if records else None))
+        present=[fuel_type for fuel_type in [*dict(ENTRY_FUEL_CHOICES),'TOTAL'] if (camp.pk,fuel_type) in fuel_days]
+        for fuel_type in present or list(dict(ENTRY_FUEL_CHOICES)):
+            records=fuel_days[(camp.pk,fuel_type)]
+            label=dict(FUEL_CHOICES)[fuel_type] if fuel_type!='TOTAL' else 'Общий ГСМ · архив'
+            warehouse.append(dict(label=f'{camp.name} · {label}',fuel_type=fuel_type,unit='м³', recorded_days=len(records),
+                received=sum((r.received_liters for r in records), Decimal(0)) if records else None,
+                actual=sum((r.actual_liters for r in records), Decimal(0)) if records else None))
 
     works_finished, labor_finished, equipment_finished = finish(work_rows), finish(labor_rows), finish(equipment_rows)
     fuel_finished = finish(fuel_rows)

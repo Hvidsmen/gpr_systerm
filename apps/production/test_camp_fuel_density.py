@@ -71,7 +71,7 @@ class FuelDensityTests(TestCase):
             CampFuelDay.objects.create(company=self.company,camp=self.camp,date=self.day,opening_density=0)
     def test_density_changes_are_audited_and_invalidate_stale_forms(self):
         self.save(opening=10,opening_density='.840',closing_density='.830')
-        old=service.token(self.operator,self.camp,self.day,'TOTAL')
+        old=service.token(self.operator,self.camp,self.day,'DIESEL')
         self.save(user=self.colleague,opening_density='.845',closing_density='.835')
         change=FactRevision.objects.filter(entity_type='production.campfuelday',operation='UPDATE').latest('pk')
         self.assertEqual(change.actor_id,self.colleague.pk);self.assertEqual(Decimal(change.after['fields']['opening_density']),Decimal('.845'))

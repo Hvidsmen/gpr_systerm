@@ -2,7 +2,7 @@
 <th rowspan="2">Дата</th><th colspan="3">На начало</th><th colspan="3">Приход</th><th colspan="3">Расход</th><th colspan="2">Движение за сутки</th><th colspan="3">На конец</th><th rowspan="2">Комментарий</th>
 </tr><tr><th>л</th><th>кг/л</th><th>кг</th><th>л</th><th>кг/л</th><th>кг</th><th>л</th><th>кг/л</th><th>кг</th><th>л</th><th>кг</th><th>л</th><th>кг/л</th><th>кг</th></tr></thead><tbody>
 {% for row in rows %}<tr>
-<td><a href="?camp={{ camp.pk }}&amp;date={{ row.date|date:'Y-m-d' }}">{{ row.date|date:'d.m.Y' }}</a></td>
+<td><a href="?camp={{ camp.pk }}&amp;date={{ row.date|date:'Y-m-d' }}&amp;fuel_type={{ fuel_type }}">{{ row.date|date:'d.m.Y' }}</a></td>
 <td>{{ row.opening_liters }}</td><td>{{ row.opening_density|default_if_none:'—' }}</td><td>{% if row.opening_kilograms is None %}—{% else %}{{ row.opening_kilograms|floatformat:3 }}{% endif %}</td>
 <td>{{ row.received_volume_liters }}</td><td>{{ row.received_density|default_if_none:'—' }}</td><td>{% if row.received_kilograms is None %}—{% else %}{{ row.received_kilograms|floatformat:3 }}{% endif %}</td>
 <td>{{ row.consumed_volume_liters }}</td><td>{{ row.consumed_density|default_if_none:'—' }}</td><td>{% if row.consumed_kilograms is None %}—{% else %}{{ row.consumed_kilograms|floatformat:3 }}{% endif %}</td>
