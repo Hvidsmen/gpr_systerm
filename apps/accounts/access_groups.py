@@ -18,10 +18,14 @@ def apply_group(user):
         return
     if user.company_id != group.company_id or user.is_superuser or user.is_staff:
         raise ValidationError('Группа доступна только обычным пользователям своей компании.')
+    previous_role=user.role_id
     User.objects.filter(pk=user.pk).update(role_id=group.role_id)
     user.role_id = group.role_id
     user.assigned_objects.set(group.assigned_objects.all())
     user.production_additional_objects.set(group.production_additional_objects.all())
+    if previous_role!=group.role_id:
+        from .approval_role_sync import schedule_sync
+        schedule_sync(user.company_id)
 
 
 @receiver(pre_save, sender=User)

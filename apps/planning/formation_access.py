@@ -1,40 +1,95 @@
-"""Section-scoped editing during collaborative GPR/SMG formation."""
+"""Matrix-controlled resource editing during collaborative GPR/SMG formation."""
 from django.core.exceptions import PermissionDenied
+from django.db.models import Q
+
 from core.permissions import role_code
-from .models import PlanLaborGroupPermission
+from .models import DailySchedule,PlanFormationRule,PlanLaborGroupPermission
 
 
 FORMATION_RESOURCE_ROLES={'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'}
+ACTIONS={'add':'can_add','edit':'can_edit','delete':'can_delete'}
 
 
-def allowed_group_ids(user):
+def process_code(owner):
+    return 'SMG' if isinstance(owner,DailySchedule) else 'GPR'
+
+
+def _configured(owner,role=None):
+    rules=PlanFormationRule.objects.filter(company=owner.company,process=process_code(owner))
+    return rules.filter(role_code=role).exists() if role else rules.exists()
+
+
+def _legacy_group_ids(user):
     if role_code(user) not in {'TECH_HEAD','SBO_HEAD'}:return set()
     return set(PlanLaborGroupPermission.objects.filter(
         company=user.company,role_code=role_code(user),group__company=user.company
     ).values_list('group_id',flat=True))
 
 
-def can_edit_resource(user,owner,kind,brigade=None):
+def _legacy_allowed(user,owner,kind,brigade=None):
     role=role_code(user)
-    if role in {'ADMIN','PLANNER'}:return True
     if role in {'MANAGER','SITE_CHIEF'}:
         from .preparation import resource_editor_allowed
         return resource_editor_allowed(user,owner)
     if role=='TECH_HEAD' and kind in {'equipment','fuel'}:return True
     if role in {'TECH_HEAD','SBO_HEAD'} and kind=='labor':
         group_id=getattr(brigade,'group_id',None)
-        return bool(group_id and group_id in allowed_group_ids(user))
+        return bool(group_id and group_id in _legacy_group_ids(user))
     return False
 
 
-def can_edit_any_resource(user,owner):
+def _rules(user,owner,kind,action):
+    field=ACTIONS.get(action)
+    if not field:return PlanFormationRule.objects.none()
+    object_id=getattr(owner,'construction_object_id',None)
+    return PlanFormationRule.objects.filter(
+        company=user.company,process=process_code(owner),role_code=role_code(user),resource_kind=kind,
+        **{field:True},
+    ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=object_id))
+
+
+def can_edit_resource(user,owner,kind,brigade=None,action='edit'):
+    """Check one row and one action against the formation matrix."""
     role=role_code(user)
     if role in {'ADMIN','PLANNER'}:return True
+    if role not in FORMATION_RESOURCE_ROLES or kind not in {'labor','equipment','fuel'}:return False
     if role in {'MANAGER','SITE_CHIEF'}:
         from .preparation import resource_editor_allowed
-        return resource_editor_allowed(user,owner)
-    if role=='TECH_HEAD':return True
-    return role=='SBO_HEAD' and bool(allowed_group_ids(user))
+        if not resource_editor_allowed(user,owner):return False
+    if not _configured(owner,role):return _legacy_allowed(user,owner,kind,brigade)
+    rules=_rules(user,owner,kind,action)
+    if kind!='labor':return rules.filter(group__isnull=True).exists()
+    group_id=getattr(brigade,'group_id',None)
+    return rules.filter(Q(group__isnull=True)|Q(group_id=group_id)).exists() if group_id else rules.filter(group__isnull=True).exists()
+
+
+def can_edit_kind(user,owner,kind,action='edit'):
+    """Check whether at least one row of a resource kind may be changed."""
+    role=role_code(user)
+    if role in {'ADMIN','PLANNER'}:return True
+    if role not in FORMATION_RESOURCE_ROLES:return False
+    if role in {'MANAGER','SITE_CHIEF'}:
+        from .preparation import resource_editor_allowed
+        if not resource_editor_allowed(user,owner):return False
+    if not _configured(owner,role):
+        if kind=='labor':return role in {'MANAGER','SITE_CHIEF'} or bool(_legacy_group_ids(user))
+        return _legacy_allowed(user,owner,kind)
+    return _rules(user,owner,kind,action).exists()
+
+
+def can_edit_any_resource(user,owner,action='edit'):
+    return any(can_edit_kind(user,owner,kind,action) for kind in ('labor','equipment','fuel'))
+
+
+def allowed_group_ids(user,owner=None,action='edit'):
+    """Return allowed labor groups; None means all groups."""
+    if role_code(user) in {'ADMIN','PLANNER'}:return None
+    if owner is None or not _configured(owner,role_code(user)):
+        if role_code(user) in {'MANAGER','SITE_CHIEF'}:return None
+        return _legacy_group_ids(user)
+    rules=_rules(user,owner,'labor',action)
+    if rules.filter(group__isnull=True).exists():return None
+    return set(rules.exclude(group__isnull=True).values_list('group_id',flat=True))
 
 
 def entry_brigade(entry):
@@ -44,24 +99,20 @@ def entry_brigade(entry):
     return Brigade.objects.filter(company_id=entry.schedule.company_id,pk=row.get('brigade_id')).select_related('group').first()
 
 
-def require_entry(user,entry):
-    if not can_edit_resource(user,entry.schedule,entry.kind,entry_brigade(entry)):
-        raise PermissionDenied('Эта строка не относится к вашему разделу формирования плана.')
+def require_entry(user,entry,action='edit'):
+    if not can_edit_resource(user,entry.schedule,entry.kind,entry_brigade(entry),action):
+        raise PermissionDenied('Эта строка или действие не относятся к вашему разделу формирования плана.')
 
 
-def require_month_row(user,owner,row):
-    if not can_edit_resource(user,owner,row.kind,getattr(row,'brigade',None)):
-        raise PermissionDenied('Эта строка не относится к вашему разделу формирования плана.')
+def require_month_row(user,owner,row,action='edit'):
+    if not can_edit_resource(user,owner,row.kind,getattr(row,'brigade',None),action):
+        raise PermissionDenied('Эта строка или действие не относятся к вашему разделу формирования плана.')
 
 
 def configure_add_form(form,user,owner):
-    role=role_code(user)
-    if role in {'ADMIN','PLANNER'}:return form
-    kinds=[]
-    if role in {'MANAGER','SITE_CHIEF'} and can_edit_any_resource(user,owner):kinds=['labor','equipment','fuel']
-    elif role=='TECH_HEAD':kinds=['labor','equipment','fuel']
-    elif role=='SBO_HEAD':kinds=['labor']
+    kinds=[kind for kind in ('labor','equipment','fuel') if can_edit_kind(user,owner,kind,'add')]
     form.fields['kind'].choices=[choice for choice in form.fields['kind'].choices if choice[0] in kinds]
-    if 'brigade' in form.fields and role in {'TECH_HEAD','SBO_HEAD'}:
-        form.fields['brigade'].queryset=form.fields['brigade'].queryset.filter(group_id__in=allowed_group_ids(user))
+    if 'brigade' in form.fields and 'labor' in kinds:
+        groups=allowed_group_ids(user,owner,'add')
+        if groups is not None:form.fields['brigade'].queryset=form.fields['brigade'].queryset.filter(group_id__in=groups)
     return form

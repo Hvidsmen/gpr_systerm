@@ -10,7 +10,7 @@ from . import estimate_review, preparation
 from .approval_workflow import current_review
 from .daily_schedule_approval import transition as smg_transition
 from .global_services import GlobalPlanService
-from .models import PlanLaborGroupPermission, WorkMonthAllocation
+from .models import PlanFormationRule,PlanLaborGroupPermission, WorkMonthAllocation
 from .workspace_services import WorkspaceService
 from . import test_workspace as fixtures
 
@@ -94,6 +94,25 @@ class CollaborativeFormationTests(TestCase):
         self.assertFalse(can_edit_resource(sbo, self.version, 'labor', denied))
         self.assertFalse(can_edit_resource(sbo, self.version, 'equipment'))
         self.assertFalse(can_edit_resource(sbo, self.version, 'fuel'))
+
+    def test_explicit_matrix_separates_process_resource_and_action(self):
+        first=BrigadeGroup.objects.create(company=self.company,name='Монтажные должности')
+        allowed=Brigade.objects.create(company=self.company,name='Монтажник',group=first)
+        tech=User.objects.create_user(username='matrix-tech',company=self.company,role=Role.objects.get(code='TECH_HEAD'))
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='labor',group=first,can_add=False,can_edit=True,can_delete=False)
+        from .formation_access import can_edit_resource
+        self.assertTrue(can_edit_resource(tech,self.version,'labor',allowed,'edit'))
+        self.assertFalse(can_edit_resource(tech,self.version,'labor',allowed,'add'))
+        self.assertFalse(can_edit_resource(tech,self.version,'labor',allowed,'delete'))
+        self.assertFalse(can_edit_resource(tech,self.version,'equipment',action='edit'))
+
+        from .independent_smg import create
+        schedule=create(self.planner,self.obj,JAN)
+        PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='TECH_HEAD',
+            resource_kind='fuel',can_add=True,can_edit=True,can_delete=True)
+        self.assertTrue(can_edit_resource(tech,schedule,'fuel',action='add'))
+        self.assertFalse(can_edit_resource(tech,schedule,'labor',allowed,'edit'))
 
     def test_smg_submission_is_also_controlled_by_planner(self):
         from .independent_smg import create

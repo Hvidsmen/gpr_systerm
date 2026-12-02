@@ -168,8 +168,8 @@ def value_rows(entry,values):
 
 
 @transaction.atomic
-def save_entry(user,entry,values,revision,*,sync_crew=True):
-    require_roles(user,PLAN_ROLES | {'MANAGER'})
+def save_entry(user,entry,values,revision,*,sync_crew=True,access_action='edit'):
+    require_roles(user,PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD'})
     schedule=DailySchedule.objects.select_for_update().get(pk=entry.schedule_id,company=user.company)
     from core.permissions import require_planning_object
     require_planning_object(user,schedule.construction_object_id)
@@ -178,7 +178,7 @@ def save_entry(user,entry,values,revision,*,sync_crew=True):
     if entry.kind=='work':require_roles(user,PLAN_ROLES)
     else:
         from .formation_access import require_entry
-        require_entry(user,entry)
+        require_entry(user,entry,access_action)
     if entry.metadata.get('resource_assignment_id'):raise ValidationError('Измените количество техники, смены или экипаж в разделе «Ресурсы работ и объекта».')
     if entry.revision!=revision:raise ValidationError('Строка изменена в другой вкладке. Обновите страницу.')
     if len(values)!=len(identities(entry)):raise ValidationError('Заполните все дни.')

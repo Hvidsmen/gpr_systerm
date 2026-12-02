@@ -1569,6 +1569,45 @@ class PlanLaborGroupPermission(BaseCompanyModel):
         if self.group_id and self.group.company_id!=self.company_id:
             raise ValidationError('Группа должностей другой компании.')
 
+
+class PlanFormationRule(BaseCompanyModel):
+    """Configurable GPR/SMG resource-editing scope for a portal role."""
+    PROCESS_CHOICES=[('GPR','ГПР'),('SMG','СМГ')]
+    ROLE_CHOICES=[
+        ('MANAGER','Руководитель проекта'),('SITE_CHIEF','Начальник участка'),
+        ('TECH_HEAD','Техническая служба'),('SBO_HEAD','Служба СБО'),
+    ]
+    RESOURCE_CHOICES=[('labor','Люди / должности'),('equipment','Техника'),('fuel','ГСМ')]
+    process=models.CharField('Процесс',max_length=10,choices=PROCESS_CHOICES)
+    role_code=models.CharField('Роль портала',max_length=20,choices=ROLE_CHOICES)
+    resource_kind=models.CharField('Раздел плана',max_length=20,choices=RESOURCE_CHOICES)
+    group=models.ForeignKey('resources.BrigadeGroup',null=True,blank=True,on_delete=models.CASCADE,
+        related_name='plan_formation_rules',verbose_name='Группа должностей')
+    construction_object=models.ForeignKey('projects.ConstructionObject',null=True,blank=True,
+        on_delete=models.CASCADE,related_name='plan_formation_rules',verbose_name='Строительный объект')
+    can_add=models.BooleanField('Добавление',default=True)
+    can_edit=models.BooleanField('Изменение',default=True)
+    can_delete=models.BooleanField('Удаление',default=True)
+    changed_by=models.ForeignKey('accounts.User',null=True,blank=True,on_delete=models.SET_NULL,
+        related_name='+',verbose_name='Изменил')
+
+    class Meta:
+        ordering=['process','role_code','resource_kind','construction_object_id','group__sort_order','group__name','pk']
+
+    def clean(self):
+        if self.group_id and self.group.company_id!=self.company_id:
+            raise ValidationError('Группа должностей другой компании.')
+        if self.construction_object_id and self.construction_object.company_id!=self.company_id:
+            raise ValidationError('Строительный объект другой компании.')
+        if self.resource_kind!='labor' and self.group_id:
+            raise ValidationError('Группа должностей применяется только к разделу «Люди / должности».')
+        if not any((self.can_add,self.can_edit,self.can_delete)):
+            raise ValidationError('Разрешите хотя бы одно действие.')
+
+    def __str__(self):
+        scope=self.group.name if self.group_id else self.construction_object.name if self.construction_object_id else 'весь раздел'
+        return f'{self.get_process_display()} · {self.get_role_code_display()} · {self.get_resource_kind_display()} · {scope}'
+
 from .object_plan_models import ObjectWorkPlan, ObjectWorkPlanRow
 
 

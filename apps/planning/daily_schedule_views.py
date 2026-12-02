@@ -73,6 +73,7 @@ class DailyScheduleDetail(View):
             entry.incomplete=entry.kind=='work' and len(entry.metadata.get('items',[]))<len(entry.metadata.get('valuation_items',entry.metadata.get('items',[])))
             entry.needs_gpr_mapping=is_subobject and entry.kind=='work' and (not entry.gpr_work_id or entry.gpr_work.section.construction_object_id!=schedule.source.construction_object_id)
             entry.can_edit=(entry.kind=='work' and role_code(request.user) in PLAN_ROLES) or (entry.kind!='work' and can_edit_resource(request.user,schedule,entry.kind,entry_brigade(entry)))
+            entry.can_delete=(entry.kind=='work' and role_code(request.user) in PLAN_ROLES) or (entry.kind!='work' and can_edit_resource(request.user,schedule,entry.kind,entry_brigade(entry),'delete'))
             entry.comparison=summary(entry)
         from .daily_schedule_matrix import matrix
         editable=schedule.status=='DRAFT' and (role_code(request.user) in PLAN_ROLES or resource_editor)

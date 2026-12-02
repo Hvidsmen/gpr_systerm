@@ -74,7 +74,7 @@ def add_entry(user,schedule,data):
         label=work.name;key='work:'+str(work.pk)
     else:
         from .formation_access import can_edit_resource
-        if not can_edit_resource(user,schedule,kind,data.get('brigade')):raise PermissionDenied('Этот ресурс не относится к вашему разделу формирования плана.')
+        if not can_edit_resource(user,schedule,kind,data.get('brigade'),'add'):raise PermissionDenied('Добавление этого ресурса не разрешено матрицей формирования плана.')
         row={'origin':'PLAN','comment':''}
         if kind=='labor':
             brigade=data['brigade']
@@ -110,7 +110,7 @@ def add_entry(user,schedule,data):
         from .subobject_smg import annotate_entry
         annotate_entry(entry,work);entry.save(update_fields=['metadata','gpr_work'])
     values=[{field:Decimal(0) for field,_,_ in service.FIELDS[kind]} for _ in service.identities(entry)]
-    entry=service.save_entry(user,entry,values,0,sync_crew=False)
+    entry=service.save_entry(user,entry,values,0,sync_crew=False,access_action='add')
     if kind=='equipment':
         from .table_resource_crew import add_daily_crew
         add_daily_crew(user,schedule,data['equipment'])

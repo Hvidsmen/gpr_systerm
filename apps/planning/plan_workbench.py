@@ -173,7 +173,7 @@ def add_month_resource(user,version,month,data):
     version=GlobalPlanVersion.objects.select_for_update().get(pk=version.pk,company=user.company)
     from .formation_access import can_edit_resource
     kind=data.get('kind');brigade=data.get('brigade')
-    if not can_edit_resource(user,version,kind,brigade):raise PermissionDenied('Этот ресурс не относится к вашему разделу формирования плана.')
+    if not can_edit_resource(user,version,kind,brigade,'add'):raise PermissionDenied('Добавление этого ресурса не разрешено матрицей формирования плана.')
     require_planning_object(user,version.construction_object_id)
     from .bulk_add import editable_months
     if month not in editable_months(version):raise ValidationError('Месяц недоступен для редактирования.')
@@ -203,7 +203,7 @@ def remove_smg_entry(user,schedule,entry_id,revision,*,removal_actions=None):
     if entry.kind=='work':require_roles(user,PLAN_ROLES)
     else:
         from .formation_access import require_entry
-        require_entry(user,entry)
+        require_entry(user,entry,'delete')
     if entry.revision!=revision:raise ValidationError('Строка уже изменена. Обновите страницу.')
     if schedule.locked_before:raise ValidationError('Строка содержит сохранённые закрытые дни. Удаление недоступно.')
     if entry.metadata.get('resource_assignment_id'):raise ValidationError('Измените назначение в интерфейсе связей.')

@@ -6,7 +6,7 @@ from django.test import TestCase,override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.planning.models import WorkTask
+from apps.planning.models import PlanFormationRule,WorkTask
 from apps.personnel.models import Camp
 from apps.projects.models import ConstructionObject,Project
 from .approval_assignments import assignee,authorized,disable,replace
@@ -49,12 +49,36 @@ class ApprovalAssignmentTests(TestCase):
 
     def test_admin_page_assigns_and_requires_reason_for_replacement(self):
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
-        self.assertContains(self.client.get(url),'Настройки согласующих')
+        self.assertContains(self.client.get(url),'Матрицы планирования и согласования')
         response=self.client.post(url,{'process':'GPR','stage_code':'HR','user':self.first.pk})
         self.assertRedirects(response,url)
         response=self.client.post(url,{'process':'GPR','stage_code':'HR','user':self.second.pk})
         self.assertContains(response,'При замене согласующего укажите причину.')
         self.assertEqual(ApprovalAssignment.objects.get(process='GPR',stage_code='HR').user,self.first)
+
+    def test_admin_configures_gpr_and_smg_correction_matrix(self):
+        self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
+        response=self.client.post(url,{'action':'add_formation_rule','formation_process':'GPR',
+            'formation_role':'TECH_HEAD','formation_resource':'equipment','formation_object':self.parent.pk,
+            'can_add':'on','can_edit':'on'})
+        self.assertRedirects(response,url)
+        rule=PlanFormationRule.objects.get(company=self.company,process='GPR',role_code='TECH_HEAD')
+        self.assertEqual(rule.resource_kind,'equipment');self.assertEqual(rule.construction_object,self.parent)
+        self.assertTrue(rule.can_add);self.assertTrue(rule.can_edit);self.assertFalse(rule.can_delete)
+        page=self.client.get(url);self.assertContains(page,'Матрица формирования и корректировки ГПР/СМГ')
+        response=self.client.post(url,{'action':'save_formation_rule','rule_id':rule.pk,
+            'can_add':'on','can_edit':'on','can_delete':'on','reason':'Разрешить очистку плана'})
+        self.assertRedirects(response,url);rule.refresh_from_db();self.assertTrue(rule.can_delete)
+        response=self.client.post(url,{'action':'delete_formation_rule','rule_id':rule.pk,'reason':''})
+        self.assertRedirects(response,url);self.assertTrue(PlanFormationRule.objects.filter(pk=rule.pk).exists())
+        response=self.client.post(url,{'action':'delete_formation_rule','rule_id':rule.pk,'reason':'Передача функции'})
+        self.assertRedirects(response,url);self.assertFalse(PlanFormationRule.objects.filter(pk=rule.pk).exists())
+
+    def test_portal_role_change_synchronizes_open_gpr_and_smg_routes(self):
+        with patch('apps.accounts.approval_assignments.sync_active') as sync:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.first.role=Role.objects.get(code='MANAGER');self.first.save(update_fields=['role'])
+        self.assertEqual({call.args[1] for call in sync.call_args_list},{'GPR','SMG'})
 
     def test_scope_conditions_resolve_from_most_specific_to_global(self):
         replace(company=self.company,process='MOVEMENT',stage_code='MANAGER',user=self.manager_first,actor=self.admin)

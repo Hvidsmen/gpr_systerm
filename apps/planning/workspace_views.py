@@ -306,6 +306,8 @@ class WorkspaceEdit(View):
             for form in resources:
                 if not can_edit_resource(request.user,version,form.instance.kind,form.instance.brigade):
                     for field in form.fields.values():field.disabled=True
+                elif 'DELETE' in form.fields and not can_edit_resource(request.user,version,form.instance.kind,form.instance.brigade,'delete'):
+                    form.fields['DELETE'].disabled=True
         if role_code(request.user)=='PLANNER' and version.workspace.parent_gpr_id:
             for form in resources:
                 for field in form.fields.values():field.disabled=True
@@ -441,7 +443,7 @@ class WorkspaceEdit(View):
                     if role_code(request.user) not in {'ADMIN','PLANNER'} and any(form.has_changed() for form in works):raise PermissionDenied('Работы добавляет и изменяет только планировщик.')
                     from .formation_access import require_month_row
                     for form in resources:
-                        if form.has_changed():require_month_row(request.user,locked,form.instance)
+                        if form.has_changed():require_month_row(request.user,locked,form.instance,'delete' if form.cleaned_data.get('DELETE') else 'edit')
                     works.save()
                     crew_edits={f.instance.pk:f.cleaned_data['count'] for f in resources if f.instance.pk and not f.cleaned_data.get('DELETE') and f.cleaned_data.get('kind')=='labor' and 'count' in f.changed_data}
                     crew_removed=set(locked.resource_allocations.filter(pk__in=[f.instance.pk for f in resources if f.cleaned_data.get('DELETE')],kind='labor').values_list('brigade_id',flat=True))
