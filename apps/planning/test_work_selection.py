@@ -48,6 +48,7 @@ class BranchSelectionTests(TestCase):
             self.assertIsNotNone(tag,marker)
             self.assertNotIn('data-native-select',tag.group())
         self.assertIn('Создать обычную работу',html)
+        self.assertIn('Создать комплексный объект',html)
         self.assertIn('Создать комплексную работу',html)
         self.assertIn(reverse('planning:quick_work_create'),html)
 

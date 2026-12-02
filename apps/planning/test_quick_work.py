@@ -50,6 +50,20 @@ class QuickPlanningWorkTests(TestCase):
         self.assertFalse(second['created']);self.assertEqual(second['token'],data['token'])
         self.assertEqual(ProjectWork.objects.filter(name='Новый комплекс').count(),1)
 
+    def test_complex_object_is_created_then_used_by_composite_work(self):
+        response=self.client.post(self.url,self.payload(kind='object',name='Новый корпус',unit='',load_profile=''))
+        self.assertEqual(response.status_code,200,response.content)
+        data=response.json();self.assertTrue(data['created']);self.assertEqual(data['kind'],'object')
+        complex_object=ComplexObject.objects.get(name='Новый корпус')
+        self.assertEqual((complex_object.construction_object_id,complex_object.section_id),(self.obj.pk,self.section.pk))
+        work_response=self.client.post(self.url,self.payload(kind='composite',name='Монтаж корпуса',
+            complex_object=complex_object.pk,load_profile=''))
+        self.assertEqual(work_response.status_code,200,work_response.content)
+        work=ProjectWork.objects.get(name='Монтаж корпуса')
+        self.assertEqual((work.kind,work.complex_object_id),('COMPOSITE',complex_object.pk))
+        duplicate=self.client.post(self.url,self.payload(kind='object',name='Новый корпус',unit='',load_profile='')).json()
+        self.assertFalse(duplicate['created']);self.assertEqual(duplicate['object']['id'],complex_object.pk)
+
     def test_required_quick_fields_are_validated_without_creating_partial_work(self):
         response=self.client.post(self.url,self.payload(name='',load_profile=''))
         self.assertEqual(response.status_code,400)
