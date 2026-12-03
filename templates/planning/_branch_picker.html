@@ -24,7 +24,7 @@
 <p class="small text-danger mb-0 mt-2" data-branch-check-error hidden>Отметьте хотя бы одну позицию.</p>
 </section>
 {% if branch_form.months %}<div class="branch-picker-months"><strong class="small">Месяцы</strong>{{ branch_form.months }}</div>{% endif %}
-<p class="small text-muted mt-2" data-branch-empty hidden>В справочнике нет подходящих позиций.{% if catalogue_can_create_work %} Создайте работу прямо здесь или{% endif %} Измените поиск.</p>
+<p class="small text-muted mt-2" data-branch-empty hidden>В справочнике нет подходящих позиций.{% if catalogue_can_create_work %} Создайте работу прямо здесь или{% endif %} Измените поиск. Поиск допускает одну опечатку в слове.</p>
 {% if catalogue_can_create_work %}<div class="branch-quick-actions mt-2" data-branch-quick-actions hidden><button type="button" class="btn btn-sm btn-outline-primary" data-branch-quick-open="simple">Создать обычную работу</button><button type="button" class="btn btn-sm btn-outline-primary" data-branch-quick-open="object">Создать комплексный объект</button><button type="button" class="btn btn-sm btn-outline-primary" data-branch-quick-open="composite">Создать комплексную работу</button></div>{% endif %}
 <div class="d-flex gap-2 mt-3"><button class="btn btn-primary" data-submit-branch>Добавить в план</button><button type="button" class="btn btn-outline-secondary" data-close-branch>Отмена</button></div>
 </form>
@@ -49,4 +49,4 @@
 </style>
 {{ branch_form.catalogue_options|json_script:'planning-branch-options' }}
 {{ branch_form.quick_catalogue|json_script:'planning-branch-quick-catalogue' }}
-<script src="{% static 'planning/branch_picker.js' %}?v=20261204-in-plan" defer></script>
+<script src="{% static 'planning/branch_picker.js' %}?v=20261204-fuzzy-search" defer></script>

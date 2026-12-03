@@ -29,6 +29,23 @@
   };
   const planLabel = row => row.label + (row.in_plan ? ' — уже в плане' : '');
   const planName = row => row.name + (row.in_plan ? ' — уже в плане' : '');
+  const searchWords = value => value.toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').trim().split(/\s+/).filter(Boolean);
+  function oneEditApart(left, right) {
+    if (left === right) return true;
+    if (left.length < 4 || right.length < 4 || Math.abs(left.length - right.length) > 1) return false;
+    let i=0,j=0,edits=0;
+    while(i<left.length&&j<right.length){
+      if(left[i]===right[j]){i++;j++;continue;}
+      if(++edits>1)return false;
+      if(left.length>right.length)i++;else if(right.length>left.length)j++;else{i++;j++;}
+    }
+    return edits+(i<left.length||j<right.length?1:0)<=1;
+  }
+  function matchesSearch(row, query) {
+    const terms=searchWords(query);if(!terms.length)return true;
+    const words=searchWords(row.label);
+    return terms.every(term=>words.some(word=>word.includes(term)||oneEditApart(word,term)));
+  }
   const matchesObject = row => !objectFilter.value || (objectFilter.value === '__none__' ? !row.object_id : row.object_id === objectFilter.value);
   function rebuildPackages() {
     const previous = packageFilter.value;
@@ -38,11 +55,10 @@
     if (rows.some(row => row.package_id === previous)) packageFilter.value = previous;
   }
   function refresh() {
-    const terms = search.value.trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
     const rows = options.filter(row => row.level === currentLevel &&
       (currentLevel === 'object' || matchesObject(row)) &&
       (currentLevel !== 'work' || !packageFilter.value || row.package_id === packageFilter.value) &&
-      terms.every(term => row.label.toLocaleLowerCase('ru').includes(term)));
+      matchesSearch(row,search.value));
     if (currentLevel === 'work') renderWorkChoices(rows);
     else {
       const previous = select.value;
@@ -52,7 +68,7 @@
       select.dispatchEvent(new Event('change', {bubbles: true}));
     }
     dialog.querySelector('[data-branch-empty]').hidden = rows.length !== 0;
-    dialog.querySelector('[data-branch-quick-actions]').hidden = rows.length !== 0;
+    const quickActions=dialog.querySelector('[data-branch-quick-actions]');if(quickActions)quickActions.hidden=rows.length !== 0;
   }
   const submit = dialog.querySelector('[data-submit-branch]');
   const selectedChecks = () => [...checklist.querySelectorAll('[name="branch_selections"]:checked')];
