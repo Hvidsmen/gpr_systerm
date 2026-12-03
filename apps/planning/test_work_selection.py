@@ -105,6 +105,8 @@ class BranchSelectionTests(TestCase):
         self.assertNotIn('data-catalogue-work-actions',html)
         self.assertNotIn(reverse('planning:quick_work_create'),html)
         self.assertIn('data-branch-composition',html)
+        self.assertIn('data-branch-work-multi',html)
+        self.assertIn('data-branch-work-check-all',html)
         self.assertIn('name="object_customized"',html)
 
     def test_admin_sees_quick_catalogue_creation(self):
@@ -158,6 +160,32 @@ class BranchSelectionTests(TestCase):
             'branch_selections':[f'item:{self.b.pk}'],'months':['2026-01-01']})
         self.assertEqual(response.status_code,302)
         self.assertEqual(self.version.work_allocations.get().selected_item_ids,[self.b.pk])
+
+    def test_work_checklist_adds_several_leaf_works_in_one_request(self):
+        response=self.client.post(self.url,{
+            'selection':f'item:{self.a.pk}','object_customized':'1',
+            'branch_selections':[f'item:{self.a.pk}',f'package:{self.sibling.pk}'],
+            'months':['2026-01-01'],
+        })
+        self.assertEqual(response.status_code,302)
+        self.assertEqual(set(self.version.work_allocations.values_list('work_id',flat=True)),{self.composite.pk,self.sibling.pk})
+        self.assertEqual(self.version.work_allocations.get(work=self.composite).selected_item_ids,[self.a.pk])
+
+        self.version.work_allocations.all().delete()
+        response=self.client.post(self.url,{
+            'selection':f'item:{self.a.pk}','object_customized':'1',
+            'branch_selections':[f'item:{self.a.pk}',f'item:{self.b.pk}'],
+            'months':['2026-01-01'],
+        })
+        self.assertEqual(response.status_code,302)
+        self.assertEqual(self.version.work_allocations.get().selected_item_ids,[])
+
+    def test_work_checklist_rejects_unlisted_primary_and_complex_package(self):
+        works=ProjectWork.objects.filter(company=self.company)
+        with self.assertRaises(ValidationError):
+            resolve_checked(works,f'item:{self.a.pk}',[f'item:{self.b.pk}'],True,user=self.planner)
+        with self.assertRaises(ValidationError):
+            resolve_checked(works,f'package:{self.composite.pk}',[f'package:{self.composite.pk}'],True,user=self.planner)
 
     def test_checked_object_selection_is_scoped_and_all_children_become_full_package(self):
         selected=resolve_checked(ProjectWork.objects.filter(company=self.company),f'object:{self.facility.pk}',
@@ -324,6 +352,23 @@ class DailyBranchSelectionTests(TestCase):
         self.assertEqual(response.status_code,302)
         entry=self.schedule.entries.get(key='work:'+str(self.composite.pk))
         self.assertEqual([item['id'] for item in entry.metadata['items']],[self.a.pk])
+
+    def test_smg_work_checklist_adds_multiple_selected_works(self):
+        self.prepare(composite=True)
+        standalone=ProjectWork.objects.create(
+            company=self.company,section=self.simple.section,kind='SIMPLE',
+            name='Дополнительная самостоятельная работа',unit='шт',
+            load_profile=self.simple.load_profile,
+        )
+        url=reverse('planning:daily_schedule_detail',args=[self.schedule.pk])
+        response=self.client.post(url,{
+            'kind':'work','selection':f'item:{self.a.pk}','object_customized':'1',
+            'branch_selections':[f'item:{self.a.pk}',f'package:{standalone.pk}'],
+        })
+        self.assertEqual(response.status_code,302)
+        self.assertTrue(self.schedule.entries.filter(key='work:'+str(standalone.pk)).exists())
+        entry=self.schedule.entries.get(key='work:'+str(self.composite.pk))
+        self.assertEqual({item['id'] for item in entry.metadata['items']},{self.a.pk,self.b.pk})
 
     def test_creation_and_next_revision_retain_monthly_branch(self):
         from .workspace_services import specification

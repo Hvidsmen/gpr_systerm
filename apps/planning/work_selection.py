@@ -56,18 +56,47 @@ def resolve(works,selection,*,user=None):
     raise ValidationError('Позиция не относится к доступному строительному объекту.')
 
 
+def resolve_many(works,selections,*,user=None):
+    """Resolve several leaf work choices and merge items of one package."""
+    merged={}
+    for token in dict.fromkeys(str(value) for value in selections if value):
+        try:kind,_=token.split(':',1)
+        except ValueError:raise ValidationError('Выберите доступные работы.')
+        if kind not in {'item','package'}:raise ValidationError('Для группового добавления отметьте отдельные работы.')
+        rows=resolve(works,token,user=user)
+        if kind=='package' and rows[0][0].kind=='COMPOSITE':
+            raise ValidationError('Комплексную работу добавляйте через уровень «Комплексная работа».')
+        for work,selected in rows:
+            current=merged.get(work.pk)
+            if current is None:merged[work.pk]=[work,None if not selected else set(selected)]
+            elif current[1] is not None:
+                if not selected:current[1]=None
+                else:current[1].update(selected)
+    result=[]
+    for work,selected in merged.values():
+        if selected is None:result.append((work,[]));continue
+        allowed=set(allowed_item_ids(work,user))
+        all_items=set(work.items.values_list('pk',flat=True))
+        result.append((work,[] if allowed==all_items and selected>=allowed else sorted(selected)))
+    if not result:raise ValidationError('Отметьте хотя бы одну работу для добавления.')
+    return result
+
+
 def resolve_checked(works,selection,branches=None,customized=False,*,user=None):
     """Resolve an object/package and, when requested, only checked children."""
     if not customized:return resolve(works,selection,user=user)
     try:kind,raw=selection.split(':');scope_id=int(raw)
     except (AttributeError,ValueError):raise ValidationError('Выберите комплексный объект или комплексную работу.')
-    if kind not in {'object','package'}:raise ValidationError('Выбор состава применяется только к объекту или комплексной работе.')
     if not branches:raise ValidationError('Отметьте хотя бы один комплекс или работу для добавления.')
+    primary=resolve(works,selection,user=user)
+    if kind=='item' or (kind=='package' and primary[0][0].kind!='COMPOSITE'):
+        if selection not in branches:raise ValidationError('Основная выбранная работа отсутствует в списке.')
+        return resolve_many(works,branches,user=user)
+    if kind not in {'object','package'}:raise ValidationError('Выбор состава применяется только к объекту или комплексной работе.')
     package_scope=None
     if kind=='package':
-        scoped=resolve(works,selection,user=user)
-        if len(scoped)!=1 or scoped[0][0].kind!='COMPOSITE':raise ValidationError('Выберите комплексную работу.')
-        package_scope=scoped[0][0]
+        if len(primary)!=1 or primary[0][0].kind!='COMPOSITE':raise ValidationError('Выберите комплексную работу.')
+        package_scope=primary[0][0]
     merged={}
     for token in branches:
         if str(token).startswith('object:'):raise ValidationError('В составе объекта выберите комплексы или работы.')

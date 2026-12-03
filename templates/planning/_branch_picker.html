@@ -9,8 +9,14 @@
 <p class="col-md-6 mb-0" data-branch-object-filter hidden><label for="branch-picker-object">Комплексный объект</label><select id="branch-picker-object" class="form-select" data-branch-object></select></p>
 <p class="col-md-6 mb-0" data-branch-package-filter hidden><label for="branch-picker-package">Комплексная работа</label><select id="branch-picker-package" class="form-select" data-branch-package></select></p>
 </div>
-<p><label for="{{ branch_form.selection.id_for_label }}" data-branch-label>Выберите позицию</label>{{ branch_form.selection }}</p>
+<p data-branch-single-selection><label for="{{ branch_form.selection.id_for_label }}" data-branch-label>Выберите позицию</label>{{ branch_form.selection }}</p>
 <input type="hidden" name="object_customized" value="" data-branch-customized>
+<section class="branch-work-multi" data-branch-work-multi hidden>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2"><strong>Отметьте работы</strong><span><button type="button" class="btn btn-sm btn-outline-primary" data-branch-work-check-all>Выбрать найденные</button> <button type="button" class="btn btn-sm btn-outline-secondary" data-branch-work-uncheck-all>Снять найденные</button></span></div>
+<p class="small text-muted mb-2">Можно выбрать несколько работ, в том числе из разных комплексных объектов.</p>
+<div class="branch-work-list" data-branch-work-list></div><div data-branch-work-values></div>
+<p class="small text-danger mb-0 mt-2" data-branch-work-error hidden>Отметьте хотя бы одну работу.</p>
+</section>
 <section class="branch-object-composition" data-branch-composition hidden aria-live="polite">
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2"><strong>Что добавить в план</strong><span><button type="button" class="btn btn-sm btn-outline-primary" data-branch-check-all>Выбрать всё</button> <button type="button" class="btn btn-sm btn-outline-secondary" data-branch-uncheck-all>Снять всё</button></span></div>
 <p class="small text-muted mb-2">Снимите галочки с комплексов или отдельных работ, которые добавлять не нужно.</p>
@@ -39,8 +45,8 @@
 {% endif %}
 </dialog>
 <style>
-.branch-picker{width:min(760px,calc(100vw - 32px));max-height:85vh;overflow:auto;border:1px solid #d8e6ee;border-radius:12px;padding:24px;color:#183b56;box-shadow:0 16px 64px #173a5630}.branch-picker::backdrop{background:#173a5670}.branch-picker select{width:100%}.branch-picker-months>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px}.branch-picker-months label{display:flex;gap:6px;align-items:center;margin:0}.branch-object-composition{border:1px solid #cfe0e8;border-radius:10px;padding:14px;margin:0 0 16px;background:#f8fbfc}.branch-object-package{border-top:1px solid #dbe8ee;padding:9px 0}.branch-object-package:first-child{border-top:0}.branch-object-package>label{display:flex;align-items:flex-start;gap:8px;font-weight:600}.branch-object-items{display:grid;gap:6px;margin:7px 0 0 26px}.branch-object-items label{display:flex;align-items:flex-start;gap:8px;margin:0}.branch-object-composition input[type=checkbox]{margin-top:.25em}.branch-quick-actions{display:flex;flex-wrap:wrap;gap:8px}.branch-quick-create{border:1px solid #cfe0e8;border-radius:10px;padding:14px;background:#f8fbfc}.branch-quick-create hr{display:none}
+.branch-picker{width:min(760px,calc(100vw - 32px));max-height:85vh;overflow:auto;border:1px solid #d8e6ee;border-radius:12px;padding:24px;color:#183b56;box-shadow:0 16px 64px #173a5630}.branch-picker::backdrop{background:#173a5670}.branch-picker select{width:100%}.branch-picker-months>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px}.branch-picker-months label{display:flex;gap:6px;align-items:center;margin:0}.branch-work-multi,.branch-object-composition{border:1px solid #cfe0e8;border-radius:10px;padding:14px;margin:0 0 16px;background:#f8fbfc}.branch-work-list{display:grid;gap:2px;max-height:330px;overflow:auto;border:1px solid #dbe8ee;border-radius:8px;background:#fff}.branch-work-option{display:flex;align-items:flex-start;gap:9px;margin:0;padding:9px 10px;border-bottom:1px solid #edf3f6}.branch-work-option:last-child{border-bottom:0}.branch-work-option input{margin-top:.25em}.branch-object-package{border-top:1px solid #dbe8ee;padding:9px 0}.branch-object-package:first-child{border-top:0}.branch-object-package>label{display:flex;align-items:flex-start;gap:8px;font-weight:600}.branch-object-items{display:grid;gap:6px;margin:7px 0 0 26px}.branch-object-items label{display:flex;align-items:flex-start;gap:8px;margin:0}.branch-object-composition input[type=checkbox]{margin-top:.25em}.branch-quick-actions{display:flex;flex-wrap:wrap;gap:8px}.branch-quick-create{border:1px solid #cfe0e8;border-radius:10px;padding:14px;background:#f8fbfc}.branch-quick-create hr{display:none}
 </style>
 {{ branch_form.catalogue_options|json_script:'planning-branch-options' }}
 {{ branch_form.quick_catalogue|json_script:'planning-branch-quick-catalogue' }}
-<script src="{% static 'planning/branch_picker.js' %}?v=20261203-object-package-checklist" defer></script>
+<script src="{% static 'planning/branch_picker.js' %}?v=20261204-work-multiselect" defer></script>

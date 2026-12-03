@@ -8,11 +8,18 @@
   const search = dialog.querySelector('[data-branch-search]');
   const objectFilter = dialog.querySelector('[data-branch-object]');
   const packageFilter = dialog.querySelector('[data-branch-package]');
+  const singleSelection = dialog.querySelector('[data-branch-single-selection]');
+  const workMulti = dialog.querySelector('[data-branch-work-multi]');
+  const workList = dialog.querySelector('[data-branch-work-list]');
+  const workValues = dialog.querySelector('[data-branch-work-values]');
+  const workError = dialog.querySelector('[data-branch-work-error]');
   const composition = dialog.querySelector('[data-branch-composition]');
   const checklist = dialog.querySelector('[data-branch-checklist]');
   const customized = dialog.querySelector('[data-branch-customized]');
   const checkError = dialog.querySelector('[data-branch-check-error]');
   const checkedByObject = new Map();
+  const checkedWorks = new Set();
+  let visibleWorkRows = [];
   let currentLevel = 'object';
   let openQuickPanel = null;
   const copy = {
@@ -29,31 +36,60 @@
     if (rows.some(row => row.package_id === previous)) packageFilter.value = previous;
   }
   function refresh() {
-    const previous = select.value;
     const terms = search.value.trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
     const rows = options.filter(row => row.level === currentLevel &&
       (currentLevel === 'object' || matchesObject(row)) &&
       (currentLevel !== 'work' || !packageFilter.value || row.package_id === packageFilter.value) &&
       terms.every(term => row.label.toLocaleLowerCase('ru').includes(term)));
-    select.replaceChildren(new Option(rows.length ? `Выберите: ${copy[currentLevel][1].toLowerCase()}` : 'По запросу ничего не найдено', ''));
-    rows.forEach(row => select.add(new Option(row.label, row.value)));
-    if (rows.some(row => row.value === previous)) select.value = previous;
-    select.dispatchEvent(new Event('change', {bubbles: true}));
+    if (currentLevel === 'work') renderWorkChoices(rows);
+    else {
+      const previous = select.value;
+      select.replaceChildren(new Option(rows.length ? `Выберите: ${copy[currentLevel][1].toLowerCase()}` : 'По запросу ничего не найдено', ''));
+      rows.forEach(row => select.add(new Option(row.label, row.value)));
+      if (rows.some(row => row.value === previous)) select.value = previous;
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    }
     dialog.querySelector('[data-branch-empty]').hidden = rows.length !== 0;
     dialog.querySelector('[data-branch-quick-actions]').hidden = rows.length !== 0;
   }
   const submit = dialog.querySelector('[data-submit-branch]');
   const selectedChecks = () => [...checklist.querySelectorAll('[name="branch_selections"]:checked')];
+  function syncWorkValues() {
+    workValues.replaceChildren();
+    checkedWorks.forEach(value => {
+      const input=document.createElement('input');input.type='hidden';input.name='branch_selections';input.value=value;workValues.append(input);
+    });
+    const first=checkedWorks.values().next().value || '';
+    select.replaceChildren(new Option(first ? 'Выбранные работы' : 'Выберите работы',''));
+    if(first){select.add(new Option(first,first));select.value=first;}
+    customized.value=checkedWorks.size?'1':'';
+    updateSubmit();
+  }
+  function renderWorkChoices(rows) {
+    visibleWorkRows=rows;
+    composition.hidden=true;checklist.replaceChildren();checkError.hidden=true;
+    workList.replaceChildren();
+    rows.forEach(row=>{
+      const label=document.createElement('label'),box=document.createElement('input'),name=document.createElement('span');
+      label.className='branch-work-option';box.type='checkbox';box.className='form-check-input';box.checked=checkedWorks.has(row.value);name.textContent=row.label;
+      box.addEventListener('change',()=>{if(box.checked)checkedWorks.add(row.value);else checkedWorks.delete(row.value);syncWorkValues();});
+      label.append(box,name);workList.append(label);
+    });
+    syncWorkValues();
+  }
   function updateSubmit() {
+    const missingWork=currentLevel==='work'&&!checkedWorks.size;
     const missing = !composition.hidden && !selectedChecks().length;
-    submit.disabled = !select.value || missing;
+    submit.disabled = missingWork || !select.value || missing;
     checkError.hidden = !missing;
+    workError.hidden=!missingWork;
   }
   function rememberChecks(objectId) {
     checkedByObject.set(objectId,new Set(selectedChecks().map(input=>input.value)));
   }
   function renderComposition() {
     checklist.replaceChildren();composition.hidden=true;customized.value='';checkError.hidden=true;
+    if(currentLevel==='work'){syncWorkValues();return;}
     const objectMode=currentLevel==='object'&&select.value.startsWith('object:'),packageMode=currentLevel==='package'&&select.value.startsWith('package:');
     if(!objectMode&&!packageMode){updateSubmit();return;}
     const scopeKey=select.value,scopeId=select.value.split(':')[1];
@@ -88,13 +124,20 @@
   select.addEventListener('change', renderComposition);
   dialog.querySelector('[data-branch-check-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=true;box.indeterminate=false;});if(select.value)rememberChecks(select.value);updateSubmit();});
   dialog.querySelector('[data-branch-uncheck-all]').addEventListener('click',()=>{checklist.querySelectorAll('input[type=checkbox]').forEach(box=>{box.checked=false;box.indeterminate=false;});if(select.value)rememberChecks(select.value);updateSubmit();});
-  planForm.addEventListener('submit',event=>{if(!composition.hidden&&!selectedChecks().length){event.preventDefault();updateSubmit();composition.scrollIntoView({block:'nearest'});}});
+  dialog.querySelector('[data-branch-work-check-all]').addEventListener('click',()=>{visibleWorkRows.forEach(row=>checkedWorks.add(row.value));renderWorkChoices(visibleWorkRows);});
+  dialog.querySelector('[data-branch-work-uncheck-all]').addEventListener('click',()=>{visibleWorkRows.forEach(row=>checkedWorks.delete(row.value));renderWorkChoices(visibleWorkRows);});
+  planForm.addEventListener('submit',event=>{
+    if(currentLevel==='work'&&!checkedWorks.size){event.preventDefault();updateSubmit();workMulti.scrollIntoView({block:'nearest'});return;}
+    if(!composition.hidden&&!selectedChecks().length){event.preventDefault();updateSubmit();composition.scrollIntoView({block:'nearest'});}
+  });
   objectFilter.addEventListener('change', () => {rebuildPackages(); refresh();});
   packageFilter.addEventListener('change', refresh);
   search.addEventListener('input', refresh);
   function openPicker(level, quickKind = '') {
     if(window.planWorkbench&&!window.planWorkbench.canLeave())return;
     checkedByObject.clear();
+    checkedWorks.clear();
+    workValues.replaceChildren();
     currentLevel = level;
     const levelField=dialog.querySelector('[name=branch_level]');if(levelField)levelField.value=currentLevel;
     dialog.querySelector('#branch-picker-title').textContent = copy[currentLevel][0];
@@ -109,6 +152,8 @@
     rebuildPackages();
     dialog.querySelector('[data-branch-object-filter]').hidden = currentLevel === 'object';
     dialog.querySelector('[data-branch-package-filter]').hidden = currentLevel !== 'work';
+    singleSelection.hidden=currentLevel==='work';
+    workMulti.hidden=currentLevel!=='work';
     select.value = '';
     select.required = true;
     refresh();
@@ -171,7 +216,10 @@
         }
         if(!options.some(row => row.value===payload.option.value))options.push(payload.option);
         currentLevel=payload.option.level;const levelField=planForm.querySelector('[name=branch_level]');if(levelField)levelField.value=currentLevel;
-        search.value='';rebuildPackages();refresh();select.value=payload.token;select.dispatchEvent(new Event('change',{bubbles:true}));closeQuick();planForm.requestSubmit(planForm.querySelector('[data-submit-branch]'));
+        search.value='';rebuildPackages();
+        if(currentLevel==='work'){checkedWorks.add(payload.token);refresh();}
+        else{refresh();select.value=payload.token;select.dispatchEvent(new Event('change',{bubbles:true}));}
+        closeQuick();planForm.requestSubmit(planForm.querySelector('[data-submit-branch]'));
       } catch (_) {showErrors(['Не удалось связаться с порталом. Повторите попытку.']);}
       finally {save.disabled=false;save.textContent=saveLabel();}
     });
