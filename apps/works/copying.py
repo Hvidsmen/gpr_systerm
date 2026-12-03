@@ -21,7 +21,7 @@ class CopyForm(forms.Form):
 
 
 def values(instance,exclude=()):
-    omitted={'id','created_at','updated_at','code','excel_aliases',*exclude}
+    omitted={'id','created_at','updated_at','code','excel_aliases','is_archived',*exclude}
     return {field.attname:deepcopy(getattr(instance,field.attname)) for field in instance._meta.concrete_fields if field.name not in omitted and not field.primary_key}
 
 

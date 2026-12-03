@@ -72,6 +72,8 @@ class InternalWorkRevisionTests(TestCase):
         self.mark_internal();self.client.force_login(self.admin)
         response=self.client.get(reverse('works:work_list'),{'legacy_only':'on'})
         self.assertEqual(response.status_code,200)
+        self.assertContains(response,self.simple.name)
+        self.assertContains(response,self.item.name)
         self.assertNotIn('legacy_only',response.context['filter_form'].fields)
         self.assertNotContains(response,'data-legacy-structure')
         self.assertNotContains(response,'data-bulk-legacy')

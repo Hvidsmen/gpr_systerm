@@ -28,7 +28,7 @@ class QuickWorkForm(forms.Form):
         super().__init__(*args,**kwargs)
         self.user=user;self.construction_object=construction_object
         self.fields['section'].queryset=Section.objects.filter(company=user.company,construction_object=construction_object)
-        self.fields['complex_object'].queryset=ComplexObject.objects.filter(company=user.company,construction_object=construction_object)
+        self.fields['complex_object'].queryset=ComplexObject.objects.filter(company=user.company,construction_object=construction_object,is_archived=False)
         self.fields['unit'].queryset=MeasurementUnit.objects.filter(company=user.company)
         self.fields['load_profile'].queryset=LoadProfile.objects.filter(company=user.company)
 
@@ -61,7 +61,7 @@ def create(request):
     data=form.cleaned_data;kind=data['kind']
     if kind=='object':
         complex_object=ComplexObject.objects.filter(company=request.user.company,construction_object=construction_object,
-            name__iexact=data['name']).first()
+            name__iexact=data['name'],is_archived=False).first()
         created=complex_object is None
         if created:
             complex_object=ComplexObject(company=request.user.company,construction_object=construction_object,
@@ -72,7 +72,7 @@ def create(request):
             'id':complex_object.pk,'name':complex_object.name,'section_id':complex_object.section_id,
         }})
     model_kind=ProjectWork.Kind.SIMPLE if kind=='simple' else ProjectWork.Kind.COMPOSITE
-    duplicate=ProjectWork.objects.filter(company=request.user.company,section=data['section'],complex_object=data['complex_object'],kind=model_kind,
+    duplicate=ProjectWork.objects.filter(company=request.user.company,section=data['section'],complex_object=data['complex_object'],kind=model_kind,is_archived=False,
         name__iexact=data['name'],merged_source__isnull=True,is_legacy_structure=False).first()
     created=duplicate is None
     if created:

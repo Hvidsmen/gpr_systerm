@@ -21,6 +21,7 @@ urlpatterns = [
     path("catalogs/units/<int:pk>/delete/", UnitDelete.as_view(), name="unit_delete"),
     # Список всех работ
     path('', views.WorkListView.as_view(), name='work_list'),
+    path('archive/', views.WorkListView.as_view(archive_mode=True), name='work_archive_list'),
 
     # Создание НОВОЙ РАБОТЫ (не подработы!)
     path('create/', views.WorkCreateView.as_view(), name='work_create'),
@@ -92,6 +93,9 @@ urlpatterns += [path('<int:pk>/cost-shares/', CostSharesUpdate.as_view(), name='
 
 from .structure import WorkStructureUpdate
 urlpatterns += [path('<int:pk>/structure/', WorkStructureUpdate.as_view(), name='work_structure_update')]
+
+from .archive import catalogue_archive
+urlpatterns += [path('archive/<str:kind>/<int:pk>/', catalogue_archive, name='catalogue_archive')]
 
 from .propagation import confirm
 urlpatterns += [path('confirm-changes/',confirm,name='work_change_confirm')]

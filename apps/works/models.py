@@ -137,6 +137,7 @@ class WorkTemplateItem(BaseCompanyModel):
 
 
 class ProjectWork(BaseCompanyModel):
+    is_archived = models.BooleanField("В архиве", default=False, db_index=True)
     is_legacy_structure = models.BooleanField("Старая структура", default=False)
     rd_section = models.CharField("Раздел РД", max_length=255, blank=True)
     rdc_point = models.CharField("Пункт в РДЦ", max_length=255, blank=True)
@@ -322,6 +323,7 @@ class ProjectWorkItem(BaseCompanyModel):
                 return super().save(*args,**kwargs)
         return super().save(*args,**kwargs)
 
+    is_archived = models.BooleanField("В архиве", default=False, db_index=True)
     is_legacy_structure = models.BooleanField("Старая структура", default=False)
     excel_aliases = models.JSONField('Названия в Excel', default=list, blank=True, validators=[validate_excel_aliases])
     project_work = models.ForeignKey(
@@ -629,6 +631,7 @@ class WorkPrice(BaseCompanyModel):
 
 
 class ComplexObject(BaseCompanyModel):
+    is_archived = models.BooleanField('В архиве', default=False, db_index=True)
     section = models.ForeignKey('projects.Section', on_delete=models.PROTECT, related_name='complex_objects', verbose_name='Раздел')
     """A single physical facility, distinct from its priced work packages."""
     construction_object = models.ForeignKey('projects.ConstructionObject', on_delete=models.PROTECT, related_name='complex_objects', verbose_name='Строительный объект')

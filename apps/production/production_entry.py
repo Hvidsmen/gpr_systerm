@@ -5,7 +5,7 @@ from django.db import transaction
 from django import forms
 from django.db.models import Max, Prefetch, Q
 from django.urls import reverse
-from apps.works.models import ProjectWork
+from apps.works.models import ProjectWork, ProjectWorkItem
 from apps.resources.models import Position
 from .dispatch_models import EmployeeActivity, EmployeeWorkLink
 from .models import DailyFact
@@ -90,7 +90,11 @@ def target_tokens(activity):
 def work_catalogue(obj):
     choices = []
     works = ProjectWork.objects.filter(company=obj.company, section__construction_object=obj,
-        merged_source__isnull=True).select_related('section','complex_object').prefetch_related('items').order_by('section__name','name','pk')
+        merged_source__isnull=True,is_archived=False).filter(
+            Q(complex_object__isnull=True)|Q(complex_object__is_archived=False)
+        ).select_related('section','complex_object').prefetch_related(
+            Prefetch('items',queryset=ProjectWorkItem.objects.filter(is_archived=False))
+        ).order_by('section__name','name','pk')
     for work in works:
         label = f'{work.section.name} → ' + (f'{work.complex_object.name} → ' if work.complex_object_id else '') + work.name
         if work.kind == 'SIMPLE':

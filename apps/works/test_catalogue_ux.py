@@ -154,3 +154,39 @@ class CatalogueUXTests(TestCase):
         self.assertEqual(int(form['complex_object'].value()),facility.pk)
         self.assertEqual(int(form['section'].value()),self.composite.section_id)
         self.assertEqual(list(form.fields['complex_object'].queryset),[facility])
+
+    def test_explicit_archive_is_reversible_and_separate_from_internal_revisions(self):
+        facility = ComplexObject.objects.create(company=self.company,construction_object=self.obj,
+            section=self.composite.section,name='Архивируемый объект')
+        self.composite.complex_object=facility;self.composite.save()
+        self.a.name='Архивируемая работа в комплексе';self.a.save()
+        ProjectWorkItem.objects.filter(pk=self.a.pk).update(is_legacy_structure=True)
+
+        # The technical revision marker never hides a catalogue row.
+        response=self.client.get(reverse('works:work_list'))
+        self.assertContains(response,self.a.name)
+        self.assertNotContains(response,'Старая структура')
+
+        target=reverse('works:work_list')+'?view=tree'
+        response=self.client.post(reverse('works:catalogue_archive',args=['item',self.a.pk]),{
+            'action':'archive','return_to':target})
+        self.assertRedirects(response,target)
+        self.a.refresh_from_db();self.assertTrue(self.a.is_archived)
+        self.assertNotContains(self.client.get(reverse('works:work_list')),self.a.name)
+        archive=self.client.get(reverse('works:work_archive_list'))
+        self.assertContains(archive,self.a.name);self.assertContains(archive,'Восстановить')
+
+        self.client.post(reverse('works:catalogue_archive',args=['item',self.a.pk]),{
+            'action':'restore','return_to':reverse('works:work_archive_list')})
+        self.a.refresh_from_db();self.assertFalse(self.a.is_archived)
+        self.assertContains(self.client.get(reverse('works:work_list')),self.a.name)
+
+        self.client.post(reverse('works:catalogue_archive',args=['object',facility.pk]),{
+            'action':'archive','return_to':reverse('works:work_list')})
+        facility.refresh_from_db();self.assertTrue(facility.is_archived)
+        active=self.client.get(reverse('works:work_list'))
+        self.assertNotIn(self.composite.pk,[work.pk for work in active.context['works']])
+        self.assertContains(self.client.get(reverse('works:work_archive_list')),facility.name)
+        from apps.audit.models import AuditLog
+        self.assertTrue(AuditLog.objects.filter(entity_type='works.ComplexObject',entity_id=str(facility.pk),
+            new_value__is_archived=True).exists())

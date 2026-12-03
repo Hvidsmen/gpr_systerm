@@ -2,6 +2,8 @@
 {% if request.user|may:'works:work_item_update' %}<span class="catalogue-row-menu">
 <button type="button" class="btn btn-sm btn-outline-secondary" data-row-menu aria-expanded="false" aria-controls="item-menu-{{ item.pk }}" aria-label="Действия с {{ item.name }}">⋯</button>
 <span class="catalogue-menu-panel" id="item-menu-{{ item.pk }}" hidden>
-<a href="{% url 'works:work_item_update' item.pk %}?return_to={{ request.get_full_path|urlencode }}">Название и дополнительные данные</a>
-<a href="{% url 'works:catalogue_copy' 'item' item.pk %}">Копировать работу</a>{% if request.user|may:'works:work_item_delete' %}<a class="text-danger catalogue-menu-danger" href="{% url 'works:work_item_delete' item.pk %}">Удалить работу</a>{% endif %}</span>
+{% if not archive_mode %}<a href="{% url 'works:work_item_update' item.pk %}?return_to={{ request.get_full_path|urlencode }}">Название и дополнительные данные</a>
+<a href="{% url 'works:catalogue_copy' 'item' item.pk %}">Копировать работу</a>{% endif %}
+{% if request.user|may:'works:catalogue_archive' %}{% if archive_mode %}{% if item.is_archived %}<form method="post" action="{% url 'works:catalogue_archive' 'item' item.pk %}">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="return_to" value="{{ request.get_full_path }}"><button type="submit">Восстановить</button></form>{% endif %}{% else %}<form method="post" action="{% url 'works:catalogue_archive' 'item' item.pk %}">{% csrf_token %}<input type="hidden" name="action" value="archive"><input type="hidden" name="return_to" value="{{ request.get_full_path }}"><button type="submit">В архив</button></form>{% endif %}{% endif %}
+{% if not archive_mode and request.user|may:'works:work_item_delete' %}<a class="text-danger catalogue-menu-danger" href="{% url 'works:work_item_delete' item.pk %}">Удалить работу</a>{% endif %}</span>
 </span>{% endif %}

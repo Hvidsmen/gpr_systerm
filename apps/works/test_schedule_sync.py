@@ -110,13 +110,13 @@ class CatalogueSyncTests(TestCase):
         self.assertEqual(self.client.post(self.url,{'action':'confirm','token':token}).status_code,302)
         self.assertEqual(ProjectWork.objects.count(),2)
 
-    def test_catalogue_hides_internal_archived_revisions_without_public_filter(self):
+    def test_catalogue_keeps_internal_revisions_visible_without_public_flag(self):
         rows=self.rows_with_sections();apply_catalogue(self.user,self.obj,self.profile,rows)
         package=ProjectWork.objects.get(section__construction_object=self.obj)
         olditem=package.items.get(name='Оборудование');olditem.is_legacy_structure=True;olditem._allow_legacy_structure_change=True;olditem.save()
         old=ProjectWork.objects.create(company=self.company,section=self.section,name='Полностью старый комплекс',unit='м',load_profile=self.profile,is_legacy_structure=True)
         response=self.client.get(reverse('works:work_list'))
-        self.assertNotContains(response,old.name);self.assertNotContains(response,'Оборудование');self.assertContains(response,'Кабель')
+        self.assertContains(response,old.name);self.assertContains(response,'Оборудование');self.assertContains(response,'Кабель')
         response=self.client.get(reverse('works:work_list'),{'legacy_only':'on'})
-        self.assertNotContains(response,old.name);self.assertNotContains(response,'Оборудование');self.assertContains(response,'Кабель')
+        self.assertContains(response,old.name);self.assertContains(response,'Оборудование');self.assertContains(response,'Кабель')
         self.assertNotIn('legacy_only',response.context['filter_form'].fields)

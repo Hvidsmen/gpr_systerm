@@ -4,6 +4,7 @@ Existing plan rows keep their captured composition. This policy applies to new
 selections, including whole branches, rather than hiding historical plan data.
 """
 from django.core.exceptions import ValidationError
+from django.db import models
 from core.permissions import role_code
 
 
@@ -12,6 +13,9 @@ def can_select_legacy(user):
 
 
 def planning_works(queryset, user, *, whole=False):
+    queryset = queryset.filter(is_archived=False).filter(
+        models.Q(complex_object__isnull=True) | models.Q(complex_object__is_archived=False)
+    )
     if can_select_legacy(user):
         return queryset
     queryset = queryset.filter(is_legacy_structure=False)
@@ -23,7 +27,9 @@ def planning_works(queryset, user, *, whole=False):
 
 def allowed_item_ids(work, user):
     items = list(work.items.all())
-    blocked = {item.pk for item in items if item.is_legacy_structure} if not can_select_legacy(user) else set()
+    blocked = {item.pk for item in items if item.is_archived}
+    if not can_select_legacy(user):
+        blocked |= {item.pk for item in items if item.is_legacy_structure}
     # Selecting a descendant must not bypass a marked parent branch.
     while True:
         expanded = blocked | {item.pk for item in items if item.parent_id in blocked}
@@ -33,6 +39,8 @@ def allowed_item_ids(work, user):
 
 
 def planning_selection(work, selected, user):
+    if work.is_archived or work.complex_object_id and work.complex_object.is_archived:
+        raise ValidationError('Эта работа находится в архиве и недоступна для добавления в план.')
     if can_select_legacy(user):
         return selected
     if work.is_legacy_structure:
@@ -73,6 +81,8 @@ def component_options(works, allocations, user):
     result = {}
     for work in works:
         row = existing.get(work.pk)
+        if (work.is_archived or work.complex_object_id and work.complex_object.is_archived) and row is None:
+            continue
         if work.is_legacy_structure and not can_select_legacy(user) and row is None:
             continue
         items = list(work.items.all())

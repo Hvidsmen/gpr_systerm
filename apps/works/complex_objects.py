@@ -1,6 +1,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
+from django.db.models import Prefetch
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, render, redirect
 from django.views import View
@@ -26,7 +27,8 @@ class ComplexObjectCatalogue(View):
     def display(self,request,pk=None,bound=False):
         require_roles(request.user,PLAN_ROLES if bound or pk else READ_ROLES)
         instance=get_object_or_404(scope_queryset(ComplexObject.objects.all(),request.user),pk=pk) if pk else ComplexObject(company=request.user.company)
-        records = scope_queryset(ComplexObject.objects.all(), request.user).select_related('construction_object').prefetch_related('work_packages')
+        records = scope_queryset(ComplexObject.objects.filter(is_archived=False), request.user).select_related('construction_object').prefetch_related(
+            Prefetch('work_packages',queryset=ProjectWork.objects.filter(is_archived=False)))
         if not bound and request.GET.get('export') == 'xlsx':
             from core.catalogue_excel import catalogue_response
             return catalogue_response(request, records)
@@ -63,8 +65,11 @@ class ComplexObjectFilterForm(forms.Form):
     def __init__(self,*args,object,**kwargs):
         super().__init__(*args,**kwargs)
         packages=object.work_packages.filter(company_id=object.company_id,merged_source__isnull=True)
+        if not object.is_archived:packages=packages.filter(is_archived=False)
         self.fields['package'].queryset=packages.order_by('name','pk')
-        items=ProjectWorkItem.objects.filter(company_id=object.company_id,project_work__in=packages).select_related('project_work')
+        items=ProjectWorkItem.objects.filter(company_id=object.company_id,project_work__in=packages)
+        if not object.is_archived:items=items.filter(is_archived=False)
+        items=items.select_related('project_work')
         package=self.data.get('package','')
         if package:items=items.filter(project_work_id=package) if str(package).isdigit() else items.none()
         self.fields['item'].queryset=items.order_by('name','pk')
@@ -102,7 +107,12 @@ def complex_object_detail(request,pk):
     mode=request.GET.get('view',request.session.get('complex_object_view','tree'))
     if mode not in {'table','tree'}:mode='tree'
     request.session['complex_object_view']=mode
-    works=list(obj.work_packages.filter(company=request.user.company,merged_source__isnull=True).select_related('section','complex_object','section__construction_object__project').prefetch_related('items').order_by('section__name','code','pk'))
+    work_query=obj.work_packages.filter(company=request.user.company,merged_source__isnull=True)
+    if not obj.is_archived:work_query=work_query.filter(is_archived=False)
+    item_query=ProjectWorkItem.objects.filter(company=request.user.company)
+    if not obj.is_archived:item_query=item_query.filter(is_archived=False)
+    works=list(work_query.select_related('section','complex_object','section__construction_object__project').prefetch_related(
+        Prefetch('items',queryset=item_query)).order_by('section__name','code','pk'))
     work_total=len(works)
     filter_form=ComplexObjectFilterForm(request.GET,object=obj)
     if filter_form.is_valid():

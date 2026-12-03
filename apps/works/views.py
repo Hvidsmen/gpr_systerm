@@ -30,6 +30,7 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
     template_name = "works/work_list.html"
     context_object_name = "works"
     paginate_by = 20
+    archive_mode = False
 
     def catalogue_view_mode(self):
         mode=self.request.GET.get('view',self.request.session.get('work_catalogue_view','tree'))
@@ -39,12 +40,33 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
         return None if self.catalogue_view_mode()=='tree' else self.paginate_by
 
     def get_queryset(self):
-        self.filter_form = WorkListFilterForm(self.request.GET, company=self.request.user.company, user=self.request.user)
+        self.filter_form = WorkListFilterForm(
+            self.request.GET,
+            company=self.request.user.company,
+            user=self.request.user,
+            archive_mode=self.archive_mode,
+        )
         from core.permissions import scope_queryset
-        queryset = scope_queryset(ProjectWork.objects.filter(
-            merged_source__isnull=True,is_legacy_structure=False), self.request.user)
-        visible_items=ProjectWorkItem.objects.filter(
-            company=self.request.user.company,is_legacy_structure=False)
+        # ``is_legacy_structure`` is an internal revision marker used to keep
+        # historical plans and facts stable.  It is deliberately *not* a
+        # catalogue visibility flag: previous revisions remain findable in the
+        # normal work directory without a user-facing "old work" status.
+        queryset = scope_queryset(ProjectWork.objects.filter(merged_source__isnull=True), self.request.user)
+        visible_items=ProjectWorkItem.objects.filter(company=self.request.user.company)
+        if self.archive_mode:
+            queryset = queryset.filter(
+                Q(is_archived=True) | Q(complex_object__is_archived=True) | Q(items__is_archived=True)
+            ).distinct()
+            visible_items = visible_items.filter(
+                Q(is_archived=True) |
+                Q(project_work__is_archived=True) |
+                Q(project_work__complex_object__is_archived=True)
+            )
+        else:
+            queryset = queryset.filter(is_archived=False).filter(
+                Q(complex_object__isnull=True) | Q(complex_object__is_archived=False)
+            )
+            visible_items = visible_items.filter(is_archived=False)
         if self.filter_form.is_valid():
             values = self.filter_form.cleaned_data
             for field, path in [('project', 'section__construction_object__project'), ('construction_object', 'section__construction_object'), ('section', 'section')]:
@@ -56,7 +78,7 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
                 queryset=queryset.filter(pk=values['package'].pk)
             if values['selected_work']:
                 kind, selected_id=values['selected_work'].split(':')
-                queryset=queryset.filter(pk=selected_id) if kind=='w' else queryset.filter(pk__in=ProjectWorkItem.objects.filter(company=self.request.user.company,pk=selected_id).values('project_work_id'))
+                queryset=queryset.filter(pk=selected_id) if kind=='w' else queryset.filter(pk__in=visible_items.filter(pk=selected_id).values('project_work_id'))
             # SQLite LIKE does not fold Cyrillic case. Its regex implementation
             # does; escape the query so punctuation remains literal.
             lookup = 'iregex' if connection.vendor == 'sqlite' else 'icontains'
@@ -87,6 +109,7 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
 
         context = super().get_context_data(**kwargs)
         context['filter_form'] = self.filter_form
+        context['archive_mode'] = self.archive_mode
         mode=self.catalogue_view_mode()
         self.request.session['work_catalogue_view']=mode
         context['view_mode']=mode
@@ -115,7 +138,33 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
             section=group['sections'].setdefault(work.section_id,{'section':work.section,'branches':{}})
             branch=section['branches'].setdefault(work.complex_object_id,{'object':work.complex_object,'works':[]})
             branch['works'].append(work)
+        if self.archive_mode and self.filter_form.is_valid():
+            archived_objects = scope_queryset(
+                self.filter_form.complex_objects.filter(is_archived=True).select_related(
+                    'section', 'construction_object', 'construction_object__project'
+                ),
+                self.request.user,
+            )
+            values = self.filter_form.cleaned_data
+            if values.get('project'):
+                archived_objects = archived_objects.filter(construction_object__project=values['project'])
+            if values.get('construction_object'):
+                archived_objects = archived_objects.filter(construction_object=values['construction_object'])
+            if values.get('section'):
+                archived_objects = archived_objects.filter(section=values['section'])
+            if values.get('complex_object'):
+                archived_objects = archived_objects.filter(pk=values['complex_object'].pk)
+            for obj in archived_objects:
+                group=groups.setdefault(obj.construction_object_id,{'object':obj.construction_object,'sections':{}})
+                section=group['sections'].setdefault(obj.section_id,{'section':obj.section,'branches':{}})
+                section['branches'].setdefault(obj.pk,{'object':obj,'works':[]})
         context['tree_groups']=[{'object':g['object'],'sections':[{'section':s['section'],'branches':list(s['branches'].values())} for s in g['sections'].values()]} for g in groups.values()]
+        if self.archive_mode:
+            empty_objects=sum(
+                1 for group in context['tree_groups'] for section in group['sections']
+                for branch in section['branches'] if branch['object'] and not branch['works']
+            )
+            context['result_count'] += empty_objects
         for key in ['table','tree']:
             query=self.request.GET.copy();query['view']=key;query.pop('page',None)
             context[key+'_view_query']=query.urlencode()
@@ -144,6 +193,11 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
         context['merge_sources']=self.object.items.filter(merge_origin__isnull=False).select_related('merge_origin__source_work')
         context['merge_plans']=self.object.merge_plan_revisions.select_related('target_version','source_version')
         work = self.object
+        from .navigation import return_path
+        catalogue_return=return_path(self.request)
+        archive_context=(catalogue_return.startswith(str(reverse_lazy('works:work_archive_list'))) or
+            work.is_archived or work.complex_object_id and work.complex_object.is_archived)
+        context['archive_mode']=archive_context
         from .prices import price_on
         context["current_price"] = price_on(work)
         context["price_history"] = work.price_history.select_related("created_by", "corrects").order_by("-effective_from", "-pk")
@@ -152,10 +206,14 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
         total = (
             next(reversed(planned.values()))["cumulative"] if planned else Decimal("0")
         )
-        items = list(work.items.select_related("load_profile", "parent").order_by('sequence', 'pk'))
+        item_query=work.items.select_related("load_profile", "parent").order_by('sequence', 'pk')
+        if archive_context:
+            if not work.is_archived and not (work.complex_object_id and work.complex_object.is_archived):
+                item_query=item_query.filter(is_archived=True)
+        else:item_query=item_query.filter(is_archived=False)
+        items = list(item_query)
         from .cost_shares import CostSharesForm
         from .structure import WorkStructureForm
-        from .navigation import return_path
         shares_form = getattr(self, 'cost_shares_form', None)
         if shares_form is None:shares_form = CostSharesForm(items=items)
         structure_form = getattr(self, 'structure_form', None)
@@ -182,7 +240,7 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
             opening_balances=work.opening_balances.select_related("work_item").order_by("date", "pk"),
             cost_shares_form=shares_form,
             structure_form=structure_form,
-            catalogue_return=return_path(self.request),
+            catalogue_return=catalogue_return,
         )
         return context
 

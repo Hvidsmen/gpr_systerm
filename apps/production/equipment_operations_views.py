@@ -7,6 +7,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.db.models import Q
 from django.views.decorators.http import require_http_methods, require_GET
 from core.permissions import READ_ROLES, require_roles, role_code, scope_queryset
 from apps.resources.models import Equipment
@@ -24,9 +25,12 @@ class AssignmentFields(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.instance.company, self.instance.construction_object = obj.company, obj
         self.fields['work'].queryset = ProjectWork.objects.filter(company=obj.company,
-            section__construction_object=obj, merged_source__isnull=True)
+            section__construction_object=obj, merged_source__isnull=True,is_archived=False).filter(
+                Q(complex_object__isnull=True)|Q(complex_object__is_archived=False))
         self.fields['work_item'].queryset = ProjectWorkItem.objects.filter(company=obj.company,
-            project_work__section__construction_object=obj, project_work__merged_source__isnull=True)
+            project_work__section__construction_object=obj, project_work__merged_source__isnull=True,
+            is_archived=False,project_work__is_archived=False).filter(
+                Q(project_work__complex_object__isnull=True)|Q(project_work__complex_object__is_archived=False))
         for field in self.fields.values():
             field.widget.attrs.setdefault('class', 'form-check-input' if isinstance(field.widget, forms.CheckboxInput) else 'form-control')
             if isinstance(field.widget, forms.Textarea):

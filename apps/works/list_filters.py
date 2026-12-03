@@ -43,7 +43,7 @@ class WorkListFilterForm(forms.Form):
         widget=forms.TextInput(attrs={"placeholder": "Название работы в составе комплекса"}),
     )
 
-    def __init__(self, *args, company, user=None, **kwargs):
+    def __init__(self, *args, company, user=None, archive_mode=False, **kwargs):
         super().__init__(*args, **kwargs)
         projects = Project.objects.filter(company=company).order_by("name", "pk")
         objects = (
@@ -91,9 +91,19 @@ class WorkListFilterForm(forms.Form):
         self.fields["section"].label_from_instance = (
             lambda section: f"{section.construction_object.name} / {section.name}"
         )
+        self.archive_mode = archive_mode
+        # Historical catalogue revisions are ordinary searchable entries here.
+        # The internal revision bit must not remove them from the UI.
         works=ProjectWork.objects.filter(company=company,section__in=sections,merged_source__isnull=True)
-        works=works.filter(is_legacy_structure=False)
         complex_objects=ComplexObject.objects.filter(company=company,construction_object__in=objects)
+        self.complex_objects = complex_objects
+        from django.db.models import Q
+        if archive_mode:
+            works=works.filter(Q(is_archived=True)|Q(complex_object__is_archived=True)|Q(items__is_archived=True)).distinct()
+            complex_objects=complex_objects.filter(Q(is_archived=True)|Q(work_packages__is_archived=True)|Q(work_packages__items__is_archived=True)).distinct()
+        else:
+            works=works.filter(is_archived=False).filter(Q(complex_object__isnull=True)|Q(complex_object__is_archived=False))
+            complex_objects=complex_objects.filter(is_archived=False)
         section_id=self.data.get('section','')
         if section_id:
             works=works.filter(section_id=section_id) if str(section_id).isdigit() else works.none()
@@ -108,8 +118,12 @@ class WorkListFilterForm(forms.Form):
         if package_id:
             works=works.filter(pk=package_id,kind=ProjectWork.Kind.COMPOSITE) if str(package_id).isdigit() else works.none()
         simple=works.filter(kind=ProjectWork.Kind.SIMPLE).order_by('name','pk')
-        items=ProjectWorkItem.objects.filter(company=company,project_work__in=works,
-            is_legacy_structure=False).select_related('project_work').order_by('name','pk')
+        items=ProjectWorkItem.objects.filter(company=company,project_work__in=works)
+        if archive_mode:
+            items=items.filter(Q(is_archived=True)|Q(project_work__is_archived=True)|Q(project_work__complex_object__is_archived=True))
+        else:
+            items=items.filter(is_archived=False)
+        items=items.select_related('project_work').order_by('name','pk')
         self.fields['selected_work'].choices=[('', 'Все работы'), *[(f'w:{row.pk}', f'{row.name} · самостоятельная') for row in simple], *[(f'i:{row.pk}', f'{row.name} · {row.project_work.name}') for row in items]]
         self.fields['work'].label='Поиск по названию комплекса / работы'
         self.fields['subwork'].label='Поиск по работе в составе комплекса'

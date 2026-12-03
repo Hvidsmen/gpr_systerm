@@ -18,7 +18,7 @@ def quick_catalogue(user,construction_object):
     return {
         'object_id':construction_object.pk,
         'sections':list(Section.objects.filter(company=user.company,construction_object=construction_object).order_by('name','pk').values('id','name')),
-        'complex_objects':list(ComplexObject.objects.filter(company=user.company,construction_object=construction_object).order_by('name','pk').values('id','name','section_id')),
+        'complex_objects':list(ComplexObject.objects.filter(company=user.company,construction_object=construction_object,is_archived=False).order_by('name','pk').values('id','name','section_id')),
         'units':list(MeasurementUnit.objects.filter(company=user.company).order_by('symbol','pk').values('id','symbol','name')),
         'profiles':list(LoadProfile.objects.filter(company=user.company).order_by('name','pk').values('id','name')),
     }
