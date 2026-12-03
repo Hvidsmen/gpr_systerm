@@ -189,6 +189,7 @@ class RoleAccessTests(TestCase):
         from core.permissions import ASSIGNABLE_ROLES,ROLES
         role=Role.objects.get(code='RMM_SERVICE')
         self.assertEqual(role.name,'Служба РММ')
+        self.assertIn('разрешённым группам должностей',role.description)
         self.assertIn(role.code,ASSIGNABLE_ROLES);self.assertNotIn(role.code,ROLES)
         self.assertIn(role,CompanyUserAccessForm(company=self.company,instance=self.no_role).fields['role'].queryset)
         self.assertIn(role,AccessForm(company=self.company).fields['role'].queryset)
