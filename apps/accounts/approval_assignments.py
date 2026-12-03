@@ -34,6 +34,7 @@ PROCESS_STAGES = OrderedDict([
     ('GPR', ('ГПР', PLAN_STAGES)),
     ('SMG', ('СМГ', PLAN_STAGES)),
 ])
+PLAN_PROCESSES=('GPR','SMG')
 
 
 def stage(process, stage_code):
@@ -103,8 +104,7 @@ def authorized(user, process, stage_code, expected_role=None, *, construction_ob
     return role_code(user) in allowed
 
 
-@transaction.atomic
-def replace(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None):
+def _replace_one(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None):
     label,expected_role=stage(process,stage_code)
     if camp and process!='MOVEMENT':
         raise ValidationError('Условие по местонахождению применяется только к заявкам на заезд и выезд.')
@@ -131,6 +131,18 @@ def replace(*, company, process, stage_code, user, actor, reason='', constructio
     return current
 
 
+@transaction.atomic
+def replace(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None):
+    """Keep the GPR and SMG approver matrices identical at every write entry point."""
+    processes=PLAN_PROCESSES if process in PLAN_PROCESSES else (process,)
+    result=None
+    for item in processes:
+        saved=_replace_one(company=company,process=item,stage_code=stage_code,user=user,actor=actor,
+            reason=reason,construction_object=construction_object,camp=camp)
+        if item==process:result=saved
+    return result or saved
+
+
 def route_preview(company, process, *, construction_object=None):
     """Resolved immutable approval route shown to the planner before submission."""
     rows=[]
@@ -153,10 +165,14 @@ def disable(*, company, assignment_id, actor, reason):
     if current is None:raise ValidationError('Условие уже удалено или не найдено.')
     reason=reason.strip()
     if not reason:raise ValidationError('Укажите причину удаления условия.')
-    previous=current.user;current.is_active=False;current.changed_by=actor
-    current.save(update_fields=['is_active','changed_by','updated_at'])
-    ApprovalAssignmentChange.objects.create(assignment=current,previous_user=previous,new_user=None,
-        changed_by=actor,reason=reason)
+    processes=PLAN_PROCESSES if current.process in PLAN_PROCESSES else (current.process,)
+    rows=ApprovalAssignment.objects.select_for_update().filter(company=company,process__in=processes,
+        stage_code=current.stage_code,construction_object=current.construction_object,camp=current.camp,is_active=True)
+    for row in rows:
+        previous=row.user;row.is_active=False;row.changed_by=actor
+        row.save(update_fields=['is_active','changed_by','updated_at'])
+        ApprovalAssignmentChange.objects.create(assignment=row,previous_user=previous,new_user=None,
+            changed_by=actor,reason=reason)
     return current
 
 

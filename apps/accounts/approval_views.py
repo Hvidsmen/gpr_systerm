@@ -10,6 +10,11 @@ from .models import ApprovalAssignment, ApprovalAssignmentChange, ApprovalNotice
 
 
 FORMATION_PROCESSES=('GPR','SMG')
+PLAN_APPROVAL_PROCESSES=('GPR','SMG')
+
+
+def _approval_processes(process):
+    return PLAN_APPROVAL_PROCESSES if process in {'PLAN',*PLAN_APPROVAL_PROCESSES} else (process,)
 
 
 def _formation_rule_ids(request):
@@ -229,10 +234,14 @@ def settings_view(request):
             return redirect('accounts:approval_settings')
         if request.POST.get('action')=='delete_assignment':
             try:
-                row=disable(company=request.user.company,assignment_id=request.POST.get('assignment_id'),
+                current=ApprovalAssignment.objects.get(pk=request.POST.get('assignment_id'),
+                    company=request.user.company,is_active=True)
+                processes=_approval_processes(current.process)
+                disable(company=request.user.company,assignment_id=current.pk,
                     actor=request.user,reason=request.POST.get('reason',''))
-                sync_active(request.user.company,row.process)
+                sync_active(request.user.company,processes[0])
                 messages.success(request,'Условие удалено. История изменений сохранена.')
+            except ApprovalAssignment.DoesNotExist:messages.error(request,'Условие уже удалено или недоступно.')
             except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
             return redirect('accounts:approval_settings')
         process=request.POST.get('process','');stage_code=request.POST.get('stage_code','')
@@ -251,14 +260,15 @@ def settings_view(request):
                 camp=Camp.objects.get(pk=camp_id,company=request.user.company) if camp_id else None
             if camp and process!='MOVEMENT':
                 raise ValidationError('Условие по местонахождению применяется только к заявкам на заезд и выезд.')
+            processes=_approval_processes(process)
             if request.POST.get('action')=='add_assignment' and ApprovalAssignment.objects.filter(
-                    company=request.user.company,process=process,stage_code=stage_code,
+                    company=request.user.company,process__in=processes,stage_code=stage_code,
                     construction_object=construction_object,camp=camp,is_active=True).exists():
                 raise ValidationError('Такое условие уже есть. Используйте кнопку «Изменить» рядом с ним.')
-            replace(company=request.user.company,process=process,stage_code=stage_code,user=user,
-                    actor=request.user,reason=request.POST.get('reason',''),
-                    construction_object=construction_object,camp=camp)
-            sync_active(request.user.company,process)
+            replace(company=request.user.company,process=processes[0],stage_code=stage_code,user=user,
+                actor=request.user,reason=request.POST.get('reason',''),
+                construction_object=construction_object,camp=camp)
+            sync_active(request.user.company,processes[0])
             messages.success(request,'Условие согласования сохранено. Открытые задания переназначены; завершённые решения не изменены.')
             return redirect('accounts:approval_settings')
         except (User.DoesNotExist,ApprovalAssignment.DoesNotExist):
@@ -267,18 +277,31 @@ def settings_view(request):
             messages.error(request,'Выберите строительный объект и местонахождение своей компании.')
         except ValidationError as exc:
             messages.error(request,'; '.join(exc.messages))
-    assignments={}
-    for row in ApprovalAssignment.objects.filter(company=request.user.company,is_active=True).select_related('user__role','construction_object','camp'):
-        assignments.setdefault((row.process,row.stage_code),[]).append(row)
+    assignments={};plan_assignments={}
+    active_assignments=ApprovalAssignment.objects.filter(company=request.user.company,is_active=True).select_related(
+        'user__role','construction_object','camp').order_by('process','pk')
+    for row in active_assignments:
+        if row.process in PLAN_APPROVAL_PROCESSES:
+            key=(row.stage_code,row.construction_object_id,row.camp_id)
+            plan_assignments.setdefault(key,[]).append(row)
+        else:assignments.setdefault((row.process,row.stage_code),[]).append(row)
+    for (stage_code,object_id,camp_id),rules in plan_assignments.items():
+        representative=next((row for row in rules if row.process=='GPR'),rules[0])
+        representative.paired_assignment_ids=','.join(str(row.pk) for row in rules)
+        representative.assignment_conflict=len({row.user_id for row in rules})>1
+        assignments.setdefault(('PLAN',stage_code),[]).append(representative)
     role_names=dict(Role.objects.values_list('code','name'))
     rows=[]
-    for process,(process_label,stages) in PROCESS_STAGES.items():
+    display_processes=[('MOVEMENT',PROCESS_STAGES['MOVEMENT']),
+        ('PLAN',('ГПР и СМГ',PROCESS_STAGES['GPR'][1]))]
+    for process,(process_label,stages) in display_processes:
         stage_rows=[]
         for code,(label,role) in stages.items():
+            role_process='GPR' if process=='PLAN' else process
             choices=User.objects.filter(company=request.user.company,is_active=True,archived_at__isnull=True,
-                role__code__in=accepted_roles(process,code,role)|{'ADMIN'}).select_related('role').order_by('last_name','first_name','username')
+                role__code__in=accepted_roles(role_process,code,role)|{'ADMIN'}).select_related('role').order_by('last_name','first_name','username')
             rules=assignments.get((process,code),[])
-            accepted=accepted_roles(process,code,role)
+            accepted=accepted_roles(role_process,code,role)
             role_label=' / '.join(role_names.get(item,item) for item in sorted(accepted))
             stage_rows.append({'code':code,'label':label,'role':role,'role_label':role_label,
                 'assignment':next((row for row in rules if not row.construction_object_id and not row.camp_id),None),

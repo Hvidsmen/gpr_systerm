@@ -1,4 +1,5 @@
 from unittest.mock import patch
+from datetime import timedelta
 
 from django.core import mail
 from django.core.exceptions import ValidationError
@@ -15,6 +16,10 @@ from .invitation_models import CompanyMailSettings
 from .models import ApprovalAssignment,ApprovalAssignmentChange,ApprovalNotice,ApprovalObserver,Company,Role,User
 
 
+@override_settings(STORAGES={
+    'default': {'BACKEND':'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND':'django.contrib.staticfiles.storage.StaticFilesStorage'},
+})
 class ApprovalAssignmentTests(TestCase):
     def setUp(self):
         self.company=Company.objects.create(name='Approval settings')
@@ -49,12 +54,44 @@ class ApprovalAssignmentTests(TestCase):
 
     def test_admin_page_assigns_and_requires_reason_for_replacement(self):
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
-        self.assertContains(self.client.get(url),'Матрицы планирования и согласования')
+        page=self.client.get(url)
+        self.assertContains(page,'Матрицы планирования и согласования')
+        self.assertEqual([process['code'] for process in page.context['processes']],['MOVEMENT','PLAN'])
+        self.assertEqual(page.context['processes'][1]['label'],'ГПР и СМГ')
         response=self.client.post(url,{'process':'GPR','stage_code':'HR','user':self.first.pk})
         self.assertRedirects(response,url)
+        self.assertEqual(set(ApprovalAssignment.objects.filter(stage_code='HR').values_list('process',flat=True)),{'GPR','SMG'})
         response=self.client.post(url,{'process':'GPR','stage_code':'HR','user':self.second.pk})
         self.assertContains(response,'При замене согласующего укажите причину.')
         self.assertEqual(ApprovalAssignment.objects.get(process='GPR',stage_code='HR').user,self.first)
+        self.assertEqual(ApprovalAssignment.objects.get(process='SMG',stage_code='HR').user,self.first)
+
+    def test_combined_plan_matrix_changes_and_deletes_both_processes(self):
+        self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
+        self.client.post(url,{'action':'add_assignment','process':'PLAN','stage_code':'HR','user':self.first.pk,
+            'construction_object':self.parent.pk})
+        rows=ApprovalAssignment.objects.filter(company=self.company,stage_code='HR',construction_object=self.parent)
+        self.assertEqual(set(rows.values_list('process',flat=True)),{'GPR','SMG'})
+        representative=rows.get(process='GPR')
+        response=self.client.post(url,{'action':'save_assignment','assignment_id':representative.pk,
+            'user':self.second.pk,'reason':'Единый новый согласующий'})
+        self.assertRedirects(response,url)
+        self.assertEqual(set(rows.values_list('user_id',flat=True)),{self.second.pk})
+        response=self.client.post(url,{'action':'delete_assignment','assignment_id':representative.pk,
+            'reason':'Условие больше не применяется'})
+        self.assertRedirects(response,url)
+        self.assertFalse(rows.filter(is_active=True).exists())
+
+    def test_existing_different_plan_assignments_are_unified_by_migration(self):
+        from django.apps import apps
+        from importlib import import_module
+        gpr=ApprovalAssignment.objects.create(company=self.company,process='GPR',stage_code='HR',user=self.first)
+        smg=ApprovalAssignment.objects.create(company=self.company,process='SMG',stage_code='HR',user=self.second)
+        ApprovalAssignment.objects.filter(pk=gpr.pk).update(updated_at=timezone.now()-timedelta(days=1))
+        ApprovalAssignment.objects.filter(pk=smg.pk).update(updated_at=timezone.now())
+        import_module('apps.accounts.migrations.0056_unify_gpr_smg_approval_assignments').unify_plan_assignments(apps,None)
+        self.assertEqual(set(ApprovalAssignment.objects.filter(stage_code='HR',is_active=True)
+            .values_list('user_id',flat=True)),{self.second.pk})
 
     def test_admin_configures_gpr_and_smg_correction_matrix(self):
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
