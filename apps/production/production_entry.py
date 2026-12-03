@@ -92,14 +92,14 @@ def work_catalogue(obj):
     works = ProjectWork.objects.filter(company=obj.company, section__construction_object=obj,
         merged_source__isnull=True).select_related('section','complex_object').prefetch_related('items').order_by('section__name','name','pk')
     for work in works:
-        label = f'{work.section.name} → ' + (f'{work.complex_object.name} → ' if work.complex_object_id else '') + work.name + (' · старая структура' if work.is_legacy_structure else '')
+        label = f'{work.section.name} → ' + (f'{work.complex_object.name} → ' if work.complex_object_id else '') + work.name
         if work.kind == 'SIMPLE':
             choices.append({'token':token(work.pk),'work':work.pk,'item':None,'label':label,'unit':work.unit,'title':work.name,'kind':'SIMPLE','object':work.complex_object.name if work.complex_object_id else work.section.name,'package':'','legacy':work.is_legacy_structure})
         else:
             for item in work.items.all():
                 if item.company_id == obj.company_id:
                     legacy=work.is_legacy_structure or item.is_legacy_structure
-                    item_label=item.name+(' · старая структура' if item.is_legacy_structure and not work.is_legacy_structure else '')
+                    item_label=item.name
                     choices.append({'token':token(work.pk,item.pk),'work':work.pk,'item':item.pk,'label':f'{label} → {item_label}','unit':item.unit,'title':item.name,'kind':'COMPOSITE','object':work.complex_object.name if work.complex_object_id else work.section.name,'package':work.name,'legacy':legacy})
     by_id = {work.pk:work for work in works}
     for choice in choices:

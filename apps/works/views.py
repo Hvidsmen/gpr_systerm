@@ -41,14 +41,10 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
     def get_queryset(self):
         self.filter_form = WorkListFilterForm(self.request.GET, company=self.request.user.company, user=self.request.user)
         from core.permissions import scope_queryset
-        queryset = scope_queryset(ProjectWork.objects.filter(merged_source__isnull=True), self.request.user)
-        legacy_only=self.filter_form.is_valid() and self.filter_form.cleaned_data.get('legacy_only',False)
-        visible_items=ProjectWorkItem.objects.filter(company=self.request.user.company)
-        if legacy_only:
-            visible_items=visible_items.filter(Q(is_legacy_structure=True)|Q(project_work__is_legacy_structure=True))
-        else:
-            queryset=queryset.filter(is_legacy_structure=False)
-            visible_items=visible_items.filter(is_legacy_structure=False)
+        queryset = scope_queryset(ProjectWork.objects.filter(
+            merged_source__isnull=True,is_legacy_structure=False), self.request.user)
+        visible_items=ProjectWorkItem.objects.filter(
+            company=self.request.user.company,is_legacy_structure=False)
         if self.filter_form.is_valid():
             values = self.filter_form.cleaned_data
             for field, path in [('project', 'section__construction_object__project'), ('construction_object', 'section__construction_object'), ('section', 'section')]:
@@ -61,9 +57,6 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
             if values['selected_work']:
                 kind, selected_id=values['selected_work'].split(':')
                 queryset=queryset.filter(pk=selected_id) if kind=='w' else queryset.filter(pk__in=ProjectWorkItem.objects.filter(company=self.request.user.company,pk=selected_id).values('project_work_id'))
-            if values.get('legacy_only'):
-                matching_legacy=ProjectWorkItem.objects.filter(company=self.request.user.company,project_work_id=OuterRef('pk'),is_legacy_structure=True)
-                queryset=queryset.filter(Q(is_legacy_structure=True)|Exists(matching_legacy))
             # SQLite LIKE does not fold Cyrillic case. Its regex implementation
             # does; escape the query so punctuation remains literal.
             lookup = 'iregex' if connection.vendor == 'sqlite' else 'icontains'
@@ -101,7 +94,7 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
         query = values.get('q', '')
         context['search_query'] = query or values.get('subwork', '') or values.get('work', '')
         context['catalogue_reveal'] = bool(query or values.get('work') or values.get('subwork') or values.get('selected_work') or values.get('package'))
-        extra = ['project', 'section', 'package', 'selected_work', 'work', 'subwork','legacy_only']
+        extra = ['project', 'section', 'package', 'selected_work', 'work', 'subwork']
         context['advanced_filter_count'] = sum(bool(values.get(name)) for name in extra)
         context['advanced_filters_open'] = bool(context['advanced_filter_count'] or self.filter_form.errors)
         context['result_count'] = context['paginator'].count if context.get('paginator') else len(context['works'])
@@ -466,7 +459,7 @@ class WorkItemUpdateView(CompanyScopedMixin, UpdateView):
         from .propagation import preview
         require_roles(self.request.user,PLAN_ROLES)
         before=ProjectWorkItem.objects.get(pk=self.object.pk)
-        fields=['name','unit','load_profile_id','quantity_per_unit','weight','excel_aliases','is_legacy_structure']
+        fields=['name','unit','load_profile_id','quantity_per_unit','weight','excel_aliases']
         values={key:str(getattr(form.instance,key)) if key in {'quantity_per_unit','weight'} else getattr(form.instance,key) for key in fields if getattr(before,key)!=getattr(form.instance,key)}
         if not set(values)&{'quantity_per_unit','weight','unit'}:
             messages.success(self.request,'Работа в составе комплекса обновлена.')

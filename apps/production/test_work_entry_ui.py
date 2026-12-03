@@ -56,7 +56,7 @@ class WorkEntryPresentationTests(TestCase):
         empty=response.context['groups'][0]['formset'].empty_form
         self.assertIn(link.local_work,list(empty.fields['project_work'].queryset))
         self.assertContains(response,'Монтаж кабеля')
-        self.assertContains(response,'старая структура')
+        self.assertNotContains(response,'старая структура')
         from .production_entry import inherit_parent_works
         with CaptureQueriesContext(connection) as queries:inherit_parent_works(self.obj,self.users['DISPATCHER'])
         self.assertLessEqual(len(queries),6)

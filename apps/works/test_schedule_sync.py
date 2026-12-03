@@ -110,7 +110,7 @@ class CatalogueSyncTests(TestCase):
         self.assertEqual(self.client.post(self.url,{'action':'confirm','token':token}).status_code,302)
         self.assertEqual(ProjectWork.objects.count(),2)
 
-    def test_catalogue_default_hides_old_and_checkbox_selects_only_old(self):
+    def test_catalogue_hides_internal_archived_revisions_without_public_filter(self):
         rows=self.rows_with_sections();apply_catalogue(self.user,self.obj,self.profile,rows)
         package=ProjectWork.objects.get(section__construction_object=self.obj)
         olditem=package.items.get(name='Оборудование');olditem.is_legacy_structure=True;olditem._allow_legacy_structure_change=True;olditem.save()
@@ -118,4 +118,5 @@ class CatalogueSyncTests(TestCase):
         response=self.client.get(reverse('works:work_list'))
         self.assertNotContains(response,old.name);self.assertNotContains(response,'Оборудование');self.assertContains(response,'Кабель')
         response=self.client.get(reverse('works:work_list'),{'legacy_only':'on'})
-        self.assertContains(response,old.name);self.assertContains(response,'Оборудование');self.assertNotContains(response,'Кабель')
+        self.assertNotContains(response,old.name);self.assertNotContains(response,'Оборудование');self.assertContains(response,'Кабель')
+        self.assertNotIn('legacy_only',response.context['filter_form'].fields)

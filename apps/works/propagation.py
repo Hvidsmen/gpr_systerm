@@ -26,7 +26,7 @@ from .models import ProjectWork, ProjectWorkItem, WorkPrice
 from .schedule_sync import locked, key
 
 SALT='works.descendant-update.v1'
-FIELDS={'quantity_per_unit':'Норматив','weight':'Доля стоимости, %','unit':'Единица измерения','load_profile_id':'Профиль нагрузки','name':'Название','excel_aliases':'Альтернативные названия','is_legacy_structure':'Старая структура'}
+FIELDS={'quantity_per_unit':'Норматив','weight':'Доля стоимости, %','unit':'Единица измерения','load_profile_id':'Профиль нагрузки','name':'Название','excel_aliases':'Альтернативные названия','is_legacy_structure':'Архивная редакция'}
 SHARED={'quantity_per_unit','weight','unit'}
 
 

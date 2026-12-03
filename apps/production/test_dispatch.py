@@ -99,7 +99,7 @@ class DispatcherTests(TestCase):
         response=self.client.get(self.url,{'construction_object':self.obj.pk,'date':str(self.day),'section':'labor'})
         form=response.context['groups'][0]['formset'].empty_form
         self.assertTrue(form.fields['work'].queryset.filter(pk=self.work.pk).exists())
-        self.assertIn('Старая структура',dict(form.fields['work'].choices)[self.work.pk])
+        self.assertNotIn('Старая структура',dict(form.fields['work'].choices)[self.work.pk])
 
     def test_general_staff_without_work_and_no_duplicate_shift(self):
         data=self.payload('PERSONNEL_DISPATCHER','labor');data.update({'labor-0-employee':self.employee.pk,'labor-0-general':'on'})

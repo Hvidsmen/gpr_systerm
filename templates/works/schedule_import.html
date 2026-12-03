@@ -3,16 +3,16 @@
 <p><a href="{% url 'works:work_list' %}">← Справочник работ</a></p>
 <h1>Загрузка структуры работ из Excel</h1>
 <p>Выберите строительный объект. Его справочник и справочники всех субобъектов будут приведены к структуре файла: раздел → комплексный объект → комплексная работа → работа.</p>
-<p class="text-muted">Единицы и нормативы обновляются. Работы, отсутствующие в файле, получают отметку «Старая структура». Работы из файла снова становятся актуальными. Зафиксированные планы и факт сохраняются: при изменении их единиц или нормативов создаётся новая редакция справочника. Цены, плановые объёмы и ВНО этой загрузкой не вводятся.</p>
+<p class="text-muted">Единицы и нормативы обновляются. Работы, отсутствующие в файле, переносятся во внутренний архив редакций; возвращённые в файл работы снова становятся актуальными. Зафиксированные планы и факт сохраняются: при изменении их единиц или нормативов создаётся новая редакция справочника. Цены, плановые объёмы и ВНО этой загрузкой не вводятся.</p>
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
 {% if rows %}
 <h2>Предпросмотр: {{ object.name }}</h2>
-<p>Объектов: {{ targets|length }}. Добавить работ: {{ new_count }}. Обновить: {{ updated_count }}. Старая структура: {{ archived_count }}. Пропущено строк «Факт»: {{ ignored }}.</p>
+<p>Объектов: {{ targets|length }}. Добавить работ: {{ new_count }}. Обновить: {{ updated_count }}. Во внутренний архив: {{ archived_count }}. Пропущено строк «Факт»: {{ ignored }}.</p>
 <p><strong>Загрузка применяется к:</strong> {% for target in targets %}{{ target.name }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
 <div class="table-responsive"><table class="table"><thead><tr><th>Строка</th><th>Раздел</th><th>Комплексный объект</th><th>Комплексная работа</th><th>Работа</th><th>Ед. изм.</th><th>Норматив</th><th>Действие на выбранном объекте</th></tr></thead><tbody>
 {% for row in rows %}<tr><td>{{ row.source }}</td><td>{{ row.section }}</td><td>{{ row.object }}</td><td>{{ row.package }}<small class="d-block text-muted">{{ row.rd_section }} · {{ row.rdc_point }}</small></td><td>{{ row.work }}</td><td>{{ row.unit }}</td><td>{{ row.quantity }}</td><td>{{ row.action }}</td></tr>{% endfor %}
 </tbody></table></div>
-{% if archived_rows %}<details class="mb-3"><summary>Старая структура выбранного объекта: {{ archived_rows|length }}</summary><ul>{% for row in archived_rows %}<li>{{ row.kind }}: {{ row.name }}</li>{% endfor %}</ul></details>{% endif %}
+{% if archived_rows %}<details class="mb-3"><summary>Во внутренний архив редакций выбранного объекта: {{ archived_rows|length }}</summary><ul>{% for row in archived_rows %}<li>{{ row.kind }}: {{ row.name }}</li>{% endfor %}</ul></details>{% endif %}
 <form method="post">{% csrf_token %}<input type="hidden" name="action" value="confirm"><input type="hidden" name="token" value="{{ token }}"><button class="btn btn-primary">Применить структуру к {{ targets|length }} объектам</button> <a class="btn btn-outline-secondary" href="{% url 'works:schedule_import' %}">Выбрать другой файл</a></form>
 {% else %}
 <form method="post" enctype="multipart/form-data" class="card p-3">{% csrf_token %}{{ form.as_p }}<button class="btn btn-primary">Проверить файл</button></form>
