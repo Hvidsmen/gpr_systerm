@@ -53,6 +53,8 @@ class BranchSelectionTests(TestCase):
         self.assertIn('data-open-quick-work="simple"',html)
         self.assertIn('data-open-quick-work="object"',html)
         self.assertIn('data-open-quick-work="composite"',html)
+        self.assertLess(html.index('data-open-quick-work="composite"'),html.index('data-open-quick-work="object"'))
+        self.assertLess(html.index('data-open-quick-work="object"'),html.index('data-open-quick-work="simple"'))
         self.assertIn(reverse('planning:quick_work_create'),html)
         self.assertIn('data-branch-composition',html)
         self.assertIn('name="object_customized"',html)
