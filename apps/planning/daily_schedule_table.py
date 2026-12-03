@@ -54,7 +54,10 @@ def save_table(user,schedule,changes):
     except (KeyError,TypeError,ValueError,InvalidOperation):raise ValidationError('Проверьте введенные числа и обновите страницу.')
     from .table_resource_crew import sync_daily
     sync_daily(user,schedule,edited_counts=crew_edits)
-    return len(seen)
+    # sync_daily may also change dependent crew rows. Send every current
+    # revision back so the open matrix can continue saving without a reload.
+    revisions=dict(schedule.entries.values_list('pk','revision'))
+    return {'count':len(seen),'revisions':revisions}
 
 
 @transaction.atomic

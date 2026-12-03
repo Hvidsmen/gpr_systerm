@@ -30,6 +30,7 @@ class MonthlyGridTests(TestCase):
         page=self.client.get(self.url);self.assertEqual(page.status_code,200)
         self.assertEqual(page.context['months'],[JAN,FEB,MAR]);self.assertContains(page,'data-grid-month="2026-03-01"')
         self.assertContains(page,'Показатель / ед.');self.assertContains(page,'Связи работ и ресурсов')
+        self.assertNotContains(page,'form="allocation-editor" name="action" value="save"')
         self.assertContains(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])),'По месяцам · весь период')
     def test_work_rows_show_period_totals_without_summing_resource_averages(self):
         WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=Decimal('7.5'))
@@ -49,11 +50,23 @@ class MonthlyGridTests(TestCase):
     def test_atomic_save_of_different_months_creates_only_changed_cells(self):
         response=self.send([self.patch(self.simple_row,JAN,'quantity',8),self.patch(self.simple_row,FEB,'quantity','12,5'),self.patch(self.people,MAR,'count',4)])
         self.assertEqual(response.status_code,200,response.content)
+        self.assertEqual(response.json()['rows'],3);self.assertEqual(len(response.json()['cells']),3)
         self.assertEqual(self.version.work_allocations.get(work=self.simple,month=JAN).quantity,8)
         self.assertEqual(self.version.work_allocations.get(work=self.simple,month=FEB).quantity,Decimal('12.5'))
         self.assertFalse(self.version.work_allocations.filter(work=self.simple,month=MAR).exists())
         self.assertEqual(self.version.resource_allocations.get(kind='labor',month=MAR).count,4)
         self.people.refresh_from_db();self.assertEqual((self.people.hours,self.people.rate),(160,10))
+
+    def test_save_returns_fresh_cell_revision_for_the_next_edit_without_reload(self):
+        first=self.send([self.patch(self.simple_row,FEB,'quantity',8)])
+        self.assertEqual(first.status_code,200,first.content)
+        cell=first.json()['cells'][0]
+        self.assertTrue(cell['id']);self.assertNotEqual(cell['revision'],'missing')
+        patch=self.patch(self.simple_row,FEB,'quantity',9)
+        patch.update(id=cell['id'],revision=cell['revision'])
+        second=self.send([patch])
+        self.assertEqual(second.status_code,200,second.content)
+        self.assertEqual(self.version.work_allocations.get(work=self.simple,month=FEB).quantity,9)
     def test_partial_composite_quantities_preserve_other_components_and_reset_override(self):
         before=self.complex_row.quantity
         response=self.send([self.patch(self.complex_row,JAN,'item:'+str(self.a.pk),'30')]);self.assertEqual(response.status_code,200,response.content)

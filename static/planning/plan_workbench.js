@@ -284,7 +284,7 @@
     if(!total.value||!total.checkValidity())throw new Error('Введите корректный неотрицательный итог.');
     const values=window.planTotalDistribution.distribute(total.value,editable.map(input=>input.value||0),total.step,fixed);
     total.setCustomValidity('');editable.forEach((input,index)=>{input.value=values[index];input.dispatchEvent(new Event('input',{bubbles:true}));});
-    message('Итог распределён по открытым дням. Нажмите «Сохранить».');
+    message('Итог распределён по открытым дням. Автосохранение…');
    }catch(error){total.setCustomValidity(error instanceof RangeError?'Итог не может быть меньше значения закрытых дней.':error.message);message(total.validationMessage);total.reportValidity();}
   });
   matrix.addEventListener('input',event=>{
@@ -295,7 +295,7 @@
     const row=fill.closest('tr'),inputs=[...row.querySelectorAll('.smg-day-input:not(:disabled)')];
     inputs.forEach(input=>input.value=fill.value);
     inputs.forEach(input=>input.dispatchEvent(new Event('input',{bubbles:true})));
-    message('Количество повторено на все открытые дни. Нажмите «Сохранить».');
+    message('Количество повторено на все открытые дни. Автосохранение…');
    }else if(event.target.matches('.smg-day-input')){
     event.target.closest('td').dataset.value=event.target.value;
     refreshMonthFill(event.target.closest('tr'));refreshWorkTotal(event.target.closest('tr'));

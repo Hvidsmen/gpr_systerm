@@ -21,6 +21,7 @@
    else {status.textContent=header.dataset.planReadonly==='true'?'Режим просмотра':resourceState==='saved'?'Ресурс сохранён':allocation?'Сохранено':header.querySelector('[data-plan-action-title-locked]')?'План зафиксирован':status.textContent||'Сохранено';status.dataset.state='saved';}
  }
  function markPlanDirty(){if(allocation){allocation.dataset.dirty='true';warning.hidden=true;update();}}
+ function markPlanSaved(){if(allocation){allocation.dataset.dirty='false';warning.hidden=true;update();}}
  function isPlanInput(input){return input.form===allocation&&(allocation.id!=='allocation-editor'?Boolean(input.name):/^(works|resources)-\d+-/.test(input.name||'')||input.matches('[data-item-id]'));}
  ['input','change'].forEach(name=>allocation?.addEventListener(name,event=>{if(isPlanInput(event.target))markPlanDirty();}));
  document.addEventListener('click',event=>{if(event.target.closest('#allocation-editor [data-add],#allocation-editor [data-remove-row]'))markPlanDirty();});
@@ -28,7 +29,11 @@
    if(window.gprResourceEditor?.hasPendingChanges()){
      window.gprResourceEditor.revealPending();warning.textContent='Сначала сохраните или отмените изменения ресурса.';warning.hidden=false;return false;
    }
-   if(allocation?.dataset.dirty==='true'&&actionForm!==allocation){warning.textContent='Есть несохранённые изменения плана. Нажмите «Сохранить».';warning.hidden=false;return false;}
+   if(allocation?.dataset.dirty==='true'&&actionForm!==allocation){
+     if(document.querySelector('[data-month-grid]')){window.planMonthAutosave?.saveNow();warning.textContent='Дождитесь завершения автосохранения.';}
+     else warning.textContent='Есть несохранённые изменения плана. Нажмите «Сохранить».';
+     warning.hidden=false;return false;
+   }
    return true;
  }
  function updateWorkflow(workflow){
@@ -40,9 +45,10 @@
      [['resources','Ресурсы',workflow.resources_ready],['prices','Цены',workflow.estimator_approved]].forEach(([key,label,ready])=>{const branch=phase.querySelector('[data-branch='+key+']');if(branch){branch.dataset.state=ready?'done':workflow.handed?'current':'pending';branch.textContent=label+': '+(ready?'Завершено':workflow.handed?'Сейчас':'Предстоит');}});
    }
  }
- window.gprSaveUI={markPlanDirty,canLeave,updateWorkflow};
+ window.gprSaveUI={markPlanDirty,markPlanSaved,canLeave,updateWorkflow};
  document.addEventListener('gpr-save-state',event=>{resourceState=event.detail.state;warning.hidden=true;update();});
  allocation?.addEventListener('submit',event=>{
+   if(document.querySelector('[data-month-grid]')){event.preventDefault();window.planMonthAutosave?.saveNow();return;}
    if(!canLeave(allocation)){event.preventDefault();return;}
    if(!event.defaultPrevented){planSaving=true;update();}
  });

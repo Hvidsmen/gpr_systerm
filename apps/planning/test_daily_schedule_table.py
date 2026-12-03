@@ -22,11 +22,21 @@ class ScheduleTableTests(TestCase):
         url=reverse('planning:daily_schedule_detail',args=[self.schedule.pk])
         response=self.client.post(url,json.dumps({'entries':[self.edits(self.entry,'12')]}),content_type='application/json')
         self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json()['revisions'][str(self.entry.pk)],1)
         self.entry.refresh_from_db();self.assertEqual(self.entry.revision,1)
         self.assertEqual(Decimal(self.entry.rows[0]['quantity']),12)
         self.assertEqual(len(self.entry.rows),28)
         self.source.refresh_from_db();self.assertEqual(self.source.snapshot,self.original)
-        self.assertContains(self.client.get(url),'Сохранить изменения СМГ')
+        self.assertNotContains(self.client.get(url),'id="smg-save-table"')
+
+    def test_response_revision_allows_a_second_save_without_page_reload(self):
+        self.prepare();url=reverse('planning:daily_schedule_detail',args=[self.schedule.pk])
+        first=self.client.post(url,json.dumps({'entries':[self.edits(self.entry,'12')]}),content_type='application/json')
+        revision=first.json()['revisions'][str(self.entry.pk)]
+        second=self.client.post(url,json.dumps({'entries':[{'id':self.entry.pk,'revision':revision,'changes':[{'date':'2026-02-02','item_id':None,'field':'quantity','value':'14'}]}]}),content_type='application/json')
+        self.assertEqual(second.status_code,200,second.content)
+        self.entry.refresh_from_db();self.assertEqual(self.entry.revision,2)
+        self.assertEqual(Decimal(self.entry.rows[1]['quantity']),14)
 
     def test_atomic_batch_and_stale_revision_do_not_overwrite(self):
         self.prepare();labor=self.schedule.entries.get(kind='labor')

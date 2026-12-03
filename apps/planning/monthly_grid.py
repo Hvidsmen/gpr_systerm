@@ -202,4 +202,19 @@ def save(user,version,changes):
     from .table_resource_crew import sync_monthly
     for month in {form.instance.month for form in forms if isinstance(form.instance,ResourceMonthAllocation)}:sync_monthly(user,version,month,edited_counts=crew_edits[month])
     if forms:version.snapshot={};version.save(update_fields=['snapshot'])
-    return len(forms)
+    # The browser keeps the matrix open after an automatic save. Return the
+    # authoritative ids and timestamps (crew synchronization can touch a row
+    # once more) so the next edit uses a fresh optimistic-lock revision.
+    saved=[];sent=set()
+    for (kind,key,month),entry in pending.items():
+        if kind!='work':continue
+        row=entry['row'];row.refresh_from_db(fields=['updated_at'])
+        saved.append({'kind':kind,'key':key,'month':month,'id':row.pk,'revision':row.updated_at.isoformat()});sent.add((kind,key,month))
+    # Equipment edits can recalculate crew positions. Include every resource
+    # row from the affected months, not only the submitted cells.
+    resource_months={entry['row'].month for (kind,_,_),entry in pending.items() if kind=='resource'}
+    for row in ResourceMonthAllocation.objects.filter(version=version,month__in=resource_months):
+        key=identity(row);token=('resource',key,row.month.isoformat())
+        if token in sent:continue
+        saved.append({'kind':'resource','key':key,'month':row.month.isoformat(),'id':row.pk,'revision':row.updated_at.isoformat()});sent.add(token)
+    return {'count':len(forms),'cells':saved}

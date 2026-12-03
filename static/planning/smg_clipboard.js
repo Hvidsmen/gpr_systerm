@@ -48,7 +48,7 @@
   lastPatch=values.map((value,i)=>({input:targets[i],before:targets[i].value,after:value}));
   lastPatch.forEach(p=>{p.input.value=p.after;p.input.dispatchEvent(new Event('input',{bubbles:true}));});
   if(undo)undo.hidden=false;
-  message('Вставлено дней: '+values.length+'. Есть изменения — нажмите «Сохранить».');targets[0].focus({preventScroll:true});
+  message('Вставлено дней: '+values.length+'. Автосохранение…');targets[0].focus({preventScroll:true});
  }
  function preview(){
   const start=Number(q('[data-paste-first]').value),end=Number(q('[data-paste-last]').value),body=q('[data-paste-preview]');body.replaceChildren();

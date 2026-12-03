@@ -4,7 +4,7 @@
 <p class="plan-action-meta">{{ workspace.construction_object }} · {{ workspace.start_date|date:'d.m.Y' }} — {{ workspace.end_date|date:'d.m.Y' }} · {{ version.get_version_kind_display }} {% if gpr_period_grid %}· по месяцам{% else %}· месяц {{ selected_month|date:'m.Y' }}{% endif %}{% if version.planning_month %} · {{ version.get_scenario_display }}{% endif %}</p>
 </div>{% include 'planning/_preparation_compact.html' %}</div>
 <nav class="plan-action-row" aria-label="Действия ГПР">
-{% if table_editable %}<button class="btn btn-primary btn-sm" type="submit" form="allocation-editor" name="action" value="save">Сохранить</button>{% endif %}
+{% if table_editable and not gpr_period_grid %}<button class="btn btn-primary btn-sm" type="submit" form="allocation-editor" name="action" value="save">Сохранить</button>{% endif %}
 {% if can_confirm_resources and resource_preparation %}<form method="post" data-gpr-ready-form {% if resources_ready %}hidden{% endif %} action="{% url 'planning:preparation_gpr' version.pk %}">{% csrf_token %}<button class="btn btn-outline-primary btn-sm" name="action" value="ready">Ресурсная часть готова</button></form>{% endif %}
 {% if plan_can_launch_approval %}{% include 'planning/_approval_route_preview.html' %}<form method="post" data-gpr-submit-form action="{% url 'planning:global_action' version.pk 'submit' %}">{% csrf_token %}<button class="btn btn-outline-primary btn-sm" {% if not approval_route_ready %}disabled title="Назначьте всех согласующих"{% elif not catalogue_ready %}disabled title="Дождитесь проверки новых должностей и техники"{% elif not estimator_approved %}disabled title="Ожидается проверка сметчиком"{% endif %}>Запустить согласование</button></form>{% endif %}{% if plan_can_add_work %}<button type="button" class="btn btn-outline-primary btn-sm" data-open-handoff>{% if resource_preparation %}Обновить участников формирования{% else %}Передать участникам формирования{% endif %}</button>{% endif %}
 <a class="btn btn-outline-primary btn-sm" href="{% url 'planning:work_resources_graph_gpr' version.pk %}{% if not gpr_period_grid %}?month={{ selected_month|date:'Y-m' }}{% endif %}">Связи работ и ресурсов</a>
@@ -22,4 +22,4 @@
 {% if plan_can_add_work and not gpr_period_grid %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'planning:workspace_carryover' version.pk %}?month={{ selected_month|date:'Y-m-d' }}">Добавить остаток работ из прошлого месяца</a><button type="submit" form="allocation-editor" name="action" value="remove_zero_works" class="btn btn-outline-danger btn-sm" onclick="return confirm('Сохранить изменения и удалить нулевые работы только за выбранный месяц?')">Сохранить и удалить нулевые работы</button>{% endif %}
 
 </div>
-<script src="{% static 'planning/plan_actions.js' %}?v=20261029-catalogue-review" defer></script>
+<script src="{% static 'planning/plan_actions.js' %}?v=20261203-autosave" defer></script>
