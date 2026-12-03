@@ -193,6 +193,26 @@ def check_route(user, match, method):
         if name in TrainingGuard.blocked:raise PermissionDenied('Действие доступно только в основном портале.')
     if FULL_VIEW_ROLE in codes and method in SAFE_VIEW_METHODS and (namespace, name) in FULL_VIEW_SIDE_EFFECT_ROUTES:
         raise PermissionDenied('Генеральному директору доступен просмотр, но не запуск действий от имени других пользователей.')
+    admin_only_catalogue_creation = {
+        ('planning', 'quick_work_create'),
+        ('planning', 'catalogue_propose'),
+        ('works', 'work_create'),
+        ('works', 'work_item_create'),
+        ('works', 'schedule_import'),
+        ('works', 'catalogue_copy'),
+        ('resources', 'employee_create'),
+        ('resources', 'brigade_create'),
+        ('resources', 'equipment_type_create'),
+        ('resources', 'equipment_type_import'),
+        ('resources', 'equipment_type_quick_create'),
+        ('resources', 'equipment_unit_create'),
+    }
+    if (namespace, name) in admin_only_catalogue_creation:
+        require_roles(user, {'ADMIN'})
+        return
+    if namespace == 'works' and name == 'complex_object_list' and method not in SAFE_VIEW_METHODS:
+        require_roles(user, {'ADMIN'})
+        return
     if has_full_view_access(user, method):
         return
     if namespace=='accounts' and name in {'training_enter','training_consume','training_health'}:

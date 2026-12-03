@@ -45,7 +45,7 @@ class ProposalForm(forms.Form):
 @login_required
 @require_http_methods(['GET','POST'])
 def propose(request, owner_kind, pk, kind):
-    require_roles(request.user, {'ADMIN','PLANNER','MANAGER'})
+    require_roles(request.user, {'ADMIN'})
     owner = plan_owner(request, owner_kind, pk)
     if kind not in {'labor','equipment'}: raise PermissionDenied
     initial = {}

@@ -47,7 +47,7 @@ class EquipmentGroupImportTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.company=Company.objects.create(name='Equipment classification')
-        cls.user=User.objects.create_user(username='classification-editor',company=cls.company,role=Role.objects.get(code='PLANNER'))
+        cls.user=User.objects.create_user(username='classification-editor',company=cls.company,role=Role.objects.get(code='ADMIN'))
         cls.a=EquipmentCategory.objects.create(company=cls.company,name='Группа А');cls.b=EquipmentCategory.objects.create(company=cls.company,name='Группа Б')
         cls.root=EquipmentType.objects.create(company=cls.company,name='АПС',category=cls.a)
         cls.other_root=EquipmentType.objects.create(company=cls.company,name='Другой корень',category=cls.b)

@@ -7,7 +7,7 @@ from .models import Brigade, BrigadeGroup, BrigadeMacroGroup
 class BrigadeCatalogTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name='Brigade catalogs')
-        self.user = User.objects.create_user(username='brigade-catalog-planner', company=self.company, role=Role.objects.get(code='PLANNER'))
+        self.user = User.objects.create_user(username='brigade-catalog-admin', company=self.company, role=Role.objects.get(code='ADMIN'))
         self.client.force_login(self.user)
         self.group = BrigadeGroup.objects.create(company=self.company, name='Монтаж')
         self.macro = BrigadeMacroGroup.objects.create(company=self.company, name='Производство')

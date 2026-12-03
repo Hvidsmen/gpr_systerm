@@ -7,7 +7,7 @@ from .models import EquipmentCategory, EquipmentType
 class EquipmentCategoryTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name='Categories')
-        self.user = User.objects.create_user(username='categories-planner', company=self.company, role=Role.objects.get(code='PLANNER'))
+        self.user = User.objects.create_user(username='categories-admin', company=self.company, role=Role.objects.get(code='ADMIN'))
         self.category = EquipmentCategory.objects.create(company=self.company, name='Землеройная')
         self.other = Company.objects.create(name='Other categories')
         self.foreign = EquipmentCategory.objects.create(company=self.other, name='Foreign')

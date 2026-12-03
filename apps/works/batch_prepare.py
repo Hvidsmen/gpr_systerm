@@ -15,7 +15,7 @@ from zipfile import ZipFile, BadZipFile
 from django import forms
 from django.contrib import messages
 from django.core import signing
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import render, redirect
@@ -24,7 +24,7 @@ from django.views import View
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
-from core.permissions import PLAN_ROLES, require_roles, scope_queryset
+from core.permissions import PLAN_ROLES, require_roles, role_codes, scope_queryset
 from apps.projects.models import ConstructionObject
 from apps.planning.models import GlobalPlanVersion, WorkMonthAllocation, MonthlyPlan
 from .models import ProjectWork, ProjectWorkItem, WorkPrice
@@ -680,6 +680,10 @@ class WorkBatchPrepareView(View):
                 payload = signing.loads(
                     request.POST.get("preview", ""), salt=PREVIEW_SALT, max_age=3600
                 )
+                if payload.get("groups") and 'ADMIN' not in role_codes(request.user):
+                    raise PermissionDenied(
+                        "Создавать комплексные работы и объединять работы может только администратор."
+                    )
                 if (
                     payload["user"] != request.user.pk
                     or payload["company"] != request.user.company_id
@@ -721,6 +725,10 @@ class WorkBatchPrepareView(View):
                     entries.append(cells)
             effective = forms.DateField().clean(request.POST.get("effective"))
             payload = build_preview(request.user, meta, entries, effective)
+            if payload.get("groups") and 'ADMIN' not in role_codes(request.user):
+                raise PermissionDenied(
+                    "Создавать комплексные работы и объединять работы может только администратор."
+                )
             nonce = uuid4().hex
             request.session["work_batch_nonce"] = nonce
             payload.update(

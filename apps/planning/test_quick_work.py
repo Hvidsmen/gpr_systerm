@@ -3,6 +3,7 @@ from datetime import date
 from django.test import TestCase
 from django.urls import reverse
 
+from apps.accounts.models import User, Role
 from apps.works.models import ComplexObject, MeasurementUnit, ProjectWork
 from . import test_workspace as fixtures
 from .models import DailySchedule, LoadProfile, LoadProfileItem, WorkMonthAllocation
@@ -20,7 +21,10 @@ class QuickPlanningWorkTests(TestCase):
         cls.complex_object=ComplexObject.objects.create(company=cls.company,construction_object=cls.obj,section=cls.section,name='Корпус 1')
 
     def setUp(self):
-        self.client.force_login(self.planner)
+        self.admin=User.objects.create_user(
+            username='quick-work-admin',company=self.company,role=Role.objects.get(code='ADMIN'),
+        )
+        self.client.force_login(self.admin)
         self.workspace=WorkspaceService.create(self.planner,self.obj,'Быстрое создание',fixtures.JAN,date(2026,3,31))
         self.version=self.workspace.baseline_version
         self.url=reverse('planning:quick_work_create')
@@ -28,6 +32,12 @@ class QuickPlanningWorkTests(TestCase):
     def payload(self,**changes):
         return {'construction_object':self.obj.pk,'kind':'simple','name':'Новая работа','section':self.section.pk,
             'complex_object':'','unit':self.unit.pk,'load_profile':self.profile.pk}|changes
+
+    def test_planner_cannot_create_catalogue_work(self):
+        self.client.force_login(self.planner)
+        response=self.client.post(self.url,self.payload())
+        self.assertEqual(response.status_code,403)
+        self.assertFalse(ProjectWork.objects.filter(name='Новая работа').exists())
 
     def test_simple_work_is_created_and_can_be_added_to_gpr(self):
         response=self.client.post(self.url,self.payload())

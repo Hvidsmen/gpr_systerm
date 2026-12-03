@@ -65,6 +65,7 @@ class BatchPrepareTests(TestCase):
     def test_multiple_objects_preview_and_price_updates(self):
         from apps.projects.models import ConstructionObject, Section
         obj = ConstructionObject.objects.create(company=self.company, project=self.obj.project, name="Второй объект")
+        self.planner.assigned_objects.add(obj)
         section = Section.objects.create(company=self.company, construction_object=obj, name="Другой раздел")
         work = ProjectWork.objects.create(company=self.company, section=section, name="Другая работа", unit="шт", load_profile=self.simple.load_profile)
         form = SelectionForm({"construction_object": [self.obj.pk, obj.pk]}, user=self.planner)
@@ -327,6 +328,10 @@ class BatchPrepareTests(TestCase):
     def test_view_web_edit_confirmation_and_replay(self):
         import json
 
+        from apps.accounts.models import Role
+        self.planner.role = Role.objects.get(code='ADMIN')
+        self.planner.save(update_fields=['role'])
+        self.client.force_login(self.planner)
         response = self.client.get(self.url, {"construction_object": self.obj.pk})
         self.assertContains(response, "Выгрузить в Excel")
         self.assertContains(response, "Сделать комплексом работ")
@@ -355,6 +360,10 @@ class BatchPrepareTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 403)
 
     def test_import_view_and_invalid_edit_keeps_values(self):
+        from apps.accounts.models import Role
+        self.planner.role = Role.objects.get(code='ADMIN')
+        self.planner.save(update_fields=['role'])
+        self.client.force_login(self.planner)
         response = export_book(self.meta)
         book = load_workbook(BytesIO(response.content))
         for index, cells in enumerate(self.group_entries(), 2):

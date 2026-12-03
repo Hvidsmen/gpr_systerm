@@ -76,13 +76,13 @@
 </span>
 <span class="ct-tag">Комплексов: {{ branch.works|length }}</span>
 <span class="ct-quantity">1 <small>шт.</small>
-</span>{% if request.user|may:'works:catalogue_copy' %}<span class="catalogue-row-menu">
+</span>{% if request.user|may:'works:complex_object_update' %}<span class="catalogue-row-menu">
 <button type="button" class="btn btn-sm btn-outline-secondary" data-row-menu aria-expanded="false" aria-controls="complex-menu-{{ branch.object.pk }}" aria-label="Действия с {{ branch.object.name }}">⋯</button>
 <span class="catalogue-menu-panel" id="complex-menu-{{ branch.object.pk }}" hidden>
 <a href="{% url 'works:complex_object_detail' branch.object.pk %}?return_to={{ request.get_full_path|urlencode }}">Открыть карточку</a>
 {% if not archive_mode %}
-<a href="{% url 'works:work_create' %}?kind=COMPOSITE&amp;project={{ group.object.project_id }}&amp;construction_object={{ group.object.pk }}&amp;section={{ section.section.pk }}&amp;complex_object={{ branch.object.pk }}&amp;return_to={{ request.get_full_path|urlencode }}">Добавить комплекс работ</a>
-<a href="{% url 'works:catalogue_copy' 'object' branch.object.pk %}">Копировать</a>
+{% if request.user|may:'works:work_create' %}<a href="{% url 'works:work_create' %}?kind=COMPOSITE&amp;project={{ group.object.project_id }}&amp;construction_object={{ group.object.pk }}&amp;section={{ section.section.pk }}&amp;complex_object={{ branch.object.pk }}&amp;return_to={{ request.get_full_path|urlencode }}">Добавить комплекс работ</a>{% endif %}
+{% if request.user|may:'works:catalogue_copy' %}<a href="{% url 'works:catalogue_copy' 'object' branch.object.pk %}">Копировать</a>{% endif %}
 <a href="{% url 'works:group_conversion' 'object' branch.object.pk %}">Преобразовать в раздел</a>
 {% endif %}
 {% if request.user|may:'works:catalogue_archive' %}{% if archive_mode %}{% if branch.object.is_archived %}<form method="post" action="{% url 'works:catalogue_archive' 'object' branch.object.pk %}">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="return_to" value="{{ request.get_full_path }}"><button type="submit">Восстановить</button></form>{% endif %}{% else %}<form method="post" action="{% url 'works:catalogue_archive' 'object' branch.object.pk %}">{% csrf_token %}<input type="hidden" name="action" value="archive"><input type="hidden" name="return_to" value="{{ request.get_full_path }}"><button type="submit">В архив</button></form>{% endif %}{% endif %}

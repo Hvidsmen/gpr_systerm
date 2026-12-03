@@ -8,7 +8,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import Http404
-from core.permissions import PLAN_ROLES, require_roles, scope_queryset
+from core.permissions import require_roles, scope_queryset
 from apps.projects.models import ConstructionObject
 from apps.audit.models import AuditLog
 from .models import ComplexObject, ProjectWork, ProjectWorkItem
@@ -61,7 +61,7 @@ def clone_package(source,*,name,complex_object,user):
 
 @transaction.atomic
 def copy_catalogue(user,kind,pk,name):
-    require_roles(user,PLAN_ROLES)
+    require_roles(user,{'ADMIN'})
     if kind not in KINDS:raise Http404
     source=get_object_or_404(scope_queryset(KINDS[kind][0].objects.all(),user),pk=pk)
     name=name.strip()
@@ -99,7 +99,7 @@ def copy_catalogue(user,kind,pk,name):
 
 @login_required
 def copy_view(request,kind,pk):
-    require_roles(request.user,PLAN_ROLES)
+    require_roles(request.user,{'ADMIN'})
     if kind not in KINDS:raise Http404
     source=get_object_or_404(scope_queryset(KINDS[kind][0].objects.all(),request.user),pk=pk)
     form=CopyForm(request.POST or None,initial={'name':(source.name[:247]+' — копия')})

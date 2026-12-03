@@ -39,6 +39,10 @@ class EquipmentCardTests(TestCase):
         self.assertFalse(EquipmentCrewPosition.objects.filter(equipment_type=self.equipment).exists())
 
     def test_create_with_crew(self):
+        from apps.accounts.models import Role
+        self.planner.role = Role.objects.get(code='ADMIN')
+        self.planner.save(update_fields=['role'])
+        self.client.force_login(self.planner)
         data=self.data();data['name']='Новая техника с экипажем'
         response=self.client.post(reverse('resources:equipment_type_create'),data)
         self.assertEqual(response.status_code,302)

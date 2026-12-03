@@ -13,7 +13,7 @@ class RequiredProfileTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.company=Company.objects.create(name='Required profiles')
-        cls.user=User.objects.create_user(username='profile-planner',company=cls.company,role=Role.objects.get(code='PLANNER'))
+        cls.user=User.objects.create_user(username='profile-admin',company=cls.company,role=Role.objects.get(code='ADMIN'))
         project=Project.objects.create(company=cls.company,code='p',name='p')
         cls.obj=ConstructionObject.objects.create(company=cls.company,project=project,code='o',name='o')
         cls.user.assigned_objects.add(cls.obj)

@@ -79,7 +79,7 @@ class EmployeeCardTests(TestCase):
         self.assertEqual(self.client.post(reverse('resources:employee_update', args=[other.pk]), {}).status_code, 404)
 
     def test_manual_create_opens_card_and_hr_can_edit_without_spoofing_source(self):
-        self.role('HR_HEAD')
+        self.role('ADMIN')
         data = {'first_name': 'Иван', 'last_name': 'Ручной', 'employee_number': '77', 'is_active': 'on',
                 'zup_ref': 'f'*32, 'zup_card': {'inn': 'spoof'}}
         response = self.client.post(reverse('resources:employee_create'), data)
@@ -87,6 +87,7 @@ class EmployeeCardTests(TestCase):
         self.assertRedirects(response, reverse('resources:employee_detail', args=[employee.pk]))
         self.assertEqual(employee.zup_ref, '')
         self.assertEqual(employee.zup_card, {})
+        self.role('HR_HEAD')
         data['last_name'] = 'Обновлённый'
         self.assertRedirects(self.client.post(reverse('resources:employee_update', args=[employee.pk]), data),
                              reverse('resources:employee_detail', args=[employee.pk]))

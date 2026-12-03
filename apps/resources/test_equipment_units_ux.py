@@ -18,7 +18,7 @@ class EquipmentUnitsUXTests(TestCase):
     def setUpTestData(cls):
         cls.company=Company.objects.create(name='Machine UX')
         cls.foreign=Company.objects.create(name='Foreign machines')
-        cls.user=User.objects.create_user(username='machine-ux-planner',company=cls.company,role=Role.objects.get(code='PLANNER'))
+        cls.user=User.objects.create_user(username='machine-ux-admin',company=cls.company,role=Role.objects.get(code='ADMIN'))
         cls.group=EquipmentCategory.objects.create(company=cls.company,name='Специализированная техника')
         cls.root=EquipmentType.objects.create(company=cls.company,name='Экскаватор',category=cls.group)
         cls.model=EquipmentType.objects.create(company=cls.company,name='Экскаватор / CAT 320',brand_model='CAT 320',parent=cls.root)

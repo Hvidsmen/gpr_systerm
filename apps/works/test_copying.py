@@ -90,10 +90,10 @@ class CatalogueCopyTests(TestCase):
     def test_scope_and_role_are_checked(self):
         self.user.role=Role.objects.get(code='PLANNER');self.user.save()
         url=reverse('works:catalogue_copy',args=['object',self.obj_facility.pk])
-        self.assertEqual(self.client.get(url).status_code,404)
-        self.assertEqual(self.client.post(url,{'name':'Новый'}).status_code,404)
+        self.assertEqual(self.client.get(url).status_code,403)
+        self.assertEqual(self.client.post(url,{'name':'Новый'}).status_code,403)
         self.user.assigned_objects.add(self.obj)
-        self.assertEqual(self.client.get(url).status_code,200)
+        self.assertEqual(self.client.get(url).status_code,403)
         self.user.role=Role.objects.get(code='OBSERVER');self.user.save()
         self.assertEqual(self.client.get(url).status_code,403)
 

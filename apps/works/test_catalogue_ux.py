@@ -151,6 +151,9 @@ class CatalogueUXTests(TestCase):
         self.assertRedirects(response,target)
 
     def test_create_in_complex_preselects_the_location(self):
+        self.planner.role = Role.objects.get(code='ADMIN')
+        self.planner.save(update_fields=['role'])
+        self.client.force_login(self.planner)
         facility = ComplexObject.objects.create(company=self.company,construction_object=self.obj,
             section=self.composite.section,name='УЗА 27')
         response = self.client.get(reverse('works:work_create'), {'kind':'COMPOSITE',

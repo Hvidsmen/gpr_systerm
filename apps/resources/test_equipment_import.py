@@ -11,7 +11,7 @@ from .equipment_import import HEADERS
 class EquipmentImportTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name='Excel company')
-        self.user = User.objects.create_user(username='excel-planner', company=self.company, role=Role.objects.get(code='PLANNER'))
+        self.user = User.objects.create_user(username='excel-admin', company=self.company, role=Role.objects.get(code='ADMIN'))
         self.client.force_login(self.user)
         self.url = reverse('resources:equipment_type_import')
 

@@ -10,7 +10,7 @@ from .forms import EquipmentTypeForm
 class EquipmentHierarchyTests(TestCase):
     def setUp(self):
         self.company=Company.objects.create(name='Equipment hierarchy')
-        self.user=User.objects.create_user(username='equipment-hierarchy',company=self.company,role=Role.objects.get(code='PLANNER'))
+        self.user=User.objects.create_user(username='equipment-hierarchy',company=self.company,role=Role.objects.get(code='ADMIN'))
         self.client.force_login(self.user)
         self.root=EquipmentType.objects.create(company=self.company,name='Экскаваторы')
         self.child=EquipmentType.objects.create(company=self.company,name='JCB 3CX',parent=self.root)

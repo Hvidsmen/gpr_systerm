@@ -12,7 +12,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from core.permissions import (role_code, require_roles, PERSONNEL_CATALOG_MANAGER, EQUIPMENT_CATALOG_MANAGER)
+from core.permissions import (role_code, role_codes, require_roles, PERSONNEL_CATALOG_MANAGER, EQUIPMENT_CATALOG_MANAGER)
 from .models import Brigade, EquipmentType, CatalogueReviewRequest
 from apps.planning.models import GlobalPlanVersion, DailySchedule
 
@@ -90,9 +90,11 @@ def context(user, owner):
     for row in rows:
         row.task_url=reverse('planning:task_detail',args=[tasks[row.pk]]) if row.pk in tasks else ''
         row.fix_url = reverse('planning:catalogue_fix', args=[kind, pk, row.pk])
+    can_create = editable and 'ADMIN' in role_codes(user)
     return {'catalogue_month': owner.month if isinstance(owner,DailySchedule) else owner.planning_month or owner.start_date.replace(day=1), 'catalogue_requests': rows, 'catalogue_ready': not any(r.status in BLOCKING for r in rows),
-            'catalogue_create_labor_url': reverse('planning:catalogue_propose', args=[kind, pk, 'labor']) if editable else '',
-            'catalogue_create_equipment_url': reverse('planning:catalogue_propose', args=[kind, pk, 'equipment']) if editable else '',
+            'catalogue_can_create_work': can_create,
+            'catalogue_create_labor_url': reverse('planning:catalogue_propose', args=[kind, pk, 'labor']) if can_create else '',
+            'catalogue_create_equipment_url': reverse('planning:catalogue_propose', args=[kind, pk, 'equipment']) if can_create else '',
             'catalogue_can_fix': editable}
 
 
@@ -108,6 +110,7 @@ def confirmed_choices(company, kind):
 
 @transaction.atomic
 def propose(user, owner, kind, name, group=None, months=None):
+    require_roles(user, {'ADMIN'})
     from apps.accounts.models import Company
     Company.objects.select_for_update().get(pk=user.company_id)
     owner = type(owner).objects.select_for_update().get(pk=owner.pk, company=user.company)

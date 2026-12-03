@@ -53,7 +53,7 @@ def error_payload(form):
 @require_POST
 @transaction.atomic
 def create(request):
-    require_roles(request.user,PLAN_ROLES)
+    require_roles(request.user,{'ADMIN'})
     construction_object=get_object_or_404(ConstructionObject,pk=request.POST.get('construction_object'),company=request.user.company)
     require_planning_object(request.user,construction_object.pk)
     form=QuickWorkForm(request.POST,user=request.user,construction_object=construction_object)

@@ -11,7 +11,7 @@ class WorkLocationTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.company = Company.objects.create(name='Work location')
-        cls.user = User.objects.create_user(username='location-planner', company=cls.company, role=Role.objects.get(code='PLANNER'))
+        cls.user = User.objects.create_user(username='location-admin', company=cls.company, role=Role.objects.get(code='ADMIN'))
         cls.projects, cls.objects, cls.sections = [], [], []
         for i in range(2):
             project = Project.objects.create(company=cls.company, code=str(i), name='Project '+str(i))

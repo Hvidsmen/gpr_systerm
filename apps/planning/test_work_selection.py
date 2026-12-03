@@ -4,6 +4,7 @@ import re
 from django.test import TestCase
 from django.urls import reverse
 from django.core.exceptions import ValidationError
+from apps.accounts.models import User,Role
 from apps.works.models import ComplexObject,ProjectWork,ProjectWorkItem
 from . import test_workspace as fixtures
 from . import test_daily_schedule as daily_fixtures
@@ -47,19 +48,25 @@ class BranchSelectionTests(TestCase):
             tag=re.search(r'<select[^>]*'+re.escape(marker)+r'[^>]*>',html)
             self.assertIsNotNone(tag,marker)
             self.assertNotIn('data-native-select',tag.group())
-        self.assertIn('Создать обычную работу',html)
-        self.assertIn('Создать комплексный объект',html)
-        self.assertIn('Создать комплексную работу',html)
-        self.assertIn('data-open-quick-work="simple"',html)
-        self.assertIn('data-open-quick-work="object"',html)
-        self.assertIn('data-open-quick-work="composite"',html)
-        self.assertIn('data-catalogue-work-actions',html)
-        self.assertIn('aria-label="Добавление работ"',html)
-        self.assertLess(html.index('data-open-quick-work="composite"'),html.index('data-open-quick-work="object"'))
-        self.assertLess(html.index('data-open-quick-work="object"'),html.index('data-open-quick-work="simple"'))
-        self.assertIn(reverse('planning:quick_work_create'),html)
+        self.assertNotIn('Создать обычную работу',html)
+        self.assertNotIn('Создать комплексный объект',html)
+        self.assertNotIn('Создать комплексную работу',html)
+        self.assertNotIn('data-open-quick-work',html)
+        self.assertNotIn('data-catalogue-work-actions',html)
+        self.assertNotIn(reverse('planning:quick_work_create'),html)
         self.assertIn('data-branch-composition',html)
         self.assertIn('name="object_customized"',html)
+
+    def test_admin_sees_quick_catalogue_creation(self):
+        admin=User.objects.create_user(
+            username='branch-admin',company=self.company,role=Role.objects.get(code='ADMIN'),
+        )
+        self.client.force_login(admin)
+        html=self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])).content.decode()
+        for marker in ['data-open-quick-work="simple"','data-open-quick-work="object"',
+                       'data-open-quick-work="composite"','data-catalogue-work-actions']:
+            self.assertIn(marker,html)
+        self.assertIn(reverse('planning:quick_work_create'),html)
 
     def test_single_item_adds_only_its_parents_and_survives_snapshot(self):
         self.assertEqual(self.add(f'item:{self.a.pk}').status_code,302)

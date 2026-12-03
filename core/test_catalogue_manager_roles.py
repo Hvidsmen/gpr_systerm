@@ -73,27 +73,26 @@ class CatalogueManagerRoleTests(TestCase):
             self.assertEqual(self.client.get(reverse('accounts:settings')).status_code, 200)
             self.assertEqual(self.client.get(reverse('accounts:user_detail', args=[self.users[role].pk])).status_code, 200)
 
-    def test_personnel_manager_creates_and_edits_positions_employees_and_groups(self):
+    def test_personnel_manager_edits_existing_records_but_cannot_create_people_or_positions(self):
         self.login(PERSONNEL_CATALOG_MANAGER)
         response = self.client.post(reverse('resources:brigade_create'), {'name':'Новая должность','unit':'чел.','is_active':'on'})
-        self.assertEqual(response.status_code, 302)
-        position = Brigade.objects.get(company=self.company, name='Новая должность')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.post(reverse('resources:employee_create'), {
+            'first_name':'Иван','last_name':'Созданный','is_active':'on',
+        }).status_code, 403)
         group_response = self.client.post(reverse('resources:brigade_group_create'), {'name':'Новая группа'})
         self.assertEqual(group_response.status_code, 201)
-        response = self.client.post(reverse('resources:brigade_update', args=[position.pk]),
+        response = self.client.post(reverse('resources:brigade_update', args=[self.position.pk]),
             {'name':'Уточнённая должность','unit':'чел.','group':group_response.json()['value'],'is_active':'on'})
         self.assertEqual(response.status_code, 302)
-        data = {'first_name':'Иван','last_name':'Созданный','is_active':'on','position':position_for(position).pk}
-        response = self.client.post(reverse('resources:employee_create'), data)
-        self.assertEqual(response.status_code, 302)
-        employee = Employee.objects.get(company=self.company, last_name='Созданный')
-        detail = self.client.get(reverse('resources:employee_detail', args=[employee.pk]))
+        data = {'first_name':'Иван','last_name':'Исправленный','is_active':'on','position':position_for(self.position).pk}
+        detail = self.client.get(reverse('resources:employee_detail', args=[self.employee.pk]))
         self.assertTrue(detail.context['can_edit'])
-        response = self.client.post(reverse('resources:employee_update', args=[employee.pk]), dict(data, last_name='Исправленный'))
+        response = self.client.post(reverse('resources:employee_update', args=[self.employee.pk]), data)
         self.assertEqual(response.status_code, 302)
-        employee.refresh_from_db()
-        self.assertEqual(employee.last_name, 'Исправленный')
-        self.assertTrue(employee.is_active)
+        self.employee.refresh_from_db()
+        self.assertEqual(self.employee.last_name, 'Исправленный')
+        self.assertTrue(self.employee.is_active)
 
     def test_personnel_source_restrictions_and_company_boundaries_stay_in_place(self):
         self.login(PERSONNEL_CATALOG_MANAGER)
@@ -103,25 +102,22 @@ class CatalogueManagerRoleTests(TestCase):
             self.assertEqual(self.client.get(reverse('resources:'+route, args=[pk])).status_code, 404)
         payload = {'first_name':'Подмена','last_name':'Должность','position':position_for(self.foreign_position).pk}
         response = self.client.post(reverse('resources:employee_create'), payload)
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('position', response.context['form'].errors)
+        self.assertEqual(response.status_code, 403)
 
-    def test_equipment_manager_edits_type_machine_and_crew(self):
+    def test_equipment_manager_edits_existing_records_but_cannot_create_equipment(self):
         self.login(EQUIPMENT_CATALOG_MANAGER)
         payload = {'name':'Погрузчик','is_active':'on','crew-TOTAL_FORMS':'0','crew-INITIAL_FORMS':'0'}
         response = self.client.post(reverse('resources:equipment_type_create'), payload)
-        self.assertEqual(response.status_code, 302)
-        kind = EquipmentType.objects.get(company=self.company, name='Погрузчик')
+        self.assertEqual(response.status_code, 403)
         response = self.client.post(reverse('resources:equipment_unit_create'),
-            {'name':'Новая машина','type':kind.pk,'plate_number':'CAT-02','is_active':'on'})
-        self.assertEqual(response.status_code, 302)
-        unit = Equipment.objects.get(company=self.company, plate_number='CAT-02')
-        page = self.client.get(reverse('resources:equipment_unit_detail', args=[unit.pk]))
+            {'name':'Новая машина','type':self.equipment.pk,'plate_number':'CAT-02','is_active':'on'})
+        self.assertEqual(response.status_code, 403)
+        page = self.client.get(reverse('resources:equipment_unit_detail', args=[self.unit.pk]))
         self.assertTrue(page.context['editable'])
-        response = self.client.post(reverse('resources:equipment_crew', args=[kind.pk]),
+        response = self.client.post(reverse('resources:equipment_crew', args=[self.equipment.pk]),
             {'form-TOTAL_FORMS':'1','form-INITIAL_FORMS':'0','form-0-position':position_for(self.position).pk,'form-0-count':'1'})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(kind.crew_positions.get().position_id, position_for(self.position).pk)
+        self.assertEqual(self.equipment.crew_positions.get().position_id, position_for(self.position).pk)
         self.assertEqual(self.client.post(reverse('resources:equipment_category_create'), {'name':'Группа машин'}).status_code, 201)
 
     def test_equipment_manager_cannot_edit_foreign_records_or_create_foreign_group_links(self):
@@ -132,17 +128,18 @@ class CatalogueManagerRoleTests(TestCase):
         category = EquipmentCategory.objects.create(company=self.other, name='Чужая группа')
         response = self.client.post(reverse('resources:equipment_type_quick_create'),
                                     {'name':'Подмена группы','category':category.pk,'unit':'ед.'})
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 403)
         self.assertFalse(EquipmentType.objects.filter(company=self.company, name='Подмена группы').exists())
 
     def test_import_forms_exports_and_templates_use_domain_permissions(self):
-        for role, routes, export in [
-            (PERSONNEL_CATALOG_MANAGER, ['brigade_import','brigade_import_template','brigade_merge','brigade_group_list'], 'brigade_export'),
-            (EQUIPMENT_CATALOG_MANAGER, ['equipment_type_import','equipment_import_template','equipment_group_import','equipment_type_merge'], 'equipment_type_export'),
+        for role, routes, forbidden, export in [
+            (PERSONNEL_CATALOG_MANAGER, ['brigade_import_template','brigade_merge','brigade_group_list'], 'brigade_import', 'brigade_export'),
+            (EQUIPMENT_CATALOG_MANAGER, ['equipment_import_template','equipment_group_import','equipment_type_merge'], 'equipment_type_import', 'equipment_type_export'),
         ]:
             self.login(role)
             for route in routes:
                 self.assertEqual(self.client.get(reverse('resources:'+route)).status_code, 200, route)
+            self.assertEqual(self.client.get(reverse('resources:'+forbidden)).status_code, 403)
             response = self.client.get(reverse('resources:'+export))
             self.assertEqual(response.status_code, 200)
             book = load_workbook(BytesIO(response.content))

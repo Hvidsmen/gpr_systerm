@@ -28,22 +28,25 @@ class CatalogueReviewTests(TestCase):
     checked = fixtures.PreparationTests.checked
     def setUp(self):
         fixtures.PreparationTests.setUp(self)
+        self.admin = User.objects.create_user(username='catalogue-review-admin',company=self.company,role=Role.objects.get(code='ADMIN'))
         self.hr = User.objects.create_user(username='catalogue-review-hr',company=self.company,role=Role.objects.get(code='PERSONNEL_CATALOG_MANAGER'))
         self.tech = User.objects.create_user(username='catalogue-review-tech',company=self.company,role=Role.objects.get(code='EQUIPMENT_CATALOG_MANAGER'))
         self.client.force_login(self.planner)
 
     def proposal(self,kind='labor',owner=None,name=None,user=None):
-        return review.propose(user or self.planner,owner or self.version,kind,name or ('Новая должность' if kind=='labor' else 'Новая техника'),months=[JAN])
+        return review.propose(user or self.admin,owner or self.version,kind,name or ('Новая должность' if kind=='labor' else 'Новая техника'),months=[JAN])
     def actor(self,proposal): return self.hr if proposal.kind=='labor' else self.tech
     def confirm(self,proposal): return review.decide(self.actor(proposal),proposal,'confirm',proposal.revision)
     def replace(self,proposal,target):
         token,_=review.preview(self.actor(proposal),proposal,target)
         return review.decide(self.actor(proposal),proposal,'replace',proposal.revision,target=target,token=token)
 
-    def test_planner_and_assigned_manager_propose_and_new_rows_are_editable_in_plan(self):
+    def test_only_admin_proposes_and_new_rows_are_editable_in_plan(self):
         self.handoff()
         for kind,actor in [('labor',self.planner),('equipment',self.manager)]:
-            p=self.proposal(kind,user=actor)
+            with self.assertRaises(PermissionDenied):self.proposal(kind,user=actor)
+        for kind in ['labor','equipment']:
+            p=self.proposal(kind)
             self.assertEqual(p.status,'PENDING');self.assertFalse(p.resource.is_active)
             row=self.version.resource_allocations.get(kind=kind)
             self.assertEqual(row.count,0)
@@ -64,9 +67,9 @@ class CatalogueReviewTests(TestCase):
         preparation.ready(self.manager,self.version)
         for proposal in [labor,gear]:
             with self.assertRaisesMessage(ValidationError,'Нельзя отправить план на согласование'):
-                GlobalPlanService.transition(self.version,self.manager,'submit')
+                GlobalPlanService.transition(self.version,self.planner,'submit')
             self.confirm(proposal)
-        submitted=GlobalPlanService.transition(self.version,self.manager,'submit')
+        submitted=GlobalPlanService.transition(self.version,self.planner,'submit')
         self.assertEqual(submitted.status,'SUBMITTED')
         self.assertIn(labor.brigade_id,planning_brigades(self.company).values_list('pk',flat=True))
 
@@ -77,11 +80,11 @@ class CatalogueReviewTests(TestCase):
         review.decide(self.hr,proposal,'reject',0,'Используйте должность из штатного расписания')
         row.refresh_from_db();self.assertEqual((row.count,row.hours),(7,56))
         preparation.ready(self.manager,self.version)
-        with self.assertRaisesMessage(ValidationError,'Нельзя отправить'):preparation.require_submission(self.manager,self.version)
+        with self.assertRaisesMessage(ValidationError,'Нельзя отправить'):preparation.require_submission(self.planner,self.version)
         page=self.client.get(reverse('planning:workspace_edit',args=[self.version.pk]))
         self.assertContains(page,'Используйте должность из штатного расписания')
         row.delete();self.assertFalse(review.requests_for(self.version,blocking=True).exists())
-        preparation.ready(self.manager,self.version);preparation.require_submission(self.manager,self.version)
+        preparation.ready(self.manager,self.version);preparation.require_submission(self.planner,self.version)
 
     def test_monthly_replacement_merges_counts_hours_and_work_links_without_changing_works(self):
         self.handoff();checked=self.checked();proposal=self.proposal()
@@ -123,7 +126,7 @@ class CatalogueReviewTests(TestCase):
         self.client.force_login(self.tech)
         self.assertEqual(self.client.get(reverse('resources:catalogue_review_detail',args=[proposal.pk])).status_code,404)
         self.client.force_login(self.planner)
-        self.assertEqual(self.client.post(reverse('resources:catalogue_review_detail',args=[proposal.pk]),{'action':'confirm','revision':0}).status_code,403)
+        self.assertEqual(self.client.post(reverse('resources:catalogue_review_detail',args=[proposal.pk]),{'action':'confirm','revision':0}).status_code,404)
 
     def test_duplicate_inactive_pending_and_foreign_creations_are_rejected_without_extra_rows(self):
         self.proposal()
@@ -132,7 +135,7 @@ class CatalogueReviewTests(TestCase):
         self.assertEqual(CatalogueReviewRequest.objects.count(),count)
         self.planner.assigned_objects.clear()
         url=reverse('planning:catalogue_propose',args=['gpr',self.version.pk,'labor'])
-        self.assertEqual(self.client.post(url,{'name':'Недоступный объект','months':[str(JAN)]}).status_code,404)
+        self.assertEqual(self.client.post(url,{'name':'Недоступный объект','months':[str(JAN)]}).status_code,403)
 
     def test_smg_proposal_daily_merge_and_submission_gate(self):
         schedule=create_smg(self.planner,self.obj,JAN)
@@ -144,7 +147,7 @@ class CatalogueReviewTests(TestCase):
         target=add_entry(self.planner,schedule,{'kind':'labor','brigade':self.brigade,'rate':Decimal(10)})
         save_entry(self.planner,target,[{'planned_count':Decimal(2),'planned_hours':Decimal(16)} for _ in identities(target)],target.revision)
         preparation.ready(self.manager,schedule)
-        with self.assertRaisesMessage(ValidationError,'Нельзя отправить'):smg_transition(self.manager,schedule,'submit')
+        with self.assertRaisesMessage(ValidationError,'Нельзя отправить'):smg_transition(self.planner,schedule,'submit')
         self.replace(proposal,self.brigade)
         self.assertEqual(schedule.entries.filter(kind='labor').count(),1)
         target=schedule.entries.get(kind='labor')
@@ -153,7 +156,7 @@ class CatalogueReviewTests(TestCase):
         # Canonical key prevents adding the replacement a second time.
         with self.assertRaisesMessage(ValidationError,'уже есть'):add_entry(self.planner,schedule,{'kind':'labor','brigade':self.brigade,'rate':0})
         preparation.ready(self.manager,schedule)
-        self.assertEqual(smg_transition(self.manager,schedule,'submit').status,'SUBMITTED')
+        self.assertEqual(smg_transition(self.planner,schedule,'submit').status,'SUBMITTED')
 
     def test_fix_rejected_position_in_own_plan_uses_preview_and_preserves_history(self):
         proposal=self.proposal();review.decide(self.hr,proposal,'reject',0,'Дубликат')
@@ -166,8 +169,8 @@ class CatalogueReviewTests(TestCase):
         self.assertEqual(self.version.resource_allocations.get().brigade,self.brigade)
         proposal.refresh_from_db();self.assertEqual(proposal.status,'REJECTED');self.assertEqual(proposal.comment,'Дубликат')
 
-    def test_manager_create_http_queue_and_readonly_reviewer_source_plan(self):
-        self.handoff();self.client.force_login(self.manager)
+    def test_admin_create_http_queue_and_readonly_reviewer_source_plan(self):
+        self.handoff();self.client.force_login(self.admin)
         response=self.client.post(reverse('planning:catalogue_propose',args=['gpr',self.version.pk,'equipment']),{'name':'Экскаватор новый','months':[str(JAN)]})
         self.assertEqual(response.status_code,302)
         proposal=CatalogueReviewRequest.objects.get()
