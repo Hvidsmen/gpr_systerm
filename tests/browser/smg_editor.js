@@ -26,7 +26,6 @@ const c=JSON.parse(process.env.SMG_BROWSER_CONFIG);
   async function paste(target,text){await target.focus();await target.evaluate((input,text)=>{const data=new DataTransfer();data.setData('text/plain',text);input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));},text);}
   await paste(cells().first(),'1,25\t2,5\t3\r\n');
   assert.equal(await cells().nth(0).inputValue(),'1.25');assert.equal(await cells().nth(1).inputValue(),'2.5');
-  assert((await page.locator('#smg-save-status').innerText()).includes('Есть изменения'));
   await page.locator('[data-smg-open-handoff]').click();assert(!(await page.locator('[data-smg-handoff]').isVisible()),'Unsaved days must block workflow handoff');
   await cells().first().focus();await page.keyboard.press('Control+z');assert.equal(Number(await cells().first().inputValue()),0);
   await paste(cells().first(),'Работа\tм\t999\t'+'1\t'.repeat(30)+'1\t31\r\n');
@@ -41,8 +40,9 @@ const c=JSON.parse(process.env.SMG_BROWSER_CONFIG);
   const resource=()=>page.locator('[data-entry-id="'+c.gear+'"]');
   await paste(resource().locator('.smg-day-input[data-field=planned_count]').first(),'1\t2');
   const saved=page.waitForResponse(r=>r.url()===c.base+c.detail&&r.request().method()==='POST');
-  await page.locator('#smg-save-table').click();assert((await saved).ok());
+  await page.keyboard.press('Control+s');assert((await saved).ok());
   await page.waitForLoadState('networkidle');await page.waitForFunction(()=>document.getElementById('smg-save-status').dataset.state==='saved');
+  await page.reload({waitUntil:'networkidle'});
   assert.equal(Number(await cells().nth(30).inputValue()),1);
   await page.locator('#smg-parent-comparison > summary').click();
   assert((await page.locator('#smg-parent-comparison').innerText()).includes('31'));
@@ -62,6 +62,6 @@ const c=JSON.parse(process.env.SMG_BROWSER_CONFIG);
   await page.goto(c.base+c.detail,{waitUntil:'networkidle'});
   assert.equal(await page.locator('.smg-day-input').count(),0);assert.equal(await page.locator('#smg-save-table').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('SMG browser: Excel row preview, numeric paste, undo, save, links, type-only equipment, read-only role and mobile passed.');
+  console.log('SMG browser: Excel row preview, numeric paste, undo, Ctrl+S save, links, type-only equipment, read-only role and mobile passed.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});

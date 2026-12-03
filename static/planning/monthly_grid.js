@@ -52,6 +52,10 @@
    form.dataset.dirty=dirty().length?'true':'false';if(!dirty().length)window.gprSaveUI?.markPlanSaved();say(dirty().length?'Сохраняются новые изменения…':'Сохранено',false,dirty().length?'dirty':'saved');
   }catch(error){say(error.message+' Изменения остались в таблице.',true);}finally{saving=false;if(saveQueued){saveQueued=false;scheduleSave(300);}}
  }
+ if(inputs.length){status.title='Ctrl+S — сохранить сейчас';document.addEventListener('keydown',event=>{
+  if(event.defaultPrevented||event.repeat||event.altKey||event.shiftKey||!(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=='s')return;
+  event.preventDefault();saveNow();
+ });}
  form.addEventListener('submit',event=>{event.preventDefault();saveNow();},true);
  root.addEventListener('paste',event=>{
   const input=event.target.closest('[data-grid-input]');if(!input)return;const text=event.clipboardData.getData('text/plain');if(!text.includes('\t')&&!/[\r\n]/.test(text)){const value=text.trim().replace(/\s/g,'').replace(',','.');if(value&&Number.isFinite(Number(value))){event.preventDefault();input.value=value;changed(input);}return;}

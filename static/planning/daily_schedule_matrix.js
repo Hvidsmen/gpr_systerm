@@ -66,5 +66,9 @@
     } catch (error) { message((error.message || 'Ошибка сохранения.')+' Изменения остаются в таблице.','error'); }
     finally { saving=false;if(saveQueued){saveQueued=false;scheduleSave(300);} }
   }
+  if(inputs.length){status.title='Ctrl+S — сохранить сейчас';document.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.repeat||event.altKey||event.shiftKey||!(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=='s')return;
+    event.preventDefault();saveNow();
+  });}
   window.smgSaveUI={canLeave:requireSaved,saveNow};
 })();
