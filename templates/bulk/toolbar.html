@@ -17,7 +17,7 @@
 {% if bulk_kind == 'brigade_groups' %}{% if request.user|may:'resources:brigade_group_merge' %}<button class="btn btn-sm btn-outline-primary" formaction="{% url 'resources:brigade_group_merge' %}" name="merge_stage" value="select" data-bulk-catalog-merge disabled>Объединить выбранные</button>{% endif %}{% endif %}
 {% if bulk_kind == 'equipment_categories' %}{% if request.user|may:'resources:equipment_category_merge' %}<button class="btn btn-sm btn-outline-primary" formaction="{% url 'resources:equipment_category_merge' %}" name="merge_stage" value="select" data-bulk-catalog-merge disabled>Объединить выбранные</button>{% endif %}{% endif %}
 <span class="small" data-bulk-count>Выбрано: 0</span>
-{% if bulk_kind == 'works' %}{% if not archive_mode and request.user|may:'works:work_purge' %}{% include 'bulk/delete_button.html' %}{% endif %}{% elif bulk_kind == 'brigades' or bulk_kind == 'equipment' %}{% if request.user|may:'resources:catalogue_purge' %}{% include 'bulk/delete_button.html' %}{% endif %}{% else %}{% include 'bulk/delete_button.html' %}{% endif %}
+{% if bulk_kind == 'works' %}{% if request.user|may:'works:work_purge' %}{% include 'bulk/delete_button.html' %}{% endif %}{% elif bulk_kind == 'brigades' or bulk_kind == 'equipment' %}{% if request.user|may:'resources:catalogue_purge' %}{% include 'bulk/delete_button.html' %}{% endif %}{% else %}{% include 'bulk/delete_button.html' %}{% endif %}
 </form>
 {% if bulk_kind == 'works' %}
 <style>.work-action-help > button:disabled { pointer-events: none; }</style>

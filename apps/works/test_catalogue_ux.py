@@ -228,6 +228,9 @@ class CatalogueUXTests(TestCase):
         ).count(),2)
 
     def test_selected_archive_rows_can_be_restored_together_with_parent_object(self):
+        self.planner.role=Role.objects.get(code='ADMIN')
+        self.planner.save(update_fields=['role'])
+        self.client.force_login(self.planner)
         facility=ComplexObject.objects.create(
             company=self.company,construction_object=self.obj,
             section=self.composite.section,name='Архивный УЗА',is_archived=True,
@@ -242,7 +245,7 @@ class CatalogueUXTests(TestCase):
         self.assertContains(page,'data-bulk-restore')
         self.assertContains(page,'Вернуть из архива')
         self.assertNotContains(page,'Добавить в комплекс')
-        self.assertNotContains(page,'Удалить выбранные')
+        self.assertContains(page,'Удалить выбранные')
 
         preview=self.client.post(reverse('works:catalogue_bulk_archive'),{
             'action':'restore','selected':[self.simple.pk,self.composite.pk],
