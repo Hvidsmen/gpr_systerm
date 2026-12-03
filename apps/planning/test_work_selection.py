@@ -38,6 +38,16 @@ class BranchSelectionTests(TestCase):
         self.assertEqual(options[f'package:{self.sibling.pk}']['object_id'],'')
         self.assertEqual(options[f'package:{self.sibling.pk}']['package_id'],'')
 
+    def test_gpr_picker_marks_already_added_branch_and_components(self):
+        from .work_selection_views import BranchForm
+        self.add(f'item:{self.a.pk}')
+        options={row['value']:row for row in BranchForm(version=self.version,user=self.planner).catalogue_options}
+        self.assertTrue(options[f'object:{self.facility.pk}']['in_plan'])
+        self.assertTrue(options[f'package:{self.composite.pk}']['in_plan'])
+        self.assertTrue(options[f'item:{self.a.pk}']['in_plan'])
+        self.assertFalse(options[f'item:{self.b.pk}']['in_plan'])
+        self.assertFalse(options[f'package:{self.sibling.pk}']['in_plan'])
+
     def test_archived_catalogue_entries_are_absent_from_gpr_and_smg_pickers_for_admin(self):
         from .models import DailySchedule
         from .work_selection_views import BranchForm, ScheduleBranchForm
@@ -334,6 +344,15 @@ class DailyBranchSelectionTests(TestCase):
         self.assertEqual(response.status_code,302)
         entry=self.schedule.entries.get(key='work:'+str(self.composite.pk))
         self.assertEqual([item['id'] for item in entry.metadata['items']],[self.a.pk])
+
+    def test_smg_picker_marks_only_components_already_in_plan(self):
+        from .work_selection_views import ScheduleBranchForm
+        self.prepare()
+        add_entry(self.planner,self.schedule,{'kind':'work','selection':f'item:{self.a.pk}'})
+        options={row['value']:row for row in ScheduleBranchForm(schedule=self.schedule,user=self.planner).catalogue_options}
+        self.assertTrue(options[f'package:{self.composite.pk}']['in_plan'])
+        self.assertTrue(options[f'item:{self.a.pk}']['in_plan'])
+        self.assertFalse(options[f'item:{self.b.pk}']['in_plan'])
 
     def test_smg_object_checklist_adds_only_checked_work(self):
         self.prepare()

@@ -10,6 +10,37 @@ from .models import GlobalPlanVersion,WorkMonthAllocation
 from .work_selection import choices,resolve_checked,extend_allocation
 
 
+def _include(result,work_id,selected):
+    if work_id not in result:result[work_id]=None if selected is None else set(selected)
+    elif result[work_id] is not None:
+        if selected is None:result[work_id]=None
+        else:result[work_id].update(selected)
+
+
+def version_included(version):
+    """Catalogue work/components already present in at least one GPR month."""
+    result={}
+    for work_id,selected in WorkMonthAllocation.objects.filter(version=version).values_list('work_id','selected_item_ids'):
+        _include(result,work_id,None if not selected else selected)
+    return result
+
+
+def schedule_included(schedule):
+    """Catalogue work/components already present in the current SMG."""
+    result={}
+    for source_id,metadata in schedule.entries.filter(kind='work').values_list('gpr_work_id','metadata'):
+        metadata=metadata or {};work_id=source_id or metadata.get('gpr_source_work_id') or metadata.get('id')
+        if not work_id:continue
+        items={item.get('id') for item in metadata.get('items',[]) if item.get('id') is not None}
+        valuation={item.get('id') for item in metadata.get('valuation_items',metadata.get('items',[])) if item.get('id') is not None}
+        if source_id:
+            reverse={int(local):int(source) for source,local in metadata.get('gpr_item_mapping',{}).items()}
+            items={reverse.get(item,item) for item in items}
+            valuation={reverse.get(item,item) for item in valuation}
+        _include(result,int(work_id),None if not valuation or items>=valuation else items)
+    return result
+
+
 def quick_catalogue(user,construction_object):
     """Small, object-scoped catalog used by the in-plan work creator."""
     from apps.projects.models import Section
@@ -36,7 +67,7 @@ class BranchForm(forms.Form):
         self.fields['branch_selections'].choices=self.fields['selection'].choices
         self.fields['selection'].widget.attrs.update({'class':'form-select'})
         from .plan_workbench import catalogue_options
-        self.catalogue_options=catalogue_options(self.works,self.fields['selection'].choices)
+        self.catalogue_options=catalogue_options(self.works,self.fields['selection'].choices,version_included(version))
         self.quick_catalogue=quick_catalogue(user,version.construction_object) if user else {}
 
         self.fields['months'].choices=[(month.isoformat(),month.strftime('%m.%Y')) for month in editable_months(version)]
@@ -54,7 +85,7 @@ class ScheduleBranchForm(forms.Form):
         self.fields['selection'].choices=choices(works,include_construction_object=True,user=user)
         self.fields['branch_selections'].choices=self.fields['selection'].choices
         self.fields['selection'].widget.attrs.update({'class':'form-select'})
-        self.catalogue_options=catalogue_options(works,self.fields['selection'].choices)
+        self.catalogue_options=catalogue_options(works,self.fields['selection'].choices,schedule_included(schedule))
         self.quick_catalogue=quick_catalogue(user,schedule.construction_object) if user else {}
 
 @login_required

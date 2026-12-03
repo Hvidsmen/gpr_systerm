@@ -27,12 +27,14 @@
     package: ['Добавить комплексную работу', 'Комплексная работа', 'Выберите комплексную работу, затем отметьте работы из её состава, которые нужно добавить в план.'],
     work: ['Добавить работу', 'Работа', 'Работа добавляется в своём комплексе и комплексном объекте, без соседних работ. Можно выбрать и самостоятельную работу.']
   };
+  const planLabel = row => row.label + (row.in_plan ? ' — уже в плане' : '');
+  const planName = row => row.name + (row.in_plan ? ' — уже в плане' : '');
   const matchesObject = row => !objectFilter.value || (objectFilter.value === '__none__' ? !row.object_id : row.object_id === objectFilter.value);
   function rebuildPackages() {
     const previous = packageFilter.value;
     const rows = options.filter(row => row.level === 'package' && matchesObject(row));
     packageFilter.replaceChildren(new Option('Все комплексные работы', ''));
-    rows.forEach(row => packageFilter.add(new Option(row.label, row.package_id)));
+    rows.forEach(row => packageFilter.add(new Option(planLabel(row), row.package_id)));
     if (rows.some(row => row.package_id === previous)) packageFilter.value = previous;
   }
   function refresh() {
@@ -45,7 +47,7 @@
     else {
       const previous = select.value;
       select.replaceChildren(new Option(rows.length ? `Выберите: ${copy[currentLevel][1].toLowerCase()}` : 'По запросу ничего не найдено', ''));
-      rows.forEach(row => select.add(new Option(row.label, row.value)));
+      rows.forEach(row => select.add(new Option(planLabel(row), row.value)));
       if (rows.some(row => row.value === previous)) select.value = previous;
       select.dispatchEvent(new Event('change', {bubbles: true}));
     }
@@ -71,7 +73,7 @@
     workList.replaceChildren();
     rows.forEach(row=>{
       const label=document.createElement('label'),box=document.createElement('input'),name=document.createElement('span');
-      label.className='branch-work-option';box.type='checkbox';box.className='form-check-input';box.checked=checkedWorks.has(row.value);name.textContent=row.label;
+      label.className='branch-work-option';box.type='checkbox';box.className='form-check-input';box.checked=checkedWorks.has(row.value);name.textContent=planLabel(row);if(row.in_plan)label.classList.add('is-in-plan');
       box.addEventListener('change',()=>{if(box.checked)checkedWorks.add(row.value);else checkedWorks.delete(row.value);syncWorkValues();});
       label.append(box,name);workList.append(label);
     });
@@ -100,12 +102,12 @@
       const packageId=packageRow.value.split(':')[1],children=options.filter(row=>row.value.startsWith('item:')&&row.package_id===packageId);
       const block=document.createElement('div');block.className='branch-object-package';
       const packageLabel=document.createElement('label'),packageBox=document.createElement('input');packageBox.type='checkbox';packageBox.className='form-check-input';
-      const packageName=document.createElement('span');packageName.textContent=packageRow.name;packageLabel.append(packageBox,packageName);block.append(packageLabel);
+      const packageName=document.createElement('span');packageName.textContent=planName(packageRow);if(packageRow.in_plan)packageLabel.classList.add('is-in-plan');packageLabel.append(packageBox,packageName);block.append(packageLabel);
       if(children.length){
         const childList=document.createElement('div');childList.className='branch-object-items';
         const childBoxes=children.map(row=>{
           const label=document.createElement('label'),box=document.createElement('input'),name=document.createElement('span');
-          box.type='checkbox';box.className='form-check-input';box.name='branch_selections';box.value=row.value;box.dataset.itemId=row.value.split(':')[1];box.dataset.parentId=row.parent_id||'';box.checked=remembered?remembered.has(row.value):true;name.textContent=row.name;label.append(box,name);childList.append(label);return box;
+          box.type='checkbox';box.className='form-check-input';box.name='branch_selections';box.value=row.value;box.dataset.itemId=row.value.split(':')[1];box.dataset.parentId=row.parent_id||'';box.checked=remembered?remembered.has(row.value):true;name.textContent=planName(row);if(row.in_plan)label.classList.add('is-in-plan');label.append(box,name);childList.append(label);return box;
         });
         const syncPackage=()=>{const count=childBoxes.filter(box=>box.checked).length;packageBox.checked=count===childBoxes.length;packageBox.indeterminate=count>0&&count<childBoxes.length;};
         const descendants=box=>{const ids=new Set([box.dataset.itemId]),result=[];let changed=true;while(changed){changed=false;childBoxes.forEach(candidate=>{if(!ids.has(candidate.dataset.itemId)&&ids.has(candidate.dataset.parentId)){ids.add(candidate.dataset.itemId);result.push(candidate);changed=true;}});}return result;};

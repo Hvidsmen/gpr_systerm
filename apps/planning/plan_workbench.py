@@ -21,9 +21,11 @@ def decimal(value):
     except InvalidOperation:return ZERO
 
 
-def catalogue_options(works,choices):
+def catalogue_options(works,choices,included=None):
+    included=included or {}
     parents={w.pk:w for w in works.select_related('complex_object')}
     items={i.pk:(w,i) for w in works.prefetch_related('items') for i in w.items.all()}
+    included_objects={parent.complex_object_id for work_id,parent in parents.items() if work_id in included and parent.complex_object_id}
     result=[]
     for _,group in choices:
         if not isinstance(group,(list,tuple)):continue
@@ -32,10 +34,15 @@ def catalogue_options(works,choices):
             work=parents.get(pk) if kind=='package' else items.get(pk,(None,None))[0] if kind=='item' else None
             item=items.get(pk,(None,None))[1] if kind=='item' else None
             level='object' if kind=='object' else 'package' if kind=='package' and work.kind=='COMPOSITE' else 'work'
+            if kind=='object':in_plan=pk in included_objects
+            elif work and work.pk in included:
+                selected=included[work.pk]
+                in_plan=kind=='package' or selected is None or pk in selected
+            else:in_plan=False
             result.append({'value':token,'label':label,'level':level,'object_id':str(pk) if kind=='object' else str(work.complex_object_id or '') if work else '',
                 'package_id':str(work.pk) if work and work.kind=='COMPOSITE' else '',
                 'name':item.name if item else work.name if work else label,'work_kind':work.kind if work else '',
-                'parent_id':str(item.parent_id or '') if item else ''})
+                'parent_id':str(item.parent_id or '') if item else '','in_plan':in_plan})
     return result
 
 
