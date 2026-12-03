@@ -7,7 +7,7 @@ from apps.resources.models import Employee,EquipmentCrewPosition
 from apps.resources.position_catalog import position_for
 from apps.works.models import ComplexObject
 from . import test_workspace as fixtures,monthly_grid
-from .models import WorkMonthAllocation,ResourceMonthAllocation,GlobalPlanVersion
+from .models import WorkMonthAllocation,ResourceMonthAllocation,GlobalPlanVersion,WorkResourceAssignment
 from .workspace_services import WorkspaceService
 
 JAN=fixtures.JAN;FEB=fixtures.FEB;MAR=fixtures.MAR
@@ -31,7 +31,26 @@ class MonthlyGridTests(TestCase):
         self.assertEqual(page.context['months'],[JAN,FEB,MAR]);self.assertContains(page,'data-grid-month="2026-03-01"')
         self.assertContains(page,'Показатель / ед.');self.assertContains(page,'Связи работ и ресурсов')
         self.assertNotContains(page,'form="allocation-editor" name="action" value="save"')
+        self.assertContains(page,'data-grid-delete-work')
+        self.assertContains(page,'Удалить работу из плана?')
         self.assertContains(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])),'По месяцам · весь период')
+
+    def test_remove_work_deletes_every_month_but_keeps_catalogue_work(self):
+        WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=8)
+        response=self.client.post(self.url,{'action':'remove_work','source':self.simple_row.pk,'key':monthly_grid.identity(self.simple_row)})
+        self.assertEqual(response.status_code,302,response.content)
+        self.assertFalse(self.version.work_allocations.filter(work=self.simple).exists())
+        self.assertTrue(type(self.simple).objects.filter(pk=self.simple.pk).exists())
+        self.assertTrue(self.version.work_allocations.filter(work=self.composite).exists())
+
+    def test_remove_work_requires_planning_rights_and_unlinked_resources(self):
+        WorkResourceAssignment.objects.create(company=self.company,version=self.version,work=self.simple,position=self.position,start_date=JAN,end_date=JAN,count=1)
+        payload={'action':'remove_work','source':self.simple_row.pk,'key':monthly_grid.identity(self.simple_row)}
+        response=self.client.post(self.url,payload,follow=True)
+        self.assertContains(response,'Сначала снимите связи этой работы с ресурсами')
+        self.assertTrue(self.version.work_allocations.filter(work=self.simple).exists())
+        self.client.force_login(self.manager)
+        self.assertEqual(self.client.post(self.url,payload).status_code,403)
     def test_work_rows_show_period_totals_without_summing_resource_averages(self):
         WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=Decimal('7.5'))
         page=self.client.get(self.url);self.assertEqual(page.status_code,200)

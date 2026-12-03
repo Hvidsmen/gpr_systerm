@@ -146,6 +146,34 @@ def form_data(row):
 
 @retry_sqlite_busy
 @transaction.atomic
+def remove_work(user,version,source_id,key):
+    """Remove one work from every month of this GPR, not from the catalogue."""
+    version=GlobalPlanVersion.objects.select_for_update().select_related('workspace').get(pk=version.pk,company=user.company)
+    require_planning_object(user,version.construction_object_id)
+    can_work,_=permissions(user,version)
+    if not can_work:raise PermissionDenied('Нет прав на удаление работ из этого плана.')
+    try:
+        source=WorkMonthAllocation.objects.select_for_update().select_related('work').get(pk=source_id,version=version,company=version.company)
+    except (WorkMonthAllocation.DoesNotExist,ValueError,TypeError):
+        raise ValidationError('Состав плана изменился. Обновите таблицу.')
+    if key!=identity(source):raise ValidationError('Строка изменилась. Обновите таблицу.')
+    from .resource_targets import identities
+    assignments=version.resource_assignments.select_related('work','work_item').prefetch_related('extra_targets')
+    linked=any(work_id==source.work_id for assignment in assignments for work_id,item_id in identities(assignment))
+    linked=linked or version.resource_allocations.filter(graph_links__work_id=source.work_id).exists()
+    if linked:raise ValidationError('Сначала снимите связи этой работы с ресурсами в интерфейсе связей.')
+    rows=version.work_allocations.select_for_update().filter(work_id=source.work_id)
+    old_value={'work_id':source.work_id,'work':source.work.name,'months':[month.isoformat() for month in rows.order_by('month').values_list('month',flat=True)]}
+    count=rows.count()
+    rows.delete()
+    version.snapshot={};version.save(update_fields=['snapshot'])
+    from apps.audit.models import AuditLog
+    AuditLog.objects.create(user=user,action='DELETE',entity_type='planning.gprwork',entity_id=f'{version.pk}:{source.work_id}',old_value=old_value,comment='Работа удалена из всех месяцев черновика ГПР; справочник работ не изменён')
+    return {'count':count,'label':source.work.name}
+
+
+@retry_sqlite_busy
+@transaction.atomic
 def save(user,version,changes):
     version=GlobalPlanVersion.objects.select_for_update().select_related('workspace').get(pk=version.pk,company=user.company)
     require_planning_object(user,version.construction_object_id)

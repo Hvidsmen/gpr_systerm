@@ -106,6 +106,16 @@ class WorkspaceMonths(View):
                 if not is_sqlite_busy(exc):raise
                 return JsonResponse({'error':BUSY_MESSAGE,'retryable':True},status=503,headers={'Retry-After':'3'})
         action=request.POST.get('action')
+        if action=='remove_work':
+            try:
+                result=monthly_grid.remove_work(request.user,version,request.POST.get('source'),request.POST.get('key'))
+                messages.success(request,f'«{result["label"]}» удалена из текущего ГПР за весь период. Справочник работ не изменён.')
+            except ValidationError as exc:
+                messages.error(request,'; '.join(exc.messages))
+            except OperationalError as exc:
+                if not is_sqlite_busy(exc):raise
+                messages.error(request,BUSY_MESSAGE)
+            return redirect('planning:workspace_months',pk=version.pk)
         form=self.add_form(request,version,action)
         status=400
         if form.is_valid():

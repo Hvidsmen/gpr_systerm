@@ -79,6 +79,15 @@
   try{await navigator.clipboard.writeText(rows.map(row=>row.map(value=>value.replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n'));say('Таблица скопирована для Excel.');}catch{say('Браузер не разрешил копирование. Используйте экспорт Excel.',true);}
  });
  function canLeave(){if(saving||dirty().length||totalInputs.some(input=>input.value!==input.dataset.originalTotal)){saveNow();say('Дождитесь завершения автосохранения.',false,'saving');return false;}return true;}window.planWorkbench={canLeave,filter};window.planMonthAutosave={saveNow};
+ const deleteDialog=root.querySelector('[data-grid-delete-dialog]');
+ root.querySelectorAll('[data-grid-delete-work]').forEach(button=>button.addEventListener('click',event=>{
+  event.preventDefault();event.stopPropagation();if(!canLeave()||!deleteDialog)return;
+  deleteDialog.querySelector('[data-grid-delete-name]').textContent=button.dataset.label;
+  deleteDialog.querySelector('[name=source]').value=button.dataset.source;
+  deleteDialog.querySelector('[name=key]').value=button.dataset.key;
+  deleteDialog.showModal();
+ }));
+ deleteDialog?.querySelector('[data-grid-delete-form]')?.addEventListener('submit',event=>{if(!canLeave())event.preventDefault();});
  const resource=root.querySelector('[data-plan-add-dialog]');
  function resourceKind(value){const kind=resource.querySelector('[name=kind]');kind.value=value;const fields={labor:['brigade','rate'],equipment:['equipment','shifts_per_day','add_crew','rate'],fuel:['fuel','rate']}[value]||[];resource.querySelectorAll('[data-add-field]').forEach(field=>field.hidden=!fields.includes(field.dataset.addField));resource.querySelector('#plan-add-title').textContent='Добавить '+{labor:'должность',equipment:'технику',fuel:'ГСМ'}[value];}
  root.querySelectorAll('[data-plan-add-resource]').forEach(button=>button.addEventListener('click',()=>{if(canLeave()){resourceKind(button.dataset.planAddResource);resource.showModal();}}));
