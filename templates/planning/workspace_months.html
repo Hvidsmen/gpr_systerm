@@ -3,7 +3,6 @@
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/plan_actions.css' %}"><link rel="stylesheet" href="{% static 'planning/plan_workbench.css' %}?v=20261030-group-totals"><link rel="stylesheet" href="{% static 'planning/monthly_grid.css' %}?v=20261202-period-totals-left">{% endblock %}
 {% block content %}
 {% include 'planning/planning_tabs.html' %}{% include 'planning/_workspace_actions.html' %}{% include 'planning/_gpr_handoff.html' %}
-<nav class="d-flex flex-wrap gap-2 my-3" aria-label="Вид планирования ГПР"><a class="btn btn-sm btn-outline-primary" href="{% url 'planning:workspace_edit' version.pk %}?month={{ selected_month|date:'Y-m-d' }}">Один месяц</a><span class="btn btn-sm btn-primary" aria-current="page">По месяцам · весь период</span></nav>
 {% include 'planning/_catalogue_review_panel.html' %}
 <section data-month-grid class="month-grid plan-workbench" data-url="{% url 'planning:workspace_months' version.pk %}" style="--month-count:{{ months|length }};--grid-column-count:{{ months|length|add:'1' }}">
 <form id="allocation-editor" method="post">{% csrf_token %}</form>
@@ -12,7 +11,7 @@
 {% include 'planning/_plan_workbench_filters.html' %}
 <div class="month-grid-axis" data-grid-axis>
 <div class="month-grid-top-scroll" data-grid-top-scroll tabindex="0" aria-label="Горизонтальная прокрутка месяцев"><div></div></div>
-<div class="month-grid-header-scroll" data-grid-header-scroll tabindex="0" role="region" aria-label="Общая шапка месяцев"><table class="month-grid-table" aria-label="Колонки ГПР по месяцам">{% include 'planning/_month_grid_columns.html' %}<thead><tr><th scope="col">Работа / ресурс</th><th scope="col" class="month-grid-period-total" data-grid-period-header>Итого</th><th scope="col">Показатель / ед.</th>{% for month in months %}<th scope="col" data-grid-month="{{ month|date:'Y-m-d' }}"><a href="{% url 'planning:workspace_edit' version.pk %}?month={{ month|date:'Y-m-d' }}">{{ month|date:'m.Y' }}</a></th>{% endfor %}</tr></thead></table></div>
+<div class="month-grid-header-scroll" data-grid-header-scroll tabindex="0" role="region" aria-label="Общая шапка месяцев"><table class="month-grid-table" aria-label="Колонки ГПР по месяцам">{% include 'planning/_month_grid_columns.html' %}<thead><tr><th scope="col">Работа / ресурс</th><th scope="col" class="month-grid-period-total" data-grid-period-header>Итого</th><th scope="col">Показатель / ед.</th>{% for month in months %}<th scope="col" data-grid-month="{{ month|date:'Y-m-d' }}">{{ month|date:'m.Y' }}</th>{% endfor %}</tr></thead></table></div>
 </div>
 {% for section in sections %}
 <details class="matrix-section plan-workbench-section month-grid-section card p-3 mb-3" data-smg-section="{{ section.kind }}" data-grid-section-heading="{{ section.kind }}" data-grid-fold="section:{{ section.kind }}" open>

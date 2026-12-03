@@ -26,14 +26,17 @@ class MonthlyGridTests(TestCase):
         model=type(row);target=model.objects.filter(version=self.version,month=month,**({'work_id':row.work_id} if isinstance(row,WorkMonthAllocation) else {'kind':row.kind,'brigade_id':row.brigade_id,'equipment_type_id':row.equipment_type_id,'equipment_number':row.equipment_number,'fuel_type':row.fuel_type,'equipment_ref':row.equipment_ref})).first()
         return {'kind':'work' if isinstance(row,WorkMonthAllocation) else 'resource','source':row.pk,'key':monthly_grid.identity(row),'month':str(month),'field':field,'value':str(value),'id':target.pk if target else '', 'revision':target.updated_at.isoformat() if target else 'missing'}
     def send(self,patches):return self.client.post(self.url,{'changes':patches},content_type='application/json')
-    def test_view_renders_all_months_and_preserves_the_single_month_editor(self):
+    def test_view_renders_all_months_without_single_month_navigation(self):
         page=self.client.get(self.url);self.assertEqual(page.status_code,200)
         self.assertEqual(page.context['months'],[JAN,FEB,MAR]);self.assertContains(page,'data-grid-month="2026-03-01"')
         self.assertContains(page,'Показатель / ед.');self.assertContains(page,'Связи работ и ресурсов')
         self.assertNotContains(page,'form="allocation-editor" name="action" value="save"')
+        self.assertNotContains(page,'Один месяц')
+        header=page.content.decode().split('data-grid-header-scroll',1)[1].split('</thead>',1)[0]
+        self.assertNotIn(reverse('planning:workspace_edit',args=[self.version.pk]),header)
         self.assertContains(page,'data-grid-delete-work')
         self.assertContains(page,'Удалить работу из плана?')
-        self.assertContains(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])),'По месяцам · весь период')
+        self.assertContains(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])+'?month=2026-01-01'),'Вернуться к плану за весь период')
 
     def test_remove_work_deletes_every_month_but_keeps_catalogue_work(self):
         WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=8)
