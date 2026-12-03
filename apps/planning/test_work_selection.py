@@ -38,6 +38,56 @@ class BranchSelectionTests(TestCase):
         self.assertEqual(options[f'package:{self.sibling.pk}']['object_id'],'')
         self.assertEqual(options[f'package:{self.sibling.pk}']['package_id'],'')
 
+    def test_archived_catalogue_entries_are_absent_from_gpr_and_smg_pickers_for_admin(self):
+        from .models import DailySchedule
+        from .work_selection_views import BranchForm, ScheduleBranchForm
+
+        admin = User.objects.create_user(
+            username='archive-picker-admin', company=self.company,
+            role=Role.objects.get(code='ADMIN'),
+        )
+        archived_object = ComplexObject.objects.create(
+            company=self.company, construction_object=self.obj,
+            section=self.composite.section, name='Архивный комплексный объект',
+            is_archived=True,
+        )
+        archived_object_work = ProjectWork.objects.create(
+            company=self.company, section=self.composite.section,
+            complex_object=archived_object, kind='COMPOSITE',
+            name='Работа архивного объекта', unit='шт',
+        )
+        archived_package = ProjectWork.objects.create(
+            company=self.company, section=self.composite.section,
+            kind='COMPOSITE', name='Архивная комплексная работа', unit='шт',
+            is_archived=True,
+        )
+        ProjectWorkItem.objects.filter(pk=self.a.pk).update(is_archived=True)
+        schedule = DailySchedule.objects.create(
+            company=self.company, construction_object=self.obj,
+            month=fixtures.JAN, revision=1, created_by=admin,
+        )
+
+        forms = [
+            BranchForm(version=self.version, user=admin),
+            ScheduleBranchForm(schedule=schedule, user=admin),
+        ]
+        blocked = {
+            f'object:{archived_object.pk}',
+            f'package:{archived_object_work.pk}',
+            f'package:{archived_package.pk}',
+            f'item:{self.a.pk}',
+        }
+        for form in forms:
+            tokens = {
+                token for _, group in form.fields['selection'].choices
+                if isinstance(group, list) for token, _ in group
+            }
+            self.assertTrue(blocked.isdisjoint(tokens))
+            self.assertTrue(blocked.isdisjoint(
+                {row['value'] for row in form.catalogue_options}
+            ))
+            self.assertIn(f'item:{self.b.pk}', tokens)
+
     def test_picker_filters_and_result_use_searchable_selects(self):
         from .work_selection_views import BranchForm
         form=BranchForm(version=self.version,user=self.planner)

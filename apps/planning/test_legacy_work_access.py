@@ -35,25 +35,25 @@ class LegacyPlanningAccessTests(TestCase):
     def tokens(self,options):
         return {token for _,group in options if isinstance(group,list) for token,_ in group}
 
-    def test_gpr_smg_and_fallback_pickers_apply_roles(self):
-        for user,allowed in [(self.planner,False),(self.admin,True)]:
+    def test_gpr_smg_and_fallback_pickers_hide_historical_revisions_for_every_role(self):
+        for user in [self.planner,self.admin]:
             for form in [BranchForm(version=self.version,user=user),ScheduleBranchForm(schedule=self.schedule,user=user),AddEntryForm(schedule=self.schedule,user=user)]:
                 tokens=self.tokens(form.fields['selection'].choices)
-                self.assertEqual(f'package:{self.simple.pk}' in tokens,allowed)
-                self.assertEqual(f'item:{self.a.pk}' in tokens,allowed)
+                self.assertNotIn(f'package:{self.simple.pk}',tokens)
+                self.assertNotIn(f'item:{self.a.pk}',tokens)
                 self.assertIn(f'item:{self.b.pk}',tokens)
             for form in [AddWorkForm(workspace=self.workspace,user=user),BulkAddForm(version=self.version,kind='works',user=user)]:
                 field=form.fields['work' if 'work' in form.fields else 'items']
-                self.assertEqual(field.queryset.filter(pk=self.simple.pk).exists(),allowed)
-                self.assertEqual(field.queryset.filter(pk=self.composite.pk).exists(),allowed)
+                self.assertFalse(field.queryset.filter(pk=self.simple.pk).exists())
+                self.assertFalse(field.queryset.filter(pk=self.composite.pk).exists())
 
     def test_resolver_blocks_forged_tokens_and_filters_entire_object(self):
         for token in [f'package:{self.simple.pk}',f'item:{self.a.pk}']:
             with self.assertRaises(ValidationError):resolve(self.works,token,user=self.planner)
-            self.assertTrue(resolve(self.works,token,user=self.admin))
+            with self.assertRaises(ValidationError):resolve(self.works,token,user=self.admin)
         rows=resolve(self.works,f'object:{self.facility.pk}',user=self.planner)
         self.assertEqual([(work.pk,ids) for work,ids in rows],[(self.composite.pk,[self.b.pk])])
-        self.assertEqual(resolve(self.works,f'package:{self.composite.pk}',user=self.admin)[0][1],[])
+        self.assertEqual(resolve(self.works,f'package:{self.composite.pk}',user=self.admin)[0][1],[self.b.pk])
 
     def test_gpr_endpoint_rejects_forged_selection_and_keeps_normal_components(self):
         self.client.force_login(self.planner)
@@ -64,7 +64,7 @@ class LegacyPlanningAccessTests(TestCase):
         row=self.version.work_allocations.get();self.assertEqual(row.selected_item_ids,[self.b.pk])
         self.client.force_login(self.admin)
         self.client.post(url,{'selection':f'package:{self.simple.pk}','months':[JAN.isoformat()]})
-        self.assertTrue(self.version.work_allocations.filter(work=self.simple).exists())
+        self.assertFalse(self.version.work_allocations.filter(work=self.simple).exists())
 
     def test_smg_service_enforces_roles_for_branches_hidden_ids_and_item_override(self):
         for payload in [{'kind':'work','work':self.simple},{'kind':'work','selection':f'package:{self.simple.pk}'}]:
@@ -72,7 +72,7 @@ class LegacyPlanningAccessTests(TestCase):
         with self.assertRaises(ValidationError):add_work_branch(self.planner,self.schedule,f'package:{self.composite.pk}',selected_items=[self.a.pk])
         entry=add_work_branch(self.planner,self.schedule,f'package:{self.composite.pk}')[0]
         self.assertEqual([item['id'] for item in entry.metadata['items']],[self.b.pk])
-        self.assertTrue(add_entry(self.admin,self.schedule,{'kind':'work','work':self.simple}))
+        with self.assertRaises(ValidationError):add_entry(self.admin,self.schedule,{'kind':'work','work':self.simple})
 
     def test_existing_gpr_rows_can_be_edited_but_cannot_gain_restricted_components(self):
         row=WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=JAN,quantity=1)
@@ -92,7 +92,8 @@ class LegacyPlanningAccessTests(TestCase):
         row.delete()
         with self.assertRaises(ValidationError):import_workbook(self.planner,self.version,upload(),[JAN])
         self.assertFalse(self.version.work_allocations.exists())
-        import_workbook(self.admin,self.version,upload(),[JAN])
+        with self.assertRaises(ValidationError):import_workbook(self.admin,self.version,upload(),[JAN])
+        row=WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=JAN,quantity=1)
         import_workbook(self.planner,self.version,upload(),[JAN])
         self.assertEqual(self.version.work_allocations.get().quantity,1)
 
@@ -114,9 +115,9 @@ class LegacyPlanningAccessTests(TestCase):
 
     def test_monthly_plan_and_bulk_post_cannot_select_restricted_work(self):
         from .forms import MonthlyPlanForm
-        for user,expected in [(self.planner,False),(self.admin,True)]:
+        for user in [self.planner,self.admin]:
             form=MonthlyPlanForm(user=user)
-            self.assertEqual(form.fields['project_work'].queryset.filter(pk=self.simple.pk).exists(),expected)
+            self.assertFalse(form.fields['project_work'].queryset.filter(pk=self.simple.pk).exists())
         self.client.force_login(self.planner)
         url=reverse('planning:workspace_bulk_add',args=[self.version.pk,'works'])
         response=self.client.post(url,{'items':[self.simple.pk],'months':[JAN.isoformat()]})
@@ -129,5 +130,6 @@ class LegacyPlanningAccessTests(TestCase):
         with self.assertRaises(ValidationError):
             apply_meeting_import(self.planner,self.obj.project_id,[sheet],{'0'},JAN,date(2026,3,31),target_version=self.version,allow_parent_quantity=True)
         self.assertFalse(self.version.work_allocations.exists())
-        apply_meeting_import(self.admin,self.obj.project_id,[sheet],{'0'},JAN,date(2026,3,31),target_version=self.version,allow_parent_quantity=True)
-        self.assertTrue(self.version.work_allocations.filter(work=self.simple).exists())
+        with self.assertRaises(ValidationError):
+            apply_meeting_import(self.admin,self.obj.project_id,[sheet],{'0'},JAN,date(2026,3,31),target_version=self.version,allow_parent_quantity=True)
+        self.assertFalse(self.version.work_allocations.filter(work=self.simple).exists())

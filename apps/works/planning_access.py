@@ -1,24 +1,17 @@
-"""Access to legacy catalogue entries when adding work to a plan.
+"""Access to active catalogue entries when adding work to a plan.
 
 Existing plan rows keep their captured composition. This policy applies to new
-selections, including whole branches, rather than hiding historical plan data.
+selections, including whole branches. Explicitly archived entries and technical
+historical revisions remain visible in history, but cannot enter a new plan.
 """
 from django.core.exceptions import ValidationError
 from django.db import models
-from core.permissions import role_code
-
-
-def can_select_legacy(user):
-    return user is not None and role_code(user) == 'ADMIN'
 
 
 def planning_works(queryset, user, *, whole=False):
     queryset = queryset.filter(is_archived=False).filter(
         models.Q(complex_object__isnull=True) | models.Q(complex_object__is_archived=False)
-    )
-    if can_select_legacy(user):
-        return queryset
-    queryset = queryset.filter(is_legacy_structure=False)
+    ).filter(is_legacy_structure=False)
     if whole:
         # These older pickers cannot express a partial package.
         queryset = queryset.exclude(items__is_legacy_structure=True)
@@ -27,9 +20,10 @@ def planning_works(queryset, user, *, whole=False):
 
 def allowed_item_ids(work, user):
     items = list(work.items.all())
-    blocked = {item.pk for item in items if item.is_archived}
-    if not can_select_legacy(user):
-        blocked |= {item.pk for item in items if item.is_legacy_structure}
+    blocked = {
+        item.pk for item in items
+        if item.is_archived or item.is_legacy_structure
+    }
     # Selecting a descendant must not bypass a marked parent branch.
     while True:
         expanded = blocked | {item.pk for item in items if item.parent_id in blocked}
@@ -41,8 +35,6 @@ def allowed_item_ids(work, user):
 def planning_selection(work, selected, user):
     if work.is_archived or work.complex_object_id and work.complex_object.is_archived:
         raise ValidationError('Эта работа находится в архиве и недоступна для добавления в план.')
-    if can_select_legacy(user):
-        return selected
     if work.is_legacy_structure:
         raise ValidationError('Эта работа недоступна для добавления в план.')
     all_ids = {item.pk for item in work.items.all()}
@@ -58,8 +50,6 @@ def planning_selection(work, selected, user):
 
 def validate_plan_addition(work, selected, user, existing=None):
     """Permit edits of saved rows, but reject newly introduced restricted IDs."""
-    if can_select_legacy(user):
-        return
     if existing is None:
         allowed = planning_selection(work, selected, user)
         if allowed != selected:
@@ -83,10 +73,10 @@ def component_options(works, allocations, user):
         row = existing.get(work.pk)
         if (work.is_archived or work.complex_object_id and work.complex_object.is_archived) and row is None:
             continue
-        if work.is_legacy_structure and not can_select_legacy(user) and row is None:
+        if work.is_legacy_structure and row is None:
             continue
         items = list(work.items.all())
-        allowed = allowed_item_ids(work, user) if not work.is_legacy_structure or can_select_legacy(user) else set()
+        allowed = allowed_item_ids(work, user) if not work.is_legacy_structure else set()
         if row is not None:
             allowed |= set(row.selected_item_ids) if row.selected_item_ids else {item.pk for item in items}
         result[str(work.pk)] = [
