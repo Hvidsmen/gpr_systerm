@@ -29,7 +29,7 @@
 {% if work.is_archived %}<form method="post" action="{% url 'works:catalogue_archive' 'work' work.pk %}">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="return_to" value="{{ catalogue_return }}"><button type="submit">Восстановить комплекс / работу</button></form>{% endif %}
 {% else %}
 <a href="{% url 'works:work_update' work.pk %}?return_to={{ request.get_full_path|urlencode }}">{% if work.kind == 'COMPOSITE' %}Изменить свойства комплекса{% else %}Изменить работу{% endif %}</a>
-<a href="{% url 'works:catalogue_copy' 'package' work.pk %}">Копировать</a>{% if not work.merged_source %}{% if request.user|may:'works:price_change' %}<a href="{% url 'works:price_change' work.pk %}">Изменить цену с сохранением истории</a>{% endif %}
+<a href="{% url 'works:catalogue_copy' 'package' work.pk %}">{% if work.kind == 'COMPOSITE' %}Копировать в другие комплексные объекты{% else %}Копировать{% endif %}</a>{% if not work.merged_source %}{% if request.user|may:'works:price_change' %}<a href="{% url 'works:price_change' work.pk %}">Изменить цену с сохранением истории</a>{% endif %}
 {% endif %}{% if request.user|may:'works:work_delete' %}<a class="text-danger catalogue-menu-danger" href="{% url 'works:work_delete' work.pk %}">Удалить</a>{% endif %}
 {% endif %}</div>
 </details>{% endif %}

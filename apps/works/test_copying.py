@@ -5,7 +5,7 @@ from django.urls import reverse
 from apps.accounts.models import Role
 from . import test_schedule_import as fixtures
 from .schedule_import import apply_rows
-from .copying import copy_catalogue
+from .copying import copy_catalogue,copy_package_to_objects
 from .models import ComplexObject, ProjectWork, ProjectWorkItem
 
 class CatalogueCopyTests(TestCase):
@@ -45,6 +45,46 @@ class CatalogueCopyTests(TestCase):
         self.assertEqual(work.name,self.work.name)
         self.assertEqual(work.items.count(),3)
         self.assertEqual(work.items.get(name='Подготовка').parent.project_work_id,work.pk)
+
+    def targets(self):
+        from apps.projects.models import Section
+        second_section=Section.objects.create(company=self.company,construction_object=self.obj,name='Другой раздел',code='copy-target')
+        return [
+            ComplexObject.objects.create(company=self.company,construction_object=self.obj,section=self.section,name='УЗА 27'),
+            ComplexObject.objects.create(company=self.company,construction_object=self.obj,section=second_section,name='УЗА 28'),
+        ]
+
+    def test_package_can_be_copied_to_several_complex_objects(self):
+        targets=self.targets()
+        ProjectWorkItem.objects.filter(project_work=self.work,name='Оборудование').update(is_archived=True)
+        clones=copy_package_to_objects(self.user,self.work.pk,self.work.name,[target.pk for target in reversed(targets)])
+        self.assertEqual({clone.complex_object_id for clone in clones},{target.pk for target in targets})
+        self.assertEqual({clone.section_id for clone in clones},{target.section_id for target in targets})
+        self.assertFalse(ProjectWork.objects.filter(complex_object=self.obj_facility).exclude(pk=self.work.pk).exists())
+        for clone in clones:
+            self.assertEqual(clone.unit_price,Decimal(123))
+            self.assertEqual(set(clone.items.values_list('name',flat=True)),{'Кабель','Подготовка'})
+            copied=clone.items.get(name='Кабель')
+            self.assertEqual(clone.items.get(name='Подготовка').parent,copied)
+            self.assertFalse(clone.daily_facts.exists())
+        from apps.audit.models import AuditLog
+        self.assertEqual(AuditLog.objects.filter(comment='Копирование комплексной работы в другой комплексный объект').count(),2)
+
+    def test_copy_form_selects_multiple_targets_and_rolls_back_duplicates(self):
+        targets=self.targets();url=reverse('works:catalogue_copy',args=['package',self.work.pk])
+        page=self.client.get(url)
+        self.assertContains(page,'Комплексные объекты для копирования')
+        self.assertContains(page,targets[0].name);self.assertContains(page,targets[1].name)
+        self.assertFalse(page.context['form'].fields['target_objects'].queryset.filter(pk=self.obj_facility.pk).exists())
+        response=self.client.post(url,{'name':self.work.name,'target_objects':[target.pk for target in targets]})
+        self.assertEqual(response.status_code,302)
+        self.assertEqual(ProjectWork.objects.filter(name=self.work.name,complex_object__in=targets).count(),2)
+
+        third=ComplexObject.objects.create(company=self.company,construction_object=self.obj,section=self.section,name='УЗА 29')
+        before=ProjectWork.objects.count()
+        with self.assertRaises(ValidationError):copy_package_to_objects(self.user,self.work.pk,self.work.name,[targets[0].pk,third.pk])
+        self.assertEqual(ProjectWork.objects.count(),before)
+        self.assertFalse(ProjectWork.objects.filter(complex_object=third,name=self.work.name).exists())
 
     def test_item_copy_keeps_descendants_and_sibling_location(self):
         clone=copy_catalogue(self.user,'item',self.item.pk,'Кабель второй очереди')

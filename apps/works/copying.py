@@ -19,6 +19,21 @@ KINDS={'object':(ComplexObject,'комплексный объект'),'package':
 class CopyForm(forms.Form):
     name=forms.CharField(label='Новое название',max_length=255,widget=forms.TextInput(attrs={'class':'form-control','autofocus':True}))
 
+    def __init__(self,*args,source,user,**kwargs):
+        super().__init__(*args,**kwargs)
+        if isinstance(source,ProjectWork) and source.kind==ProjectWork.Kind.COMPOSITE:
+            targets=scope_queryset(
+                ComplexObject.objects.filter(company=user.company,is_archived=False),user,
+            ).exclude(pk=source.complex_object_id).select_related(
+                'construction_object__project','section',
+            ).order_by('construction_object__name','section__name','name','pk')
+            self.fields['target_objects']=forms.ModelMultipleChoiceField(
+                label='Комплексные объекты для копирования',queryset=targets,
+                required=False,widget=forms.SelectMultiple(attrs={'class':'form-select','size':10}),
+                help_text='Можно выбрать несколько объектов. Если ничего не выбирать, копия будет создана рядом с исходной работой.',
+            )
+            self.fields['target_objects'].label_from_instance=lambda target:f'{target.construction_object} → {target.section.name} → {target.name}'
+
 
 def values(instance,exclude=()):
     omitted={'id','created_at','updated_at','code','excel_aliases','is_archived',*exclude}
@@ -49,14 +64,46 @@ def clone_items(source_items,work,*,root=None,name=None):
     return result,len(copied)
 
 
-def clone_package(source,*,name,complex_object,user):
+def clone_package(source,*,name,complex_object,user,section=None,source_items=None):
     if hasattr(source,'merged_source'):raise ValidationError('Архивный источник объединения не копируется. Выберите действующую работу.')
-    data=values(source,exclude={'complex_object','name','unit_price','status'})
-    clone=ProjectWork(**data,name=name,complex_object=complex_object,unit_price=price_on(source),status='PLANNED')
+    data=values(source,exclude={'section','complex_object','name','unit_price','status'})
+    clone=ProjectWork(**data,name=name,section=section or (complex_object.section if complex_object else source.section),complex_object=complex_object,unit_price=price_on(source),status='PLANNED')
     clone._price_actor=user
     clone.full_clean();clone.save()
-    _,count=clone_items(list(source.items.order_by('sequence','pk')),clone)
+    rows=list(source_items) if source_items is not None else list(source.items.order_by('sequence','pk'))
+    _,count=clone_items(rows,clone)
     return clone,count
+
+
+@transaction.atomic
+def copy_package_to_objects(user,pk,name,target_ids):
+    """Copy one active composite package independently to several objects."""
+    require_roles(user,{'ADMIN'})
+    target_ids=sorted(set(int(value) for value in target_ids))
+    if not target_ids or len(target_ids)>100:raise ValidationError('Выберите от одного до 100 комплексных объектов.')
+    source=get_object_or_404(scope_queryset(ProjectWork.objects.select_related('section','complex_object'),user),pk=pk)
+    if source.kind!=ProjectWork.Kind.COMPOSITE:raise ValidationError('В другие комплексные объекты копируется только комплексная работа.')
+    if source.is_archived or source.is_legacy_structure or hasattr(source,'merged_source'):
+        raise ValidationError('Архивная редакция не копируется. Выберите действующую комплексную работу.')
+    targets=list(scope_queryset(ComplexObject.objects.filter(is_archived=False),user).filter(pk__in=target_ids).select_related('section__construction_object').order_by('pk'))
+    if len(targets)!=len(target_ids):raise ValidationError('Некоторые комплексные объекты недоступны или находятся в архиве.')
+    if source.complex_object_id in target_ids:raise ValidationError('Для исходного комплексного объекта используйте обычную копию без выбора объектов.')
+    object_ids=sorted({source.section.construction_object_id,*[target.construction_object_id for target in targets]})
+    list(ConstructionObject.objects.select_for_update().filter(company=user.company,pk__in=object_ids).order_by('pk'))
+    source=get_object_or_404(scope_queryset(ProjectWork.objects.select_for_update().select_related('section','complex_object'),user),pk=pk)
+    targets=list(scope_queryset(ComplexObject.objects.select_for_update().filter(is_archived=False),user).filter(pk__in=target_ids).select_related('section__construction_object').order_by('pk'))
+    if source.is_archived or source.is_legacy_structure or len(targets)!=len(target_ids):raise ValidationError('Источник или один из целевых объектов уже недоступен. Обновите страницу.')
+    from .planning_access import allowed_item_ids
+    allowed=allowed_item_ids(source,user)
+    source_items=list(source.items.filter(pk__in=allowed).order_by('sequence','pk'))
+    clones=[]
+    for target in targets:
+        try:unique_name(ProjectWork.objects.filter(company=user.company,section=target.section,complex_object=target),name)
+        except ValidationError:raise ValidationError({'name':f'В комплексном объекте «{target.name}» работа с таким названием уже существует.'})
+        clone,count=clone_package(source,name=name,complex_object=target,section=target.section,user=user,source_items=source_items)
+        AuditLog.objects.create(user=user,action='CREATE',entity_type=clone._meta.label,entity_id=str(clone.pk),new_value={'copied_from':source.pk,'kind':'package','name':name,'copied_items':count,'target_complex_object':target.pk},comment='Копирование комплексной работы в другой комплексный объект')
+        clones.append(clone)
+    return clones
 
 
 @transaction.atomic
@@ -102,15 +149,23 @@ def copy_view(request,kind,pk):
     require_roles(request.user,{'ADMIN'})
     if kind not in KINDS:raise Http404
     source=get_object_or_404(scope_queryset(KINDS[kind][0].objects.all(),request.user),pk=pk)
-    form=CopyForm(request.POST or None,initial={'name':(source.name[:247]+' — копия')})
+    cross_object_copy=isinstance(source,ProjectWork) and source.kind==ProjectWork.Kind.COMPOSITE
+    initial_name=source.name if cross_object_copy else source.name[:247]+' — копия'
+    form=CopyForm(request.POST or None,source=source,user=request.user,initial={'name':initial_name})
     if request.method=='POST' and form.is_valid():
         try:
-            clone=copy_catalogue(request.user,kind,pk,form.cleaned_data['name'])
-            messages.success(request,'Копия создана: '+clone.name)
+            targets=form.cleaned_data.get('target_objects')
+            if targets:
+                clones=copy_package_to_objects(request.user,pk,form.cleaned_data['name'],[target.pk for target in targets])
+                messages.success(request,f'Создано копий комплексной работы: {len(clones)}.')
+            else:
+                clone=copy_catalogue(request.user,kind,pk,form.cleaned_data['name'])
+                messages.success(request,'Копия создана: '+clone.name)
             return redirect('works:work_list')
         except ValidationError as exc:
             if hasattr(exc,'message_dict'):
                 for field,errors in exc.message_dict.items():
                     for error in errors:form.add_error('name' if field=='name' else None,error)
             else:form.add_error(None,exc)
-    return render(request,'works/copy.html',{'form':form,'source':source,'kind':kind,'kind_label':KINDS[kind][1]})
+    return render(request,'works/copy.html',{'form':form,'source':source,'kind':kind,'kind_label':KINDS[kind][1],
+        'cross_object_copy':cross_object_copy})
