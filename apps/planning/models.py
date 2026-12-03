@@ -1236,6 +1236,11 @@ class WorkCarryover(BaseCompanyModel):
 
 class DailySchedule(BaseCompanyModel):
     name = models.CharField('Название варианта', max_length=150, blank=True)
+    is_archived = models.BooleanField('В архиве списка', default=False, db_index=True)
+    archived_at = models.DateTimeField('Дата архивирования', null=True, blank=True)
+    archived_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='archived_daily_schedules', verbose_name='Архивировал')
+    archive_original_status = models.CharField('Статус до архивирования', max_length=12, blank=True)
     replaces = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='rebased_schedules')
     locked_before = models.DateField(null=True, blank=True)
     approval_round = models.PositiveIntegerField(default=0)

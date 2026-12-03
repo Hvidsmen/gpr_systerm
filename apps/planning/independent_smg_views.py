@@ -47,12 +47,18 @@ class SMGList(View):
         objects = scope_queryset(ConstructionObject.objects.all(),request.user)
         schedules = scope_queryset(DailySchedule.objects.all(),request.user).select_related('construction_object__parent','source__construction_object').defer('source__snapshot').order_by('-month','construction_object__name','-revision')
         obj=request.GET.get('object','');month=request.GET.get('month','');status=request.GET.get('status','')
+        archive=request.GET.get('archive','active')
+        if archive=='archived':schedules=schedules.filter(is_archived=True)
+        elif archive=='all':pass
+        else:archive='active';schedules=schedules.filter(is_archived=False)
         if obj.isdigit():schedules=schedules.filter(construction_object_id=obj)
         if month:
             try:schedules=schedules.filter(month=date.fromisoformat(month+'-01'))
             except ValueError:messages.error(request,'Проверьте месяц фильтра.')
         if status in dict(DailySchedule._meta.get_field('status').choices):schedules=schedules.filter(status=status)
-        return render(request,'planning/independent_smg_list.html',{'schedules':schedules,'objects':objects,'selected_object':obj,'selected_month':month,'selected_status':status,'statuses':DailySchedule._meta.get_field('status').choices})
+        return render(request,'planning/independent_smg_list.html',{'schedules':schedules,'objects':objects,
+            'selected_object':obj,'selected_month':month,'selected_status':status,
+            'statuses':DailySchedule._meta.get_field('status').choices,'selected_archive':archive})
 
 
 class SMGCreate(View):
