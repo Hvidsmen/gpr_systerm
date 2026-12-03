@@ -48,6 +48,8 @@ class IndependentSMGTests(TestCase):
         schedule=DailySchedule.objects.get(construction_object=self.obj)
         self.assertRedirects(response,reverse('planning:daily_schedule_detail',args=[schedule.pk]))
         self.assertIsNone(schedule.source_id)
+        from .plan_names import smg_name
+        self.assertEqual(schedule.name,smg_name(self.obj,JAN,schedule.revision))
         response=self.client.get(response.url)
         self.assertContains(response,'ГПР для сравнения не выбран')
         self.add(schedule)

@@ -9,7 +9,12 @@ from apps.works.planning_access import planning_works,validate_plan_addition
 
 
 class WorkspaceForm(CompanyFormMixin, forms.Form):
-    name = forms.CharField(label="Название плана", max_length=255)
+    name = forms.CharField(
+        label="Название плана",
+        max_length=255,
+        required=False,
+        help_text="Заполняется автоматически после выбора объекта и периода. Название можно изменить.",
+    )
     construction_object = forms.ModelChoiceField(
         queryset=ConstructionObject.objects.all(), label="Строительный объект"
     )

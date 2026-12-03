@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Max
 from django.http import Http404
 from django.shortcuts import get_object_or_404, render, redirect
 from django.urls import reverse
@@ -176,11 +177,25 @@ class WorkspaceList(CompanyScopedMixin, ListView):
 
 
 class WorkspaceCreate(View):
+    @staticmethod
+    def context(form):
+        object_ids = form.fields['construction_object'].queryset.values_list('pk', flat=True)
+        versions = GlobalPlanVersion.objects.filter(
+            construction_object_id__in=object_ids
+        ).values('construction_object_id').annotate(value=Max('version_number'))
+        return {
+            'form': form,
+            'gpr_next_versions': {
+                str(row['construction_object_id']): row['value'] + 1 for row in versions
+            },
+        }
+
     def get(self, request):
+        form = WorkspaceForm(user=request.user)
         return render(
             request,
             "planning/workspace_create.html",
-            {"form": WorkspaceForm(user=request.user)},
+            self.context(form),
         )
 
     def post(self, request):
@@ -200,7 +215,7 @@ class WorkspaceCreate(View):
                 )
             except ValidationError as exc:
                 form.add_error(None, "; ".join(exc.messages))
-        return render(request, "planning/workspace_create.html", {"form": form})
+        return render(request, "planning/workspace_create.html", self.context(form))
 
 
 class WorkspaceDetail(View):

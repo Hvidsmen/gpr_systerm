@@ -2,6 +2,7 @@ from datetime import date
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db.models import Max
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 from core.permissions import READ_ROLES, PLAN_ROLES, RMM_SERVICE, require_roles, scope_queryset
@@ -13,7 +14,10 @@ from . import independent_smg as service
 class SMGForm(forms.Form):
     construction_object = forms.ModelChoiceField(label='Объект',queryset=ConstructionObject.objects.none())
     month = forms.DateField(label='Месяц',widget=forms.DateInput(attrs={'type':'month'},format='%Y-%m'),input_formats=['%Y-%m','%Y-%m-%d'])
-    name = forms.CharField(label='Название варианта (необязательно)',max_length=150,required=False)
+    name = forms.CharField(
+        label='Название варианта', max_length=150, required=False,
+        help_text='Заполняется автоматически после выбора объекта и месяца. Название можно изменить.',
+    )
     source = forms.ModelChoiceField(label='ГПР для сравнения (необязательно)',queryset=GlobalPlanVersion.objects.none(),required=False)
     copy_from_gpr = forms.BooleanField(label='Добавить данные из ГПР (для субобъекта — только состав работ)',required=False)
 
@@ -62,6 +66,20 @@ class SMGList(View):
 
 
 class SMGCreate(View):
+    @staticmethod
+    def context(form):
+        object_ids = form.fields['construction_object'].queryset.values_list('pk', flat=True)
+        revisions = DailySchedule.objects.filter(
+            construction_object_id__in=object_ids
+        ).values('construction_object_id', 'month').annotate(value=Max('revision'))
+        return {
+            'form': form,
+            'smg_next_revisions': {
+                f"{row['construction_object_id']}:{row['month']:%Y-%m}": row['value'] + 1
+                for row in revisions
+            },
+        }
+
     def display(self,request,bound=False):
         require_roles(request.user,PLAN_ROLES)
         from django.utils import timezone
@@ -71,7 +89,7 @@ class SMGCreate(View):
                 schedule=service.create(request.user,form.cleaned_data['construction_object'],form.cleaned_data['month'],form.cleaned_data['source'],form.cleaned_data['copy_from_gpr'],name=form.cleaned_data['name'])
                 return redirect('planning:daily_schedule_detail',pk=schedule.pk)
             except ValidationError as exc:form.add_error(None,exc)
-        return render(request,'planning/independent_smg_create.html',{'form':form})
+        return render(request,'planning/independent_smg_create.html',self.context(form))
     def get(self,request):return self.display(request)
     def post(self,request):return self.display(request,True)
 

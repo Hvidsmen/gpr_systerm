@@ -645,6 +645,39 @@ class WorkspaceTests(TestCase):
         self.assertEqual(version.planning_month, FEB)
         self.assertEqual(self.client.get(response.url).status_code, 200)
 
+    def test_blank_gpr_name_uses_object_period_and_actual_version_number(self):
+        from .plan_names import gpr_name
+
+        end = date(2026, 3, 31)
+        self.client.force_login(self.planner)
+        response = self.client.post(
+            reverse("planning:workspace_create"),
+            {
+                "name": "",
+                "construction_object": self.obj.pk,
+                "start_date": JAN,
+                "end_date": end,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        first = PlanningWorkspace.objects.get()
+        second = WorkspaceService.create(self.planner, self.obj, "   ", JAN, end)
+        self.assertEqual(
+            first.name,
+            gpr_name(self.obj, JAN, end, first.baseline_version.version_number),
+        )
+        self.assertEqual(
+            second.name,
+            gpr_name(self.obj, JAN, end, second.baseline_version.version_number),
+        )
+        self.assertEqual(
+            second.baseline_version.version_number,
+            first.baseline_version.version_number + 1,
+        )
+        page = self.client.get(reverse("planning:workspace_create"))
+        self.assertContains(page, "Заполняется автоматически")
+        self.assertContains(page, "gpr-next-versions")
+
     def test_current_work_plan_and_resource_fact_entry_use_approved_workspace(self):
         from apps.works.progress import WorkProgressService
 

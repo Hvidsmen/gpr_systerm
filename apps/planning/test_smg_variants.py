@@ -54,6 +54,17 @@ class SMGVariantTests(TestCase):
         self.assertContains(page, 'Сравнить')
         self.assertContains(page, 'Копировать вариант')
 
+    def test_blank_variant_names_use_object_month_and_revision(self):
+        from .plan_names import smg_name
+
+        first = service.create(self.planner, self.obj, self.month, name='')
+        second = service.create(self.planner, self.obj, self.month, name='   ')
+        self.assertEqual(first.name, smg_name(self.obj, self.month, 1))
+        self.assertEqual(second.name, smg_name(self.obj, self.month, 2))
+        page = self.client.get(reverse('planning:smg_create'))
+        self.assertContains(page, 'Заполняется автоматически')
+        self.assertContains(page, 'smg-next-revisions')
+
     def test_copy_is_an_unreviewed_independent_draft(self):
         first = self.new('Проработка'); original = self.add(first, 7)
         first.locked_before = self.month + timedelta(days=2); first.save()

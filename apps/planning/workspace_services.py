@@ -868,10 +868,21 @@ class WorkspaceService:
     @transaction.atomic
     def create(user, obj, name, start, end):
         from core.permissions import require_planning_object
+        from .plan_names import gpr_name
         require_planning_object(user, obj.pk)
         require_roles(user, PLAN_ROLES)
         if user.company_id != obj.company_id:
             raise PermissionDenied("Объект другой компании.")
+        obj = ConstructionObject.objects.select_for_update().get(pk=obj.pk, company=user.company)
+        next_number = (
+            GlobalPlanVersion.objects.filter(construction_object=obj).aggregate(
+                n=Max("version_number")
+            )["n"]
+            or 0
+        ) + 1
+        name = (name or "").strip()
+        if not name:
+            name = gpr_name(obj, start, end, next_number)
         workspace = PlanningWorkspace(
             company=user.company,
             construction_object=obj,

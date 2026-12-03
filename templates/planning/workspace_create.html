@@ -3,4 +3,41 @@
 <h1>Новый чистый план на период</h1>
 <p>Задайте объект и период. Работы и ресурсы вводятся по месяцам; планы по дням формируются по календарям и профилям нагрузки. Ранее созданные планы автоматически не копируются.</p>
 <form method="post">{% csrf_token %}{% include 'forms/fields.html' with form=form %}<button class="btn btn-primary">Создать рабочее пространство</button></form>
+{{ gpr_next_versions|json_script:"gpr-next-versions" }}
+<script>
+(() => {
+  const name = document.getElementById('id_name');
+  const object = document.getElementById('id_construction_object');
+  const start = document.getElementById('id_start_date');
+  const end = document.getElementById('id_end_date');
+  const versions = JSON.parse(document.getElementById('gpr-next-versions').textContent);
+  if (!name || !object || !start || !end) return;
+  let generated = '';
+  let manuallyEdited = Boolean(name.value.trim());
+  const month = value => {
+    const parts = value.split('-');
+    return parts.length >= 2 ? `${parts[1]}.${parts[0]}` : '';
+  };
+  const refresh = () => {
+    if (manuallyEdited) return;
+    const option = object.options[object.selectedIndex];
+    const startMonth = month(start.value);
+    const endMonth = month(end.value);
+    if (!object.value || !option || !startMonth || !endMonth) return;
+    const prefix = 'ГПР · ';
+    const suffix = ` · ${startMonth}–${endMonth} · версия №${versions[object.value] || 1}`;
+    const available = Math.max(1, 255 - prefix.length - suffix.length);
+    let objectName = option.text.trim().replace(/\s+/g, ' ');
+    if (objectName.length > available) objectName = `${objectName.slice(0, Math.max(1, available - 1)).trim()}…`;
+    generated = `${prefix}${objectName}${suffix}`;
+    name.value = generated;
+  };
+  name.addEventListener('input', () => {
+    manuallyEdited = Boolean(name.value) && name.value !== generated;
+    if (!manuallyEdited) refresh();
+  });
+  [object, start, end].forEach(field => field.addEventListener('change', refresh));
+  refresh();
+})();
+</script>
 {% endblock %}

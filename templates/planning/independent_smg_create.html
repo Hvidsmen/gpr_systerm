@@ -1,3 +1,37 @@
 {% extends 'base.html' %}{% block content %}{% include 'planning/planning_tabs.html' with smg_tab=True %}
 <div class="my-3"><a href="{% url 'planning:daily_schedule_list' %}">← Все СМГ</a><h1 class="h3 mt-3">Новый СМГ</h1><p>Для одного объекта и месяца можно создать несколько независимых вариантов с разными названиями. Утверждённый действующий вариант будет один: новый нельзя утвердить, пока прежний не отменён явно. Выберите объект и месяц. Затем добавьте работы и ресурсы, заполните дни и настройте их связи.</p></div>
-<div class="row g-3"><div class="col-lg-7"><form method="post" class="card p-3">{% csrf_token %}{% include 'forms/fields.html' %}<div class="d-flex gap-2 mt-3"><button class="btn btn-primary">Создать СМГ</button><a class="btn btn-outline-secondary" href="{% url 'planning:daily_schedule_list' %}">Отмена</a></div></form></div><aside class="col-lg-5"><div class="card p-3"><h2 class="h5">Как начать</h2><p>ГПР можно выбрать сейчас или связать позже. Без копирования СМГ создаётся пустым.</p><p>Из ГПР самого объекта можно скопировать месячный план. Из общего ГПР родителя добавляется только состав работ с нулевыми объёмами: каждый субобъект планирует свой вклад.</p><p class="mb-0">Техника добавляется по плановым позициям, как в ГПР. Численность и количество общие для всех выбранных работ; ГСМ относится к объекту.</p></div></aside></div>{% endblock %}
+<div class="row g-3"><div class="col-lg-7"><form method="post" class="card p-3">{% csrf_token %}{% include 'forms/fields.html' %}<div class="d-flex gap-2 mt-3"><button class="btn btn-primary">Создать СМГ</button><a class="btn btn-outline-secondary" href="{% url 'planning:daily_schedule_list' %}">Отмена</a></div></form></div><aside class="col-lg-5"><div class="card p-3"><h2 class="h5">Как начать</h2><p>ГПР можно выбрать сейчас или связать позже. Без копирования СМГ создаётся пустым.</p><p>Из ГПР самого объекта можно скопировать месячный план. Из общего ГПР родителя добавляется только состав работ с нулевыми объёмами: каждый субобъект планирует свой вклад.</p><p class="mb-0">Техника добавляется по плановым позициям, как в ГПР. Численность и количество общие для всех выбранных работ; ГСМ относится к объекту.</p></div></aside></div>
+{{ smg_next_revisions|json_script:"smg-next-revisions" }}
+<script>
+(() => {
+  const name = document.getElementById('id_name');
+  const object = document.getElementById('id_construction_object');
+  const monthInput = document.getElementById('id_month');
+  const revisions = JSON.parse(document.getElementById('smg-next-revisions').textContent);
+  if (!name || !object || !monthInput) return;
+  let generated = '';
+  let manuallyEdited = Boolean(name.value.trim());
+  const refresh = () => {
+    if (manuallyEdited) return;
+    const option = object.options[object.selectedIndex];
+    const parts = monthInput.value.split('-');
+    if (!object.value || !option || parts.length < 2) return;
+    const period = `${parts[1]}.${parts[0]}`;
+    const revision = revisions[`${object.value}:${parts[0]}-${parts[1]}`] || 1;
+    const prefix = 'СМГ · ';
+    const suffix = ` · ${period} · версия №${revision}`;
+    const available = Math.max(1, 150 - prefix.length - suffix.length);
+    let objectName = option.text.trim().replace(/\s+/g, ' ');
+    if (objectName.length > available) objectName = `${objectName.slice(0, Math.max(1, available - 1)).trim()}…`;
+    generated = `${prefix}${objectName}${suffix}`;
+    name.value = generated;
+  };
+  name.addEventListener('input', () => {
+    manuallyEdited = Boolean(name.value) && name.value !== generated;
+    if (!manuallyEdited) refresh();
+  });
+  [object, monthInput].forEach(field => field.addEventListener('change', refresh));
+  refresh();
+})();
+</script>
+{% endblock %}

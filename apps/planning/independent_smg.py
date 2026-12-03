@@ -7,6 +7,7 @@ from core.permissions import PLAN_ROLES, require_roles, require_planning_object
 from apps.projects.models import ConstructionObject
 from .models import DailySchedule, DailyScheduleEntry, GlobalPlanVersion
 from . import daily_schedule as service
+from .plan_names import smg_name
 
 
 def audit(user, schedule, action, details):
@@ -28,8 +29,10 @@ def create(user, obj, month, source=None, copy_from_gpr=False, *, name=''):
     if month.day != 1: raise ValidationError('Выберите первый день месяца.')
     if copy_from_gpr and not source: raise ValidationError('Для копирования выберите утвержденный ГПР.')
     revision = (DailySchedule.objects.filter(construction_object=obj, month=month).aggregate(n=Max('revision'))['n'] or 0) + 1
-    if len(name.strip())>150:raise ValidationError('Название варианта должно быть не длиннее 150 символов.')
-    schedule = DailySchedule.objects.create(company=user.company, construction_object=obj, month=month, revision=revision, created_by=user,name=name.strip())
+    name = (name or '').strip()
+    if not name:name = smg_name(obj, month, revision)
+    if len(name)>150:raise ValidationError('Название варианта должно быть не длиннее 150 символов.')
+    schedule = DailySchedule.objects.create(company=user.company, construction_object=obj, month=month, revision=revision, created_by=user,name=name)
     if source:
         schedule = reference(user, schedule, source)
         if copy_from_gpr:
