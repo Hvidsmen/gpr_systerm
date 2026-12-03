@@ -1,4 +1,4 @@
-from core.permissions import role_code, DISPATCHER_ROLES,RECRUITMENT_ROLES
+from core.permissions import role_code, role_codes, DISPATCHER_ROLES,RECRUITMENT_ROLES
 
 
 def staging_portal(request):
@@ -8,7 +8,7 @@ def staging_portal(request):
     if (not url or getattr(settings, 'STAGING_MODE', False) or
             getattr(settings, 'TRAINING_MODE', False) or getattr(request, 'acting_admin', None) or
             not user.is_authenticated or not user.is_active or not user.company_id or
-            user.archived_at is not None or role_code(user) != 'ADMIN'):
+            user.archived_at is not None or 'ADMIN' not in role_codes(user)):
         return {}
     return {'staging_portal_url': url}
 
@@ -16,23 +16,24 @@ def staging_portal(request):
 def planning_tasks(request):
     user=request.user
     if not user.is_authenticated or not user.company_id:return {}
-    role=role_code(user);result={'catalogue_menu_hidden':role in DISPATCHER_ROLES | {'COMMANDANT'} | RECRUITMENT_ROLES,
-        'full_view_read_only':role=='CEO'}
+    role=role_code(user);codes=role_codes(user);restricted=DISPATCHER_ROLES | {'COMMANDANT'} | RECRUITMENT_ROLES
+    result={'catalogue_menu_hidden':bool(codes) and codes.issubset(restricted),
+        'full_view_read_only':codes == {'CEO'}}
     from .permissions import ROLES, CATALOG_MANAGER_ROLES
-    if role in CATALOG_MANAGER_ROLES | {'ADMIN','PLANNER','MANAGER','CEO'}:
+    if not codes.isdisjoint(CATALOG_MANAGER_ROLES | {'ADMIN','PLANNER','MANAGER','CEO'}):
         from apps.resources.catalogue_review_views import queue_for
         result['catalogue_review_access'] = True
         result['catalogue_review_count'] = queue_for(user).filter(status='PENDING').count()
-    if role in CATALOG_MANAGER_ROLES:
+    if not codes.isdisjoint(CATALOG_MANAGER_ROLES):
         from apps.planning.task_services import visible,filter_scope
         result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user) in {'ADMIN','CEO'} else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
-    if role in ROLES - CATALOG_MANAGER_ROLES - RECRUITMENT_ROLES:
+    if not codes.isdisjoint(ROLES - CATALOG_MANAGER_ROLES - RECRUITMENT_ROLES):
         from apps.planning.task_services import generate_daily,visible,filter_scope
         generate_daily(user)
         result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user) in {'ADMIN','CEO'} else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
-    if role in {'ADMIN','PLANNER','ESTIMATOR','CEO'}:
+    if not codes.isdisjoint({'ADMIN','PLANNER','ESTIMATOR','CEO'}):
         from apps.planning.models import EstimateReviewTask
         reviews=EstimateReviewTask.objects.filter(company_id=user.company_id,status='OPEN')
-        if role=='ESTIMATOR':reviews=reviews.filter(assigned_to=user)
+        if codes == {'ESTIMATOR'}:reviews=reviews.filter(assigned_to=user)
         result.update(estimate_review_access=True,estimate_reviews_due=reviews.count())
     return result

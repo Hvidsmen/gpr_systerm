@@ -32,6 +32,7 @@ def sanitize_database(encoded, owner_id=None, company_id=None):
             User.objects.filter(pk=pk).update(password=existing_hash)
         User.objects.filter(pk=owner.pk).update(password=encoded, role=Role.objects.get(code='ADMIN'),
             is_active=True, auth_source='LOCAL', access_group=None, access_group_from_ad=False)
+        User.access_groups.through.objects.filter(user_id__in=admin_ids).delete()
         Session.objects.all().delete()
         TrainingTicketUse.objects.all().delete()
         OneCConnection.objects.all().delete()

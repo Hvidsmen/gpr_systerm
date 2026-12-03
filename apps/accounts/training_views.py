@@ -149,6 +149,7 @@ def consume(request):
         with transaction.atomic():
             TrainingTicketUse.objects.create(nonce=nonce)
             User.objects.filter(pk=user.pk).update(role=Role.objects.get(code='ADMIN'), is_staff=False, is_superuser=False, access_group=None, access_group_from_ad=False)
+            User.access_groups.through.objects.filter(user_id=user.pk).delete()
         user.refresh_from_db()
         login(request, user, backend='django.contrib.auth.backends.ModelBackend')
     except (signing.BadSignature, KeyError, ValueError, TypeError, User.DoesNotExist, IntegrityError):

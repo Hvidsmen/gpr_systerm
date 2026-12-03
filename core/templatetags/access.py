@@ -19,6 +19,19 @@ def may(user, route):
 
 
 @register.filter
+def has_role(user, code):
+    from core.permissions import role_codes
+    return code in role_codes(user)
+
+
+@register.filter
+def only_roles(user, csv_codes):
+    from core.permissions import role_codes
+    codes = role_codes(user)
+    return bool(codes) and codes.issubset({code.strip() for code in csv_codes.split(',') if code.strip()})
+
+
+@register.filter
 def can_delete_workspace(workspace, user):
     from apps.planning.deletion import workspace_reason
     if not workspace or not may(user, 'planning:workspace_delete'):

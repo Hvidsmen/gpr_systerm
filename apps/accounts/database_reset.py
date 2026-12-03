@@ -12,6 +12,7 @@ ACCOUNT_TABLES = (
     'accounts_role', 'accounts_accessgroup', 'accounts_user', 'accounts_approvalassignment',
     'accounts_approvalassignmentchange', 'accounts_approvalobserver', 'accounts_approvalnotice',
     'auth_group_permissions', 'accounts_user_groups', 'accounts_user_user_permissions',
+    'accounts_user_access_groups',
 )
 OBJECT_TABLES = ('projects_project', 'projects_constructionobject',
                  'accounts_accessgroup_assigned_objects', 'accounts_accessgroup_assigned_camps', 'accounts_user_assigned_objects',

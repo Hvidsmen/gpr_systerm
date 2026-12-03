@@ -72,7 +72,7 @@ class UserListView(CompanyScopedMixin, ListView):
     def get_queryset(self):
         from django.db.models import Q
         from .forms import UserFilterForm
-        queryset = super().get_queryset().select_related('company', 'role', 'access_group__role')
+        queryset = super().get_queryset().select_related('company', 'role', 'access_group__role').prefetch_related('access_groups__role')
         self.filter_form = UserFilterForm(self.request.GET, company=self.request.user.company)
         self.archive_mode = self.request.GET.get('archive') == 'yes'
         queryset = queryset.filter(archived_at__isnull=not self.archive_mode)
@@ -82,13 +82,16 @@ class UserListView(CompanyScopedMixin, ListView):
         data = self.filter_form.cleaned_data
         for token in data['q'].split():
             queryset = queryset.filter(Q(username__icontains=token) | Q(ldap_login__icontains=token) | Q(first_name__icontains=token) | Q(last_name__icontains=token) | Q(email__icontains=token) | Q(position__icontains=token))
-        for field in ['role', 'access_group', 'auth_source']:
-            if data.get(field):
-                queryset = queryset.filter(**{field: data[field]})
+        if data.get('role'):
+            queryset = queryset.filter(Q(role=data['role']) | Q(access_groups__role=data['role'])).distinct()
+        if data.get('access_group'):
+            queryset = queryset.filter(Q(access_groups=data['access_group']) | Q(access_group=data['access_group'])).distinct()
+        if data.get('auth_source'):
+            queryset = queryset.filter(auth_source=data['auth_source'])
         if data['active']:
             queryset = queryset.filter(is_active=data['active'] == 'yes')
         if data['unassigned']:
-            queryset = queryset.filter(role__isnull=True, is_superuser=False)
+            queryset = queryset.filter(role__isnull=True, access_groups__isnull=True, is_superuser=False)
         from django.db.models import OuterRef,Subquery,UUIDField
         from .invitation_models import UserInvitation
         invitations=UserInvitation.objects.filter(recipient_id=OuterRef('pk')).order_by('-created_at','-pk')
@@ -104,8 +107,14 @@ class UserListView(CompanyScopedMixin, ListView):
         groups={}
         if mode=='tree':
             for user in context['users']:
-                group=groups.setdefault(user.access_group_id,{'group':user.access_group,'users':[]})
-                group['users'].append(user)
+                memberships=list(user.access_groups.all())
+                if not memberships and user.access_group_id:
+                    memberships=[user.access_group]
+                if not memberships:
+                    memberships=[None]
+                for membership in memberships:
+                    group=groups.setdefault(membership.pk if membership else None,{'group':membership,'users':[]})
+                    group['users'].append(user)
         context['user_groups']=sorted(groups.values(),key=lambda row:(row['group'] is None,row['group'].name.casefold() if row['group'] else ''))
         context['view_mode']=mode
         context['matched_count']=context['paginator'].count if context.get('paginator') else len(context['users'])

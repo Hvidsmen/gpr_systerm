@@ -78,9 +78,20 @@ class UserLoginForm(AuthenticationForm):
 class CompanyUserAccessForm(forms.ModelForm):
     class Meta:
         model = User
-        fields = ('first_name', 'last_name', 'email', 'phone', 'position', 'access_group', 'role', 'assigned_objects', 'production_additional_objects', 'is_active')
+        fields = ('first_name', 'last_name', 'email', 'phone', 'position', 'access_groups', 'role', 'assigned_objects', 'production_additional_objects', 'is_active')
 
     def __init__(self, *args, company, **kwargs):
+        source = args[0] if args else kwargs.get('data')
+        if source is not None and 'access_group' in source and 'access_groups' not in source:
+            data = source.copy()
+            if hasattr(data, 'setlist'):
+                data.setlist('access_groups', data.getlist('access_group'))
+            else:
+                data['access_groups'] = [data.get('access_group')]
+            if args:
+                args = (data, *args[1:])
+            else:
+                kwargs['data'] = data
         super().__init__(*args, **kwargs)
         from core.permissions import ASSIGNABLE_ROLES
         from apps.projects.models import ConstructionObject
@@ -88,8 +99,8 @@ class CompanyUserAccessForm(forms.ModelForm):
         if self.instance.archived_at:
             self.fields['is_active'].disabled = True
             self.fields['is_active'].help_text = 'Пользователь в архиве. Сначала восстановите его из архива.'
-        self.fields['access_group'].queryset = self.fields['access_group'].queryset.filter(company=company)
-        self.fields['access_group'].help_text = 'Роль и объекты наследуются от группы. Для индивидуальной настройки оставьте пустым.'
+        self.fields['access_groups'].queryset = self.fields['access_groups'].queryset.filter(company=company)
+        self.fields['access_groups'].help_text = 'Можно выбрать несколько групп. Роли и объекты будут объединены.'
         self.fields['role'].required = False
         self.fields['role'].queryset = self.fields['role'].queryset.filter(code__in=ASSIGNABLE_ROLES)
         self.fields['assigned_objects'].queryset = ConstructionObject.objects.filter(company=company)
@@ -105,16 +116,23 @@ class CompanyUserAccessForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         self.instance.access_group_from_ad = False
-        group = data.get('access_group')
-        if group:
+        groups = data.get('access_groups')
+        if groups and groups.exists():
             if self.instance.is_superuser or self.instance.is_staff or (self.instance.role_id and self.instance.role.code == 'ADMIN'):
-                self.add_error('access_group', 'Администратор управляется индивидуально.')
-            data['role'] = group.role
-            data['assigned_objects'] = group.assigned_objects.all()
-            data['production_additional_objects'] = group.production_additional_objects.all()
+                self.add_error('access_groups', 'Администратор управляется индивидуально.')
+            ordered = groups.order_by('pk')
+            primary = ordered.first()
+            data['role'] = primary.role
+            self.instance.access_group = primary
+            from apps.projects.models import ConstructionObject
+            data['assigned_objects'] = ConstructionObject.objects.filter(accessgroup__in=groups).distinct()
+            data['production_additional_objects'] = ConstructionObject.objects.filter(production_view_groups__in=groups).distinct()
             self.instance.access_group_from_ad = False
         elif not data.get('role'):
             self.add_error('role', 'Выберите роль или группу доступа.')
+        else:
+            self.instance.access_group = None
+            self.instance._preserve_individual_access = True
         if self.instance.archived_at and data.get('role') and data['role'].code == 'ADMIN':
             self.add_error('role', 'Сначала восстановите пользователя из архива, затем назначайте права администратора.')
         return data

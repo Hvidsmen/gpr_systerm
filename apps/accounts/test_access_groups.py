@@ -53,11 +53,12 @@ class AccessGroupTests(TestCase):
         user=DirectoryBackend().authenticate(request,username='member',password='test')
         self.assertIsNone(user.role_id);self.assertIsNone(user.access_group_id)
 
-    def test_conflicts_and_company_switch_refused(self):
+    def test_multiple_ad_groups_and_company_switch(self):
         second=AccessGroup.objects.create(name='Other',company=self.company,role=self.role,ad_group_dn='CN=Other,DC=example,DC=org')
-        with self.assertRaises(PermissionDenied):map_directory_group(self.user,{'group_dns':[self.group.ad_group_dn,second.ad_group_dn]})
-        self.user.company=self.other;self.user.save()
-        with self.assertRaises(PermissionDenied):map_directory_group(self.user,{'group_dns':[self.group.ad_group_dn]})
+        map_directory_group(self.user,{'group_dns':[self.group.ad_group_dn,second.ad_group_dn]})
+        self.assertSetEqual(set(self.user.access_groups.all()),{self.group,second})
+        foreign_user=User.objects.create_user(username='other-company',company=self.other)
+        with self.assertRaises(PermissionDenied):map_directory_group(foreign_user,{'group_dns':[self.group.ad_group_dn]})
 
     def test_objects_inherit_and_refresh_for_all_members(self):
         from apps.projects.models import Project, ConstructionObject

@@ -54,7 +54,7 @@ def reset_request_method(token):
 def has_full_view_access(user, method=None):
     """The CEO may inspect every company section, but never gains write rights."""
     active_method = method or _request_method.get()
-    return role_code(user) == FULL_VIEW_ROLE and active_method in SAFE_VIEW_METHODS
+    return FULL_VIEW_ROLE in role_codes(user) and active_method in SAFE_VIEW_METHODS
 
 
 def catalogue_read_roles(model_label):
@@ -72,17 +72,41 @@ def role_code(user):
     return user.role.code if user.role_id else None
 
 
+def role_codes(user):
+    """All effective roles, including roles inherited from every access group."""
+    if not getattr(user, 'is_authenticated', False):
+        return set()
+    cached = getattr(user, '_effective_role_codes', None)
+    if cached is not None:
+        return set(cached)
+    if user.is_superuser:
+        return {'ADMIN'}
+    codes = {user.role.code} if user.role_id else set()
+    if user.pk:
+        cached = getattr(getattr(user, '_prefetched_objects_cache', {}), 'get', lambda *_: None)('access_groups')
+        if cached is not None:
+            codes.update(group.role.code for group in cached)
+        else:
+            codes.update(user.access_groups.values_list('role__code', flat=True))
+    user._effective_role_codes = frozenset(codes)
+    return codes
+
+
+def has_role(user, code):
+    return code in role_codes(user)
+
+
 def require_roles(user, roles):
     if (not user.is_authenticated or not user.company_id or
-            role_code(user) not in roles and not has_full_view_access(user)):
+            role_codes(user).isdisjoint(roles) and not has_full_view_access(user)):
         raise PermissionDenied('Роль пользователя не разрешает это действие.')
 
 
 def approval_role(user):
-    if role_code(user) == 'ADMIN':
+    codes = role_codes(user)
+    if 'ADMIN' in codes:
         return 'ADMIN'
-    code = user.role.code if user.role_id else None
-    return code if code in GLOBAL_APPROVAL_ROLES else role_code(user)
+    return next((code for code in codes if code in GLOBAL_APPROVAL_ROLES), role_code(user))
 
 
 def require_global_action(user, action):
@@ -95,7 +119,7 @@ def require_global_action(user, action):
     }.get(action)
     if roles is None:
         require_roles(user, PLAN_ROLES)
-    elif not user.is_authenticated or not user.company_id or approval_role(user) not in roles | {'ADMIN'}:
+    elif not user.is_authenticated or not user.company_id or role_codes(user).isdisjoint(roles | {'ADMIN'}):
         raise PermissionDenied('Действие доступно планировщику, ответственному согласующему, генеральному директору или администратору.')
 
 
@@ -117,10 +141,12 @@ def scope_queryset(queryset, user, include_archived=False, *, production_scope=F
         if name in {'planning.EstimateReviewTask','planning.WorkTask'}:
             from django.db.models import Q
             queryset = queryset.exclude(Q(version__workspace__is_archived=True) & Q(schedule__isnull=True))
-    if role_code(user) not in ({'FOREMAN','PLANNER'} | DISPATCHER_ROLES):
+    codes = role_codes(user)
+    scoped_roles = {'FOREMAN','PLANNER'} | DISPATCHER_ROLES
+    if not codes or not codes.issubset(scoped_roles):
         return queryset
     permitted_objects = user.assigned_objects.filter(company=user.company)
-    if production_scope and role_code(user) in PRODUCTION_DISPATCHERS:
+    if production_scope and not codes.isdisjoint(PRODUCTION_DISPATCHERS):
         permitted_objects = (permitted_objects | user.production_additional_objects.filter(company=user.company)).distinct()
     paths = {
         'projects.ConstructionObject': 'pk',
@@ -138,12 +164,12 @@ def scope_queryset(queryset, user, include_archived=False, *, production_scope=F
         'planning.EstimateReviewTask': 'version__construction_object_id',
         'planning.ProjectPlanVersion': 'members__construction_object_id',
     }
-    if name == 'planning.ProjectPlanVersion' and role_code(user) == 'PLANNER':
+    if name == 'planning.ProjectPlanVersion' and 'PLANNER' in codes:
         from apps.projects.models import ConstructionObject
         permitted = user.assigned_objects.filter(company=user.company).values('pk')
         other = ConstructionObject.objects.filter(company=user.company).exclude(pk__in=permitted)
         return queryset.filter(project__construction_objects__pk__in=permitted).exclude(members__construction_object__in=other).distinct()
-    if name == 'planning.WorkTask' and role_code(user) == 'PLANNER':
+    if name == 'planning.WorkTask' and 'PLANNER' in codes:
         from django.db.models import Q
         return queryset.filter(Q(construction_object__in=user.assigned_objects.filter(company=user.company)) | Q(construction_object__isnull=True))
     if name == 'planning.EstimateReviewTask':
@@ -160,12 +186,12 @@ def scope_queryset(queryset, user, include_archived=False, *, production_scope=F
 
 def check_route(user, match, method):
     namespace, name = match.namespace, match.url_name
-    role = role_code(user)
+    codes = role_codes(user)
     from django.conf import settings
     if getattr(settings,'TRAINING_MODE',False) and namespace=='accounts':
         from apps.accounts.training_middleware import TrainingGuard
         if name in TrainingGuard.blocked:raise PermissionDenied('Действие доступно только в основном портале.')
-    if role == FULL_VIEW_ROLE and method in SAFE_VIEW_METHODS and (namespace, name) in FULL_VIEW_SIDE_EFFECT_ROUTES:
+    if FULL_VIEW_ROLE in codes and method in SAFE_VIEW_METHODS and (namespace, name) in FULL_VIEW_SIDE_EFFECT_ROUTES:
         raise PermissionDenied('Генеральному директору доступен просмотр, но не запуск действий от имени других пользователей.')
     if has_full_view_access(user, method):
         return
@@ -175,7 +201,7 @@ def check_route(user, match, method):
         require_roles(user,ROLES)
         if method not in {'GET','HEAD'}:raise PermissionDenied
         return
-    if role == RMM_SERVICE:
+    if codes == {RMM_SERVICE}:
         require_roles(user,{RMM_SERVICE})
         own_account = namespace == 'accounts' and (
             name in {'settings','logout','password_change','access_pending','impersonation_stop'}
@@ -188,13 +214,13 @@ def check_route(user, match, method):
         if own_account or planning_routes:
             return
         raise PermissionDenied('Службе РММ доступно только добавление назначенных групп должностей в ГПР и СМГ.')
-    if role in RECRUITMENT_ROLES:
+    if codes and codes.issubset(RECRUITMENT_ROLES):
         require_roles(user,RECRUITMENT_ROLES)
         own_account = namespace == 'accounts' and (name in {'settings','logout','password_change','access_pending','impersonation_stop'} or name == 'user_detail' and match.kwargs.get('pk') == user.pk)
         recruitment_routes = namespace == 'personnel' and name in {'recruitment_list','recruitment_ready','recruitment_requests','recruitment_detail','recruitment_candidate_create','recruitment_candidate_edit','recruitment_candidate_card','recruitment_candidate_inline','recruitment_candidate_merge','recruitment_candidate_delete','recruitment_candidate_restart','recruitment_candidate_stage','recruitment_candidate_stage_advance','recruitment_candidate_stage_return','recruitment_candidate_employment','recruitment_handoff','recruitment_document','recruitment_pool_document','recruitment_pool','recruitment_pool_create','recruitment_reserve_create','recruitment_pool_edit','recruitment_pool_import','recruitment_specialists','base_city_list'}
-        if role==RECRUITMENT_HEAD and namespace=='personnel' and name in {'base_city_create','base_city_update','base_city_archive','base_city_restore','base_city_merge','base_city_delete'}:
+        if RECRUITMENT_HEAD in codes and namespace=='personnel' and name in {'base_city_create','base_city_update','base_city_archive','base_city_restore','base_city_merge','base_city_delete'}:
             return
-        if role==RECRUITMENT_HEAD and namespace=='personnel' and name in {'recruitment_specialist_create','recruitment_specialist_edit','recruitment_specialist_delete'}:
+        if RECRUITMENT_HEAD in codes and namespace=='personnel' and name in {'recruitment_specialist_create','recruitment_specialist_edit','recruitment_specialist_delete'}:
             return
         if own_account or recruitment_routes or namespace == 'dashboard' and name == 'index' and method in {'GET','HEAD'}:return
         raise PermissionDenied('Роли банка сотрудников работают только с заявками на подбор, кандидатами и рекрутерами.')
@@ -205,7 +231,7 @@ def check_route(user, match, method):
         return
     if namespace=='personnel' and name=='my_movement_requests':
         require_roles(user,{'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'});return
-    if role == FUEL_WAREHOUSE:
+    if codes == {FUEL_WAREHOUSE}:
         require_roles(user, {FUEL_WAREHOUSE})
         own_account = namespace == 'accounts' and (name in {'settings', 'logout', 'password_change', 'access_pending', 'impersonation_stop'} or name == 'user_detail' and match.kwargs.get('pk') == user.pk)
         fuel_routes = namespace == 'production' and name in {'camp_fuel', 'fact_history'}
@@ -213,7 +239,7 @@ def check_route(user, match, method):
         if own_account or fuel_routes or own_tasks:
             return
         raise PermissionDenied('Роль «Склад ГСМ» разрешает только учёт топлива за день.')
-    if role in CATALOG_MANAGER_ROLES:
+    if codes and codes.issubset(CATALOG_MANAGER_ROLES):
         # Catalogue custodians have no implicit access to plans, facts or admin.
         require_roles(user, CATALOG_MANAGER_ROLES)
         own_account = namespace == 'accounts' and (
@@ -238,9 +264,11 @@ def check_route(user, match, method):
         }
         personnel_routes |= {'catalogue_review_list', 'catalogue_review_detail','catalogue_association_import'}
         equipment_routes |= {'catalogue_review_list', 'catalogue_review_detail','catalogue_association_import'}
-        routes = personnel_routes if role == PERSONNEL_CATALOG_MANAGER else equipment_routes
+        routes = set()
+        if PERSONNEL_CATALOG_MANAGER in codes: routes |= personnel_routes
+        if EQUIPMENT_CATALOG_MANAGER in codes: routes |= equipment_routes
         own_tasks = namespace == 'planning' and name in {'task_list','task_detail'} and (name == 'task_detail' or method in {'GET','HEAD'})
-        personnel_catalogue_route=(role==PERSONNEL_CATALOG_MANAGER and namespace=='personnel' and name.startswith('base_city_'))
+        personnel_catalogue_route=(PERSONNEL_CATALOG_MANAGER in codes and namespace=='personnel' and name.startswith('base_city_'))
         if own_account or own_tasks or namespace == 'resources' and name in routes or personnel_catalogue_route:
             return
         raise PermissionDenied('Доступ разрешён только к справочникам вашего направления.')
@@ -350,7 +378,7 @@ def check_route(user, match, method):
     if (namespace=='planning' and name in {'design_preview','decomposition_report','decomposition_gpr','decomposition_smg'}) or (namespace=='resources' and name=='equipment_crew'):
         require_roles(user,READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES)
         return
-    if role == 'OBSERVER':
+    if codes == {'OBSERVER'}:
         require_roles(user, READ_ROLES)
         if namespace == 'accounts' and name == 'logout':
             return
@@ -399,7 +427,7 @@ def check_route(user, match, method):
         if name in {'fact_day_workspace','work_claims','dispatcher_work_item_create'}:
             require_roles(user, ROLES if method in {'GET','HEAD'} else FACT_ROLES)
             return
-        if role in DISPATCHER_ROLES and method not in {'GET','HEAD'}:
+        if codes and codes.issubset(DISPATCHER_ROLES) and method not in {'GET','HEAD'}:
             # Dispatchers enter their own direction through the validated daily workspace.
             raise PermissionDenied('Вносите факт своего направления через «Факт за день».')
         if name in {'legacy_resources', 'legacy_resolve'}:
@@ -417,7 +445,7 @@ def check_route(user, match, method):
         require_roles(user, roles)
         return
     if namespace == 'estimates':
-        if role == 'PLANNER':
+        if 'PLANNER' in codes:
             raise PermissionDenied('Раздел смет недоступен планировщику.')
         require_roles(user, READ_ROLES if name in {'estimate_list', 'estimate_report_list', 'estimate_detail', 'catalog_list', 'estimate_export'} and method in {'GET', 'HEAD'} else PLAN_ROLES)
         return
@@ -468,5 +496,5 @@ def check_route(user, match, method):
 
 
 def require_planning_object(user, object_id):
-    if role_code(user) == 'PLANNER' and not user.assigned_objects.filter(company=user.company, pk=object_id).exists():
+    if 'PLANNER' in role_codes(user) and not user.assigned_objects.filter(company=user.company, pk=object_id).exists():
         raise PermissionDenied('Объект не назначен планировщику. Обратитесь к администратору.')

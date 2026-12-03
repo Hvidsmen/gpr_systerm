@@ -23,6 +23,7 @@ class Command(BaseCommand):
             User.objects.all().update(password=make_password(None), is_active=False, is_superuser=False, is_staff=False)
             User.objects.filter(pk__in=access.get('members', []), company_id=access.get('company'), archived_at=None).update(
                 is_active=True, role=Role.objects.get(code='ADMIN'), access_group=None, access_group_from_ad=False)
+            User.access_groups.through.objects.filter(user_id__in=access.get('members', [])).delete()
             OneCConnection.objects.all().delete()
             CompanyMailSettings.objects.all().update(password_encrypted='',host='',username='',from_email='')
             InvitationBatch.objects.all().update(paused=True)

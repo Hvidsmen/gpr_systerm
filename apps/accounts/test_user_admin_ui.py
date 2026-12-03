@@ -51,7 +51,7 @@ class UserAdminUITests(TestCase):
         page=self.client.post(reverse('accounts:user_create'),payload)
         self.assertEqual(page.status_code,200)
         self.assertContains(page,'Анна')
-        self.assertEqual(page.context['form']['access_group'].value(),str(self.group.pk))
+        self.assertEqual(page.context['form']['access_groups'].value(),[str(self.group.pk)])
         self.assertFalse(User.objects.filter(username='new-group-local').exists())
         payload['email']='anna@example.org'
         self.assertEqual(self.client.post(reverse('accounts:user_create'),payload).status_code,302)

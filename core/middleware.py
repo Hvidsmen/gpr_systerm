@@ -38,28 +38,29 @@ class CompanyAccessMiddleware:
             return redirect('accounts:access_pending')
         if match.view_name not in self.account_views and not request.user.company_id:
             raise PermissionDenied('Для доступа к данным администратор должен назначить вам компанию.')
-        from core.permissions import check_route, role_code, DISPATCHER_ROLES, PERSONNEL_CATALOG_MANAGER, EQUIPMENT_CATALOG_MANAGER, RMM_SERVICE
+        from core.permissions import check_route, role_code, role_codes, DISPATCHER_ROLES, PERSONNEL_CATALOG_MANAGER, EQUIPMENT_CATALOG_MANAGER, RMM_SERVICE
+        codes = role_codes(request.user)
         catalogue_home = {PERSONNEL_CATALOG_MANAGER: 'resources:employee_list',
                           EQUIPMENT_CATALOG_MANAGER: 'resources:equipment_type_list'}
-        if match.namespace == 'dashboard' and match.url_name == 'index' and role_code(request.user) in catalogue_home:
+        if match.namespace == 'dashboard' and match.url_name == 'index' and len(codes) == 1 and role_code(request.user) in catalogue_home:
             from django.shortcuts import redirect
             return redirect(catalogue_home[role_code(request.user)])
-        if match.namespace == 'dashboard' and role_code(request.user) == RMM_SERVICE:
+        if match.namespace == 'dashboard' and codes == {RMM_SERVICE}:
             from django.shortcuts import redirect
             return redirect('planning:workspace_list')
-        if match.namespace=='dashboard' and role_code(request.user)=='COMMANDANT':
+        if match.namespace=='dashboard' and codes == {'COMMANDANT'}:
             from django.shortcuts import redirect
             return redirect('personnel:lodging')
-        if match.namespace=='production' and match.url_name=='fact_day_workspace' and role_code(request.user)=='FUEL_WAREHOUSE' and request.method in {'GET','HEAD'}:
+        if match.namespace=='production' and match.url_name=='fact_day_workspace' and codes == {'FUEL_WAREHOUSE'} and request.method in {'GET','HEAD'}:
             from django.shortcuts import redirect
             return redirect('production:camp_fuel')
-        if match.namespace == 'dashboard' and role_code(request.user) == 'FUEL_WAREHOUSE':
+        if match.namespace == 'dashboard' and codes == {'FUEL_WAREHOUSE'}:
             from django.shortcuts import redirect
             return redirect('production:camp_fuel')
-        if match.namespace == 'dashboard' and role_code(request.user) in DISPATCHER_ROLES:
+        if match.namespace == 'dashboard' and codes and codes.issubset(DISPATCHER_ROLES):
             from django.shortcuts import redirect
             return redirect('planning:task_list')
-        if match.namespace == 'dashboard' and role_code(request.user) == 'FOREMAN':
+        if match.namespace == 'dashboard' and codes == {'FOREMAN'}:
             from django.shortcuts import redirect
             return redirect('production:fact_day_workspace')
         if request.path != "/":

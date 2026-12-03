@@ -81,23 +81,32 @@ def invitation_identities(guids):
 
 
 class AccessForm(forms.Form):
-    access_group=forms.ModelChoiceField(label='Группа доступа',queryset=AccessGroup.objects.none(),required=False,empty_label='Индивидуальные права',widget=forms.Select(attrs={'class':'form-select'}),help_text='Сначала выберите группу: её роль и объекты будут унаследованы.')
+    access_groups=forms.ModelMultipleChoiceField(label='Группа доступа (можно несколько)',queryset=AccessGroup.objects.none(),required=False,widget=forms.SelectMultiple(attrs={'class':'form-select'}),help_text='Можно выбрать несколько групп: их роли и объекты будут объединены.')
     role=forms.ModelChoiceField(label='Роль в ГПР',queryset=Role.objects.none(),required=False,widget=forms.Select(attrs={'class':'form-select'}))
     objects=forms.ModelMultipleChoiceField(label='Объекты / субобъекты',help_text='Для планировщика, мастера и диспетчеров доступ ограничен назначенными объектами; пустой список означает отсутствие доступа. Руководящие роли видят все объекты компании. При выборе группы права наследуются.',queryset=ConstructionObject.objects.none(),required=False,widget=forms.SelectMultiple(attrs={'class':'form-select'}))
     production_additional_objects=forms.ModelMultipleChoiceField(label='Производство: дополнительные объекты без ежедневных заданий',queryset=ConstructionObject.objects.none(),required=False)
     def __init__(self,*args,company,**kwargs):
+        source=args[0] if args else kwargs.get('data')
+        if source is not None and 'access_group' in source and 'access_groups' not in source:
+            data=source.copy()
+            if hasattr(data,'setlist'):data.setlist('access_groups',data.getlist('access_group'))
+            else:data['access_groups']=[data.get('access_group')]
+            if args:args=(data,*args[1:])
+            else:kwargs['data']=data
         super().__init__(*args,**kwargs)
         self.fields['production_additional_objects'].queryset=ConstructionObject.objects.filter(company=company)
         self.fields['role'].queryset=Role.objects.filter(code__in=ASSIGNABLE_ROLES)
         self.fields['objects'].queryset=ConstructionObject.objects.filter(company=company)
-        self.fields['access_group'].queryset=AccessGroup.objects.filter(company=company).select_related('role').prefetch_related('assigned_objects')
+        self.fields['access_groups'].queryset=AccessGroup.objects.filter(company=company).select_related('role').prefetch_related('assigned_objects')
         from .access_presentation import configure_access
         configure_access(self, company, 'objects')
 
     def clean(self):
-        data=super().clean();group=data.get('access_group')
-        if group:
-            data['role']=group.role;data['objects']=group.assigned_objects.all();data['production_additional_objects']=group.production_additional_objects.all()
+        data=super().clean();groups=data.get('access_groups')
+        if groups and groups.exists():
+            ordered=groups.order_by('pk');data['role']=ordered.first().role
+            data['objects']=ConstructionObject.objects.filter(accessgroup__in=groups).distinct()
+            data['production_additional_objects']=ConstructionObject.objects.filter(production_view_groups__in=groups).distinct()
         elif not data.get('role'):self.add_error('role','Выберите группу или роль.')
         return data
 
@@ -111,12 +120,13 @@ def selection(user,token):
 
 
 @transaction.atomic
-def provision(actor,identity,role,objects,group=None,production_additional_objects=()):
+def provision(actor,identity,role,objects,groups=(),production_additional_objects=()):
     require_roles(actor,{'ADMIN'})
-    if group:
-        group=AccessGroup.objects.select_for_update().filter(pk=group.pk,company=actor.company).select_related('role').first()
-        if group is None:raise ValidationError('Группа другой компании или удалена.')
-        role=group.role;objects=list(group.assigned_objects.filter(company=actor.company));production_additional_objects=list(group.production_additional_objects.filter(company=actor.company))
+    groups=list(AccessGroup.objects.select_for_update().filter(pk__in=[group.pk for group in groups],company=actor.company).select_related('role'))
+    if groups:
+        groups.sort(key=lambda group:group.pk);role=groups[0].role
+        objects=list(ConstructionObject.objects.filter(accessgroup__in=groups,company=actor.company).distinct())
+        production_additional_objects=list(ConstructionObject.objects.filter(production_view_groups__in=groups,company=actor.company).distinct())
     if role is None or role.code not in ASSIGNABLE_ROLES or any(obj.company_id!=actor.company_id for obj in [*objects,*production_additional_objects]):raise ValidationError('Недопустимые роль или объекты.')
     guid=UUID(identity['guid'])
     try:
@@ -127,13 +137,15 @@ def provision(actor,identity,role,objects,group=None,production_additional_objec
     if user.company_id and user.company_id!=actor.company_id:raise ValidationError('Пользователь уже назначен другой компании. Обратитесь к суперпользователю.')
     if user.company_id==actor.company_id:raise ValidationError('Пользователь уже добавлен. Измените его доступ в списке пользователей.')
     if not user.is_active:raise ValidationError('Учетная запись отключена. Обратитесь к суперпользователю.')
-    user.company_id=actor.company_id;user.role=role;user.access_group=group;user.access_group_from_ad=False
+    primary=groups[0] if groups else None
+    user.company_id=actor.company_id;user.role=role;user.access_group=primary;user.access_group_from_ad=False
     for field in ['first_name','last_name','email']:setattr(user,field,identity[field])
     from .backends import normalize_login
     user.ldap_login=normalize_login(identity.get('login')) or ''
     user.save(update_fields=['company','role','access_group','access_group_from_ad','first_name','last_name','email','ldap_login'])
     user.assigned_objects.set(objects)
     user.production_additional_objects.set(production_additional_objects)
+    user.access_groups.set(groups)
     return user
 
 
@@ -150,7 +162,7 @@ def add_from_ad(request):
             chosen=result[0]
             form=AccessForm(request.POST if request.method=='POST' else None,company=request.user.company)
             if request.method=='POST' and form.is_valid():
-                user=provision(request.user,chosen,form.cleaned_data['role'],list(form.cleaned_data['objects']),group=form.cleaned_data.get('access_group'),production_additional_objects=list(form.cleaned_data['production_additional_objects']))
+                user=provision(request.user,chosen,form.cleaned_data['role'],list(form.cleaned_data['objects']),groups=form.cleaned_data.get('access_groups'),production_additional_objects=list(form.cleaned_data['production_additional_objects']))
                 messages.success(request,'Пользователь AD добавлен. Он может входить с доменным логином и паролем.')
                 return redirect('accounts:user_access',pk=user.pk)
         elif query:

@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from core.permissions import require_roles,role_code,READ_ROLES
+from core.permissions import require_roles,role_code,has_role,READ_ROLES
 from core.fact_history import with_history_actor
 from apps.accounts.models import Company
 from apps.resources.models import Employee
@@ -22,8 +22,8 @@ PRESENCE_TTL=timedelta(seconds=90)
 def camps_for(user):
     """Locations visible to the user; commandant groups define an explicit camp scope."""
     rows=Camp.objects.filter(company=user.company)
-    if role_code(user)=='COMMANDANT' and user.access_group_id:
-        rows=rows.filter(commandant_access_groups=user.access_group_id)
+    if has_role(user, 'COMMANDANT') and user.access_groups.exists():
+        rows=rows.filter(commandant_access_groups__access_members=user).distinct()
     return rows.distinct()
 
 

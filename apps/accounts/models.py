@@ -54,6 +54,10 @@ class AccessGroup(BaseTimestampedModel):
 
 class User(AbstractUser):
     access_group = models.ForeignKey(AccessGroup, null=True, blank=True, on_delete=models.PROTECT, related_name='members', verbose_name='Группа доступа')
+    access_groups = models.ManyToManyField(
+        AccessGroup, blank=True, related_name='access_members',
+        verbose_name='Группы доступа',
+    )
     access_group_from_ad = models.BooleanField(default=False, editable=False)
 
     ldap_login = models.CharField('Логин Windows',max_length=150,blank=True,editable=False)
@@ -113,7 +117,11 @@ class User(AbstractUser):
         return (self.ldap_login or 'Логин Windows уточняется') if self.auth_source=='LDAP' else self.username
 
     def has_role(self, role_code):
-        return (role_code == 'ADMIN' and self.is_superuser) or (self.role and self.role.code == role_code)
+        if role_code == 'ADMIN' and self.is_superuser:
+            return True
+        if self.role and self.role.code == role_code:
+            return True
+        return bool(self.pk and self.access_groups.filter(role__code=role_code).exists())
 
     def is_admin(self):
         return self.has_role('ADMIN')

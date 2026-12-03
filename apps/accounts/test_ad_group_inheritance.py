@@ -17,7 +17,7 @@ class ADGroupInheritanceTests(TestCase):
         group=AccessGroup.objects.create(company=self.company,name='Планировщики КТП',role=self.role)
         group.assigned_objects.add(obj)
         page=self.client.get(self.url,{'selected':self.token});self.assertContains(page,'Группа доступа')
-        self.assertLess(list(page.context['form'].fields).index('access_group'),list(page.context['form'].fields).index('role'))
+        self.assertLess(list(page.context['form'].fields).index('access_groups'),list(page.context['form'].fields).index('role'))
         # Browser-supplied role cannot override a selected group, even if forged.
         response=self.client.post(self.url,{'selected':self.token,'access_group':group.pk,'role':Role.objects.get(code='ADMIN').pk})
         self.assertEqual(response.status_code,302)
@@ -30,5 +30,5 @@ class ADGroupInheritanceTests(TestCase):
     def test_foreign_group_and_missing_individual_role_fail_validation(self):
         foreign=AccessGroup.objects.create(company=self.other,name='Foreign',role=self.role)
         form=AccessForm({'access_group':foreign.pk},company=self.company)
-        self.assertFalse(form.is_valid());self.assertIn('access_group',form.errors)
+        self.assertFalse(form.is_valid());self.assertIn('access_groups',form.errors)
         form=AccessForm({},company=self.company);self.assertFalse(form.is_valid());self.assertIn('role',form.errors)
