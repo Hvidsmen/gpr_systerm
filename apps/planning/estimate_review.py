@@ -96,7 +96,7 @@ def assign(user,obj,estimator):
     require_roles(user,PLAN_ROLES)
     if obj.company_id!=user.company_id:raise PermissionDenied
     editable(obj)
-    if not estimator.is_active or estimator.company_id!=user.company_id or role_code(estimator) not in {'ESTIMATOR','ADMIN'}:raise ValidationError('Выберите действующего сметчика своей компании.')
+    if not estimator.is_active or estimator.company_id!=user.company_id or role_code(estimator)!='ESTIMATOR':raise ValidationError('Выберите действующего сметчика своей компании.')
     if isinstance(obj,DailySchedule):DailySchedule.objects.select_for_update().get(pk=obj.pk)
     else:GlobalPlanVersion.objects.select_for_update().only('pk').get(pk=obj.pk)
     task=obj.estimate_reviews.filter(status='OPEN').order_by('-pk').first()

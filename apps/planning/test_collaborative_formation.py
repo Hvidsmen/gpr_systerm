@@ -53,6 +53,24 @@ class CollaborativeFormationTests(TestCase):
         preparation.ready(self.site_chief, owner)
         self.check_estimate(owner)
 
+    def test_admin_is_not_an_assignable_formation_participant(self):
+        from .preparation_views import HandoffForm
+        from .estimate_review_views import AssignForm
+        admin=User.objects.create_user(username='formation-admin-candidate',company=self.company,
+            role=Role.objects.get(code='ADMIN'))
+        handoff=HandoffForm(company=self.company)
+        for name in ['manager','resource_editors','estimator']:
+            self.assertNotIn(admin,handoff.fields[name].queryset)
+        legacy=AssignForm(company=self.company)
+        self.assertNotIn(admin,legacy.fields['manager'].queryset)
+        self.assertNotIn(admin,legacy.fields['estimator'].queryset)
+        with self.assertRaisesMessage(ValidationError,'руководителя проекта или начальника участка'):
+            preparation.handoff(self.planner,self.version,admin,self.estimator)
+        with self.assertRaisesMessage(ValidationError,'Участниками ресурсной части'):
+            preparation.handoff(self.planner,self.version,self.manager,self.estimator,[admin])
+        with self.assertRaisesMessage(ValidationError,'действующего сметчика'):
+            preparation.handoff(self.planner,self.version,self.manager,admin)
+
     def test_planner_launches_and_either_project_participant_closes_shared_stage(self):
         self.prepare()
         with self.assertRaises(PermissionDenied):

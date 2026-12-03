@@ -1,7 +1,6 @@
 from decimal import Decimal
 import json
 from django import forms
-from django.db.models import Q
 from django.contrib import messages
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.http import JsonResponse
@@ -19,8 +18,8 @@ class AssignForm(forms.Form):
     estimator=forms.ModelChoiceField(label='Сметчик',queryset=User.objects.none())
     def __init__(self,*args,company,**kwargs):
         super().__init__(*args,**kwargs)
-        self.fields['manager'].queryset=User.objects.filter(company=company,is_active=True,role__code__in=['MANAGER','ADMIN'])
-        self.fields['estimator'].queryset=User.objects.filter(company=company,is_active=True).filter(Q(role__code__in=['ESTIMATOR','ADMIN'])|Q(is_superuser=True))
+        self.fields['manager'].queryset=User.objects.filter(company=company,is_active=True,role__code__in=['MANAGER','SITE_CHIEF'])
+        self.fields['estimator'].queryset=User.objects.filter(company=company,is_active=True,role__code='ESTIMATOR')
 
 
 class WorkChangeForm(forms.Form):

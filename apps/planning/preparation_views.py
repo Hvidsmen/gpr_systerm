@@ -16,16 +16,17 @@ from . import preparation,estimate_review
 
 
 class HandoffForm(forms.Form):
-    manager=forms.ModelChoiceField(label='Основной участник: руководитель проекта / начальник участка',queryset=User.objects.none())
+    manager=forms.ModelChoiceField(label='Основной участник: получает задание',queryset=User.objects.none(),
+        help_text='Выберите руководителя проекта или начальника участка.')
     resource_editors=forms.ModelMultipleChoiceField(label='Дополнительные участники ресурсной части',queryset=User.objects.none(),required=False,
-        help_text='Оба могут вносить изменения. Подтверждения одного из назначенных участников достаточно.')
+        help_text='Имеют те же права на изменение и подтверждение ресурсов, но отдельное задание не получают. Подтверждения любого назначенного участника достаточно.')
     estimator=forms.ModelChoiceField(label='Сметчик',queryset=User.objects.none())
     def __init__(self,*args,company,**kwargs):
         super().__init__(*args,**kwargs)
-        editors=User.objects.filter(company=company,is_active=True,role__code__in=['MANAGER','SITE_CHIEF','ADMIN'])
+        editors=User.objects.filter(company=company,is_active=True,role__code__in=['MANAGER','SITE_CHIEF'])
         self.fields['manager'].queryset=editors
         self.fields['resource_editors'].queryset=editors
-        self.fields['estimator'].queryset=User.objects.filter(company=company,is_active=True,role__code__in=['ESTIMATOR','ADMIN'])
+        self.fields['estimator'].queryset=User.objects.filter(company=company,is_active=True,role__code='ESTIMATOR')
         for field in self.fields.values():field.widget.attrs['data-native-select']='true'
 
 

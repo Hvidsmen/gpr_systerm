@@ -72,9 +72,9 @@ def handoff(user,owner,manager,estimator,resource_editors=()):
     require_planning_object(user,owner.construction_object_id)
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Передать можно только черновик плана.')
-    if manager.company_id!=owner.company_id or not manager.is_active or role_code(manager) not in {'MANAGER','SITE_CHIEF','ADMIN'}:raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
+    if manager.company_id!=owner.company_id or not manager.is_active or role_code(manager) not in {'MANAGER','SITE_CHIEF'}:raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
     editors={manager,*resource_editors}
-    if any(person.company_id!=owner.company_id or not person.is_active or role_code(person) not in {'MANAGER','SITE_CHIEF','ADMIN'} for person in editors):
+    if any(person.company_id!=owner.company_id or not person.is_active or role_code(person) not in {'MANAGER','SITE_CHIEF'} for person in editors):
         raise ValidationError('Участниками ресурсной части могут быть руководители проекта и начальники участка своей компании.')
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
     preparation,_=PlanPreparation.objects.update_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None})
