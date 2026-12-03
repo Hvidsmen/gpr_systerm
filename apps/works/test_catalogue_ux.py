@@ -190,3 +190,30 @@ class CatalogueUXTests(TestCase):
         from apps.audit.models import AuditLog
         self.assertTrue(AuditLog.objects.filter(entity_type='works.ComplexObject',entity_id=str(facility.pk),
             new_value__is_archived=True).exists())
+
+    def test_selected_works_can_be_archived_together_after_confirmation(self):
+        target=reverse('works:work_list')+'?view=tree'
+        page=self.client.get(target)
+        self.assertContains(page,'data-bulk-archive')
+        preview=self.client.post(reverse('works:catalogue_bulk_archive'),{
+            'selected':[self.simple.pk,self.composite.pk],
+            'return_to':target,
+        })
+        self.assertEqual(preview.status_code,200)
+        self.assertContains(preview,'Перенести выбранные работы в архив')
+        self.assertContains(preview,self.simple.name)
+        self.assertContains(preview,self.composite.name)
+        self.simple.refresh_from_db();self.composite.refresh_from_db()
+        self.assertFalse(self.simple.is_archived);self.assertFalse(self.composite.is_archived)
+
+        response=self.client.post(reverse('works:catalogue_bulk_archive'),{
+            'confirm':'1','selection':preview.context['selection'],'return_to':target,
+        })
+        self.assertRedirects(response,target)
+        self.simple.refresh_from_db();self.composite.refresh_from_db()
+        self.assertTrue(self.simple.is_archived);self.assertTrue(self.composite.is_archived)
+        from apps.audit.models import AuditLog
+        self.assertEqual(AuditLog.objects.filter(
+            entity_type='works.ProjectWork',entity_id__in=[str(self.simple.pk),str(self.composite.pk)],
+            new_value__is_archived=True,
+        ).count(),2)

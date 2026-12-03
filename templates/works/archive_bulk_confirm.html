@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block title %}Перенести выбранные работы в архив{% endblock %}
+{% block content %}
+<div class="card p-3">
+<h1 class="h4">Перенести выбранные работы в архив</h1>
+<p>Выбрано работ: <strong>{{ records|length }}</strong>. Работы исчезнут из действующего справочника, но их планы, факты и история сохранятся. Позже работы можно восстановить из архива.</p>
+<ul>{% for record in records %}<li>{{ record.name }} <span class="text-muted">· {{ record.section.construction_object }}</span></li>{% endfor %}</ul>
+<form method="post">{% csrf_token %}
+<input type="hidden" name="confirm" value="1">
+<input type="hidden" name="selection" value="{{ selection }}">
+<input type="hidden" name="return_to" value="{{ back }}">
+<button class="btn btn-warning">Перенести в архив</button>
+<a class="btn btn-outline-secondary" href="{{ back }}">Отмена</a>
+</form>
+</div>
+{% endblock %}

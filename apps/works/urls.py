@@ -94,8 +94,11 @@ urlpatterns += [path('<int:pk>/cost-shares/', CostSharesUpdate.as_view(), name='
 from .structure import WorkStructureUpdate
 urlpatterns += [path('<int:pk>/structure/', WorkStructureUpdate.as_view(), name='work_structure_update')]
 
-from .archive import catalogue_archive
-urlpatterns += [path('archive/<str:kind>/<int:pk>/', catalogue_archive, name='catalogue_archive')]
+from .archive import catalogue_archive, catalogue_bulk_archive
+urlpatterns += [
+    path('archive/bulk/', catalogue_bulk_archive, name='catalogue_bulk_archive'),
+    path('archive/<str:kind>/<int:pk>/', catalogue_archive, name='catalogue_archive'),
+]
 
 from .propagation import confirm
 urlpatterns += [path('confirm-changes/',confirm,name='work_change_confirm')]

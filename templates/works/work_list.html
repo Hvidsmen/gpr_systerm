@@ -63,7 +63,7 @@
 <a class="btn btn-sm {% if view_mode == 'table' %}btn-primary{% else %}btn-outline-secondary{% endif %}" {% if view_mode == 'table' %}aria-current="true"{% endif %} href="?{{ table_view_query }}">Таблица</a>
 </div>
 <span>{% if archive_mode %}Элементов верхнего уровня в архиве{% else %}Комплексов и самостоятельных работ{% endif %}: <strong>{{ result_count }}</strong>
-</span>{% if request.user|may:'works:bulk_delete' %}<button type="button" class="btn btn-sm btn-outline-secondary" data-catalogue-select>Выбрать на странице</button>{% endif %}</div>
+</span>{% if request.user|may:'works:bulk_delete' or request.user|may:'works:catalogue_bulk_archive' %}<button type="button" class="btn btn-sm btn-outline-secondary" data-catalogue-select>Выбрать на странице</button>{% endif %}</div>
 {% with bulk_route='works:bulk_delete' bulk_kind='works' %}{% include 'bulk/toolbar.html' %}
 {% if works or archive_mode and tree_groups %}
 {% if view_mode == 'tree' or not works %}{% include 'works/_catalogue_tree.html' %}{% else %}
