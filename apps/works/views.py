@@ -13,7 +13,8 @@ from django.views.generic import (
 )
 from django.urls import reverse_lazy
 from django.utils.translation import gettext_lazy as _
-from django.db.models import Sum, DecimalField, Exists, OuterRef, Q, Prefetch
+from django.db.models import Sum, DecimalField, Exists, OuterRef, Q, Prefetch, CharField, Value
+from django.db.models.functions import Cast, Concat
 from .list_filters import WorkListFilterForm
 from .services import WorkItemGeneratorService
 from apps.accounts.models import Company
@@ -52,6 +53,22 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
         # catalogue visibility flag: previous revisions remain findable in the
         # normal work directory without a user-facing "old work" status.
         queryset = scope_queryset(ProjectWork.objects.filter(merged_source__isnull=True), self.request.user)
+        from apps.planning.models import DailyScheduleEntry, WorkMonthAllocation
+        approved_gpr = WorkMonthAllocation.objects.filter(
+            company=self.request.user.company,
+            work_id=OuterRef('pk'),
+            version__status__in=['APPROVED', 'COMPLETED'],
+        )
+        approved_smg = DailyScheduleEntry.objects.filter(
+            schedule__company=self.request.user.company,
+            schedule__status__in=['APPROVED', 'APPLIED'],
+            kind='work',
+            key=Concat(Value('work:'), Cast(OuterRef('pk'), CharField())),
+        )
+        queryset = queryset.annotate(
+            has_approved_gpr=Exists(approved_gpr),
+            has_approved_smg=Exists(approved_smg),
+        )
         visible_items=ProjectWorkItem.objects.filter(company=self.request.user.company)
         if self.archive_mode:
             queryset = queryset.filter(

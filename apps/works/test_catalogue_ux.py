@@ -5,7 +5,13 @@ from django.test import TestCase, SimpleTestCase
 from django.urls import reverse
 from apps.accounts.models import Company, Role
 from apps.planning import test_workspace as fixtures
-from apps.planning.models import LoadProfile, LoadProfileItem, WorkMonthAllocation
+from apps.planning.models import (
+    DailySchedule,
+    DailyScheduleEntry,
+    LoadProfile,
+    LoadProfileItem,
+    WorkMonthAllocation,
+)
 from apps.planning.workspace_services import WorkspaceService, build_workspace_snapshot
 from apps.production.models import DailyFact
 from .models import ComplexObject, MeasurementUnit, ProjectWorkItem
@@ -217,3 +223,40 @@ class CatalogueUXTests(TestCase):
             entity_type='works.ProjectWork',entity_id__in=[str(self.simple.pk),str(self.composite.pk)],
             new_value__is_archived=True,
         ).count(),2)
+
+    def test_catalogue_marks_only_approved_gpr_and_smg(self):
+        workspace=WorkspaceService.create(
+            self.planner,self.obj,'Approved markers',fixtures.JAN,date(2026,1,31),
+        )
+        WorkMonthAllocation.objects.create(
+            company=self.company,version=workspace.baseline_version,work=self.simple,
+            month=fixtures.JAN,quantity=10,
+        )
+        type(workspace.baseline_version).objects.filter(pk=workspace.baseline_version.pk).update(
+            status='APPROVED',
+        )
+        approved=DailySchedule.objects.create(
+            company=self.company,construction_object=self.obj,month=fixtures.JAN,
+            revision=1,status='APPROVED',created_by=self.planner,
+        )
+        DailyScheduleEntry.objects.create(
+            schedule=approved,key=f'work:{self.simple.pk}',kind='work',label=self.simple.name,
+            metadata={'id':self.simple.pk},
+        )
+        draft=DailySchedule.objects.create(
+            company=self.company,construction_object=self.obj,month=fixtures.FEB,
+            revision=1,status='DRAFT',created_by=self.planner,
+        )
+        DailyScheduleEntry.objects.create(
+            schedule=draft,key=f'work:{self.composite.pk}',kind='work',label=self.composite.name,
+            metadata={'id':self.composite.pk},
+        )
+
+        response=self.client.get(reverse('works:work_list'))
+        by_id={work.pk:work for work in response.context['works']}
+        self.assertTrue(by_id[self.simple.pk].has_approved_gpr)
+        self.assertTrue(by_id[self.simple.pk].has_approved_smg)
+        self.assertFalse(by_id[self.composite.pk].has_approved_gpr)
+        self.assertFalse(by_id[self.composite.pk].has_approved_smg)
+        self.assertContains(response,'Есть ГПР',count=1)
+        self.assertContains(response,'Есть СМГ',count=1)

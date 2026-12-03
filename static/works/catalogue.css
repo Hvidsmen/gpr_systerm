@@ -13,3 +13,4 @@
 
 .catalogue-complex-item{border-left:4px solid var(--catalogue-accent)!important;background:#fff!important}
 @media(max-width:767px){.catalogue-detail-header .catalogue-header-actions:has(.btn){position:fixed;bottom:12px;left:12px;right:12px;padding:10px;border:1px solid var(--catalogue-line);border-radius:9px;background:#fff;box-shadow:0 4px 22px #183b5626;z-index:1005}.catalogue-detail-header .catalogue-header-actions .btn{font-size:12px}.catalogue-detail-header .catalogue-header-actions [data-save-state]{font-size:11px}}
+.catalogue-plan-flags{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:5px}.catalogue-plan-flag{font-size:11px;line-height:1.4;padding:3px 7px;border-radius:6px;white-space:nowrap;font-weight:600}.catalogue-plan-flag-gpr{background:#e9edfc;color:#4e5eae}.catalogue-plan-flag-smg{background:#fff1d8;color:#8a641c}

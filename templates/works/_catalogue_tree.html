@@ -1,5 +1,5 @@
 {% load access static work_catalogue %}
-<link rel="stylesheet" href="{% static 'works/catalogue_tree.css' %}?v=20261026-ux">
+<link rel="stylesheet" href="{% static 'works/catalogue_tree.css' %}?v=20261203-approved-plans">
 <section class="catalogue-tree" aria-label="Дерево справочника работ" data-tree-user="{{ request.user.pk }}" {% if catalogue_reveal %}data-tree-reveal{% endif %}>
 <div class="catalogue-tree-toolbar">
 <div>
@@ -99,6 +99,7 @@
 <a href="{% url 'works:work_detail' work.pk %}?return_to={{ request.get_full_path|urlencode }}" {% if work.catalogue_match %}data-search-hit{% endif %}>{{ work.name|highlight:search_query }}</a>
 <span class="ct-caption">{% if work.kind == 'COMPOSITE' %}Комплекс работ · {{ work.items_count }} работ{% else %}Самостоятельная работа{% endif %}</span>
 </span>
+<span class="ct-plan-flags">{% if work.has_approved_gpr %}<span class="ct-plan-flag ct-plan-flag-gpr">Есть ГПР</span>{% endif %}{% if work.has_approved_smg %}<span class="ct-plan-flag ct-plan-flag-smg">Есть СМГ</span>{% endif %}</span>
 <span class="ct-status">{{ work.get_status_display }}</span>
 <span class="ct-price">
 <small>Цена{% if work.unit %} за {{ work.unit }}{% endif %}</small>{{ work.unit_price|floatformat:'2g' }} ₽</span>{% include 'works/_work_actions.html' %}{% if work.kind == 'COMPOSITE' %}</summary>{% else %}</div>{% endif %}

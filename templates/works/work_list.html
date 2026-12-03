@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load access static work_catalogue %}
 {% block title %}Справочник работ — ЯДС ОС{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'works/catalogue.css' %}?v=20261203-archive">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'works/catalogue.css' %}?v=20261203-approved-plans">{% endblock %}
 {% block content %}
 {% include 'catalogue/excel_button.html' %}
 <section class="work-catalogue" data-catalogue-page>
@@ -91,6 +91,7 @@
 <td class="text-end text-nowrap">{{ work.unit_price|floatformat:'2g' }}</td>
 <td class="text-end text-nowrap">{{ work.total_quantity|default:'—' }}</td>
 <td>
+<span class="catalogue-plan-flags">{% if work.has_approved_gpr %}<span class="catalogue-plan-flag catalogue-plan-flag-gpr">Есть ГПР</span>{% endif %}{% if work.has_approved_smg %}<span class="catalogue-plan-flag catalogue-plan-flag-smg">Есть СМГ</span>{% endif %}</span>
 <span class="catalogue-status">{{ work.get_status_display }}</span>
 </td>
 <td>{% include 'works/_work_actions.html' %}</td>
