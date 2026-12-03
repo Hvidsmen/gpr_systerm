@@ -18,10 +18,10 @@ from . import recruitment as service
 from .recruitment_forms import (RequestForm,CandidateForm,ArrivalForm,RevisionForm,ReasonForm,TalentPoolForm,
     TalentPoolImportForm,ReserveCandidateForm,BulkArrivalCommonForm,BulkArrivalRowForm,RecruiterAssignmentForm,RecruitmentSpecialistForm,
     ClosureReasonForm)
-from .recruitment_models import (POOL_UNAVAILABLE_STAGES,RECRUITMENT_SYSTEM_STAGES,RECRUITMENT_TERMINAL_STAGES,
+from .recruitment_models import (POOL_UNAVAILABLE_STAGES,RECRUITMENT_TERMINAL_STAGES,
     RECRUITMENT_APPROVAL_FLOW)
 from .recruitment_stage_flow import (WorkingDayCalendar,advance as advance_approval_stage,
-    allowed_manual_stage,return_to_stage as return_approval_stage,stage_status)
+    return_to_stage as return_approval_stage,stage_status)
 from .recruitment_employment import (REVIEW_KEY,employment_confirmed,link_candidate,remove_employee_from_other_reviews,
     review_employee_ids,review_employees)
 
@@ -504,15 +504,11 @@ def candidate_stage_update(request,pk):
     choices=dict(TalentPoolCandidate._meta.get_field('stage').choices)
     stage=request.POST.get('stage','')
     if stage not in choices:return JsonResponse({'error':'Выберите этап воронки.'},status=400)
-    if stage in RECRUITMENT_SYSTEM_STAGES:return JsonResponse({'error':'Системный этап изменяется автоматически.'},status=400)
     note=request.POST.get('note','').strip()
     with transaction.atomic():
         row=get_object_or_404(TalentPoolCandidate.objects.select_for_update(),company=request.user.company,pk=pk)
-        if row.stage in RECRUITMENT_SYSTEM_STAGES:return JsonResponse({'error':'Системный этап изменяется автоматически.'},status=400)
         previous=row.stage
         if previous!=stage:
-            if not allowed_manual_stage(previous,stage):
-                return JsonResponse({'error':'Этапы согласования проходят по очереди. Используйте кнопку «Этап выполнен».'},status=400)
             row.stage=stage;row.is_active=stage not in POOL_UNAVAILABLE_STAGES
             row.save(update_fields=['stage','is_active','updated_at'])
             TalentPoolStageEvent.objects.create(company=request.user.company,candidate=row,from_stage=previous,

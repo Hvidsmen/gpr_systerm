@@ -10,7 +10,7 @@ from .models import (RecruitmentRequest, RecruitmentCandidate, ArrivalPreparatio
                      CandidateDocument, RecruitmentEvent, CampStay,MovementReviewRequest,TalentPoolCandidate,
                      TalentPoolStageEvent)
 from .models import Person
-from .recruitment_models import POOL_UNAVAILABLE_STAGES,RECRUITMENT_SYSTEM_STAGES,RECRUITMENT_TERMINAL_STAGES
+from .recruitment_models import POOL_UNAVAILABLE_STAGES,RECRUITMENT_TERMINAL_STAGES
 
 DISPATCH = {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'}
 RECRUIT = {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','RECRUITER','PEREVAKHTA_SPECIALIST'}
@@ -18,7 +18,7 @@ ASSIGN = {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','PEREVAKHTA_SPECIALIST'}
 RECRUITER_USER_ROLES = {'RECRUITER','RECRUITMENT_HEAD'}
 ARRIVAL_PROCESSORS = DISPATCH | {'PEREVAKHTA_SPECIALIST'}
 READ = DISPATCH | RECRUIT | {'PEREVAKHTA_SPECIALIST'}
-EDITABLE_CANDIDATE_STAGES={value for value,_ in RecruitmentCandidate.STATES}-RECRUITMENT_SYSTEM_STAGES
+EDITABLE_CANDIDATE_STAGES={value for value,_ in RecruitmentCandidate.STATES}
 ACTIVE_CANDIDATE_STAGES={value for value,_ in RecruitmentCandidate.STATES}-RECRUITMENT_TERMINAL_STAGES-{'RESERVE','ARRIVED'}
 TalentPoolFormConfirmationPairs=(('ready_for_arrival','ready_for_arrival_on'),('manager_approved','manager_approved_on'),
     ('security_approved','security_approved_on'),('medical_exam_passed','medical_exam_on'),

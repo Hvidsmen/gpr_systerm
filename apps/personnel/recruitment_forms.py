@@ -9,7 +9,7 @@ from .models import BaseCity,RecruitmentRequest, RecruitmentCandidate,Recruitmen
 from .recruitment_models import (RECRUITMENT_STAGES,POOL_UNAVAILABLE_STAGES,RECRUITMENT_SYSTEM_STAGES,
     RECRUITMENT_TERMINAL_STAGES,RECRUITMENT_APPROVAL_FLOW)
 from .recruitment import RECRUITER_USER_ROLES, allowed_camps, validate_documents
-from .recruitment_stage_flow import MANUAL_EXIT_STAGES,STEP_CONFIRMATIONS,allowed_manual_stage
+from .recruitment_stage_flow import STEP_CONFIRMATIONS
 from .employee_widgets import RemoteEmployeeSelect
 from . import base_cities
 
@@ -123,7 +123,7 @@ class CandidateForm(forms.ModelForm):
         self.initial['request_position']=request_row.position
         self.order_fields(['request_position','pool_candidate','full_name','phone','status','ready_on','notes','documents','revision'])
         self.fields['full_name'].required=False
-        self.fields['status'].choices=[(v,l) for v,l in RecruitmentCandidate.STATES if v not in RECRUITMENT_SYSTEM_STAGES]
+        self.fields['status'].choices=RecruitmentCandidate.STATES
         if self.instance.pk:self.initial['revision']=self.instance.revision
     def clean(self):
         data=super().clean();pool=data.get('pool_candidate')
@@ -173,21 +173,10 @@ class TalentPoolForm(forms.ModelForm):
     def __init__(self,*args,company,user,allow_duplicate=False,**kwargs):
         super().__init__(*args,**kwargs);self.instance.company=company
         self.allow_duplicate=allow_duplicate;self.duplicate_candidates=[]
-        self._original_stage=self.instance.stage
         self._original_confirmations={field:getattr(self.instance,field) for pair in self.confirmation_pairs for field in pair}
         if not self.instance.pk:self.instance.created_by=user
-        editable_stages=[choice for choice in self.fields['stage'].choices if choice[0] not in RECRUITMENT_SYSTEM_STAGES]
-        if self.instance.stage in RECRUITMENT_SYSTEM_STAGES:
-            current=(self.instance.stage,dict(RECRUITMENT_STAGES)[self.instance.stage])
-            self.fields['stage'].choices=[current,*editable_stages];self.fields['stage'].disabled=True
-            self.fields['stage'].help_text='Системный этап изменяется автоматически по данным портала и ЗУП.'
-        elif self.instance.stage in RECRUITMENT_APPROVAL_FLOW:
-            allowed={self.instance.stage,*MANUAL_EXIT_STAGES}
-            self.fields['stage'].choices=[choice for choice in editable_stages if choice[0] in allowed]
-            self.fields['stage'].help_text='Вперёд — кнопкой «Этап выполнен», назад — действием «Вернуть этап» с обязательной причиной. Здесь доступны только отказ или перенос в резерв.'
-        else:
-            managed=set(RECRUITMENT_APPROVAL_FLOW)-{RECRUITMENT_APPROVAL_FLOW[0]}
-            self.fields['stage'].choices=[choice for choice in editable_stages if choice[0] not in managed]
+        self.fields['stage'].choices=RECRUITMENT_STAGES
+        self.fields['stage'].help_text='Доступны все этапы воронки независимо от текущего этапа карточки.'
         self.fields['position'].queryset=Position.objects.filter(company=company).order_by('name','pk')
         self.fields['position'].empty_label='Выберите должность';self.fields['position'].required=True
         objects=ConstructionObject.objects.filter(company=company).select_related('parent').order_by('name','pk')
@@ -293,8 +282,6 @@ class TalentPoolForm(forms.ModelForm):
         if requested_stage and requested_stage!='RESERVE':
             if not data.get('position'):self.add_error('position','Выберите должность перед переводом кандидата из резерва.')
             if not data.get('construction_object'):self.add_error('construction_object','Выберите объект перед переводом кандидата из резерва.')
-        if requested_stage and requested_stage!=self._original_stage and not allowed_manual_stage(self._original_stage,requested_stage):
-            self.add_error('stage','Для возврата по маршруту используйте отдельное действие «Вернуть этап» и укажите причину.')
         new_city=' '.join((data.get('new_base_city') or '').split());selected_city=data.get('base_city')
         if new_city and selected_city:self.add_error('new_base_city','Выберите город из списка или добавьте новый, но не оба варианта.')
         if new_city and base_cities.find(self.instance.company,new_city,active=False):

@@ -95,12 +95,12 @@ class RecruitmentTests(TestCase):
         groups={row['label']:row['count'] for row in page.context['funnel_groups']}
         self.assertEqual(groups['Магазин'],0);self.assertEqual(groups['Трудоустроены'],1)
         response=self.client.post(reverse('personnel:recruitment_candidate_stage',args=[candidate.pk]),{'stage':'SCREENING'})
-        self.assertEqual(response.status_code,400);candidate.refresh_from_db();self.assertEqual(candidate.stage,'EMPLOYED')
+        self.assertEqual(response.status_code,200);candidate.refresh_from_db();self.assertEqual(candidate.stage,'SCREENING')
         employee.is_active=False;employee.zup_card={'hire_date':self.day.isoformat(),'dismissal_date':'2026-11-25'}
         employee.save(update_fields=['is_active','zup_card'])
         self.assertEqual(reconcile_company(self.company,self.recruiter),{'linked':0,'ambiguous':0})
         candidate.refresh_from_db();self.assertEqual(candidate.stage,'DISMISSED');self.assertFalse(candidate.is_active)
-        self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=candidate,from_stage='EMPLOYED',to_stage='DISMISSED',
+        self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=candidate,from_stage='SCREENING',to_stage='DISMISSED',
             note__contains='уволен 2026-11-25').exists())
         dismissed_page=self.client.get(reverse('personnel:recruitment_list'),{'candidate_stage':'dismissed'})
         dismissed_groups={row['label']:row['count'] for row in dismissed_page.context['funnel_groups']}
@@ -1532,7 +1532,7 @@ class RecruitmentTests(TestCase):
         self.assertNotIn('Location',response)
         pool.refresh_from_db();self.assertTrue(pool.manager_approved)
 
-    def test_approval_route_prevents_skipping_and_marks_overdue_stage(self):
+    def test_approval_route_sla_and_direct_stage_selection_are_both_available(self):
         from .recruitment_stage_flow import stage_status
         candidate=self.candidate(status='MANAGER_APPROVAL',ready_on=None);pool=candidate.pool_candidate
         pool.stage_started_at=timezone.now()-timedelta(days=5);pool.save(update_fields=['stage_started_at','updated_at'])
@@ -1540,13 +1540,30 @@ class RecruitmentTests(TestCase):
         self.assertTrue(status['overdue']);self.assertEqual(status['overdue_days'],2)
         self.client.force_login(self.recruiter)
         skipped=self.client.post(reverse('personnel:recruitment_candidate_stage',args=[pool.pk]),{'stage':'MEDICAL_DOCUMENTS'})
-        self.assertEqual(skipped.status_code,400)
+        self.assertEqual(skipped.status_code,200)
         returned=self.client.post(reverse('personnel:recruitment_candidate_stage',args=[pool.pk]),{'stage':'SCREENING'})
-        self.assertEqual(returned.status_code,400)
-        pool.refresh_from_db();self.assertEqual(pool.stage,'MANAGER_APPROVAL')
-        inline=self.client.get(reverse('personnel:recruitment_candidate_inline',args=[pool.pk]))
-        self.assertContains(inline,'Этап 1 из 5');self.assertContains(inline,'Просрочено на 2 дн.')
-        self.assertContains(inline,'Этап выполнен → На СБ')
+        self.assertEqual(returned.status_code,200)
+        pool.refresh_from_db();self.assertEqual(pool.stage,'SCREENING')
+        self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=pool,
+            from_stage='MANAGER_APPROVAL',to_stage='MEDICAL_DOCUMENTS').exists())
+        self.assertTrue(TalentPoolStageEvent.objects.filter(candidate=pool,
+            from_stage='MEDICAL_DOCUMENTS',to_stage='SCREENING').exists())
+
+    def test_every_current_stage_offers_every_funnel_stage_to_editors_and_readers(self):
+        from .recruitment_forms import TalentPoolForm
+        from .recruitment_models import RECRUITMENT_STAGES
+        expected=[code for code,_ in RECRUITMENT_STAGES]
+        pool=TalentPoolCandidate.objects.create(company=self.company,full_name='Все этапы',stage='NEW',
+            position=self.position,construction_object=self.obj,created_by=self.recruiter)
+        for current in expected:
+            pool.stage=current
+            form=TalentPoolForm(company=self.company,user=self.recruiter,instance=pool)
+            self.assertEqual([code for code,_ in form.fields['stage'].choices],expected)
+            self.assertFalse(form.fields['stage'].disabled)
+        self.client.force_login(self.dispatch)
+        response=self.client.get(reverse('personnel:recruitment_candidate_inline',args=[pool.pk]))
+        self.assertEqual([code for code,_ in response.context['form'].fields['stage'].choices],expected)
+        self.assertTrue(response.context['form'].fields['stage'].disabled)
 
     def test_requested_bank_stages_are_available_and_blacklist_is_manual(self):
         from .models import TalentPoolCandidate

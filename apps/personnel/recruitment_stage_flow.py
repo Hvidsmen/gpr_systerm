@@ -29,12 +29,6 @@ STEP_CONFIRMATIONS={
         ('pass_ready','pass_ready_on','готовый пропуск'),
     ),
 }
-MANUAL_EXIT_STAGES={
-    'RESERVE','REJECTED','WITHDRAWN','NOT_REQUIRED','NO_SHOW','BLACKLIST',
-    'SECURITY_REJECTED','MEDICAL_REJECTED','PASS_REJECTED',
-}
-
-
 def stage_from_confirmation_values(manager,security,medical,pass_documents,pass_ready):
     """Return the first approval step that has not been confirmed yet."""
     if not manager:return 'MANAGER_APPROVAL'
@@ -152,16 +146,6 @@ def stage_status(candidate,*,today=None,calendar=None):
     result.update(deadline=deadline,overdue=bool(overdue_days),overdue_days=overdue_days,
         remaining_days=remaining_days,label=label,css=css,limit=limit,unit=unit)
     return result
-
-
-def allowed_manual_stage(current,target):
-    """Managed steps cannot be skipped through a generic stage selector."""
-    if current in STAGE_RULES:
-        if target not in STAGE_RULES:return target in MANUAL_EXIT_STAGES
-        return target==current
-    if target not in STAGE_RULES:return True
-    if current not in STAGE_RULES:return target==RECRUITMENT_APPROVAL_FLOW[0]
-    return target==current
 
 
 @transaction.atomic
