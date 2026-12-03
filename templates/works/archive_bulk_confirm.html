@@ -1,15 +1,15 @@
 {% extends 'base.html' %}
-{% block title %}Перенести выбранные работы в архив{% endblock %}
+{% block title %}{% if restore %}Вернуть выбранные работы из архива{% else %}Перенести выбранные работы в архив{% endif %}{% endblock %}
 {% block content %}
 <div class="card p-3">
-<h1 class="h4">Перенести выбранные работы в архив</h1>
-<p>Выбрано работ: <strong>{{ records|length }}</strong>. Работы исчезнут из действующего справочника, но их планы, факты и история сохранятся. Позже работы можно восстановить из архива.</p>
+<h1 class="h4">{% if restore %}Вернуть выбранные работы из архива{% else %}Перенести выбранные работы в архив{% endif %}</h1>
+{% if restore %}<p>Выбрано работ: <strong>{{ records|length }}</strong>. Они вернутся в действующий справочник с сохранёнными планами, фактами и историей.</p>{% if objects %}<p>Также будут восстановлены родительские комплексные объекты: <strong>{{ objects|length }}</strong>. Вместе с объектом в справочник вернутся все его действующие работы.</p><ul>{% for object in objects %}<li><strong>{{ object.name }}</strong> <span class="text-muted">· {{ object.construction_object }}</span></li>{% endfor %}</ul>{% endif %}{% else %}<p>Выбрано работ: <strong>{{ records|length }}</strong>. Работы исчезнут из действующего справочника, но их планы, факты и история сохранятся. Позже работы можно восстановить из архива.</p>{% endif %}
 <ul>{% for record in records %}<li>{{ record.name }} <span class="text-muted">· {{ record.section.construction_object }}</span></li>{% endfor %}</ul>
 <form method="post">{% csrf_token %}
 <input type="hidden" name="confirm" value="1">
 <input type="hidden" name="selection" value="{{ selection }}">
 <input type="hidden" name="return_to" value="{{ back }}">
-<button class="btn btn-warning">Перенести в архив</button>
+<button class="btn {% if restore %}btn-success{% else %}btn-warning{% endif %}">{% if restore %}Вернуть из архива{% else %}Перенести в архив{% endif %}</button>
 <a class="btn btn-outline-secondary" href="{{ back }}">Отмена</a>
 </form>
 </div>

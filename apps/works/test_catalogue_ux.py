@@ -227,6 +227,46 @@ class CatalogueUXTests(TestCase):
             new_value__is_archived=True,
         ).count(),2)
 
+    def test_selected_archive_rows_can_be_restored_together_with_parent_object(self):
+        facility=ComplexObject.objects.create(
+            company=self.company,construction_object=self.obj,
+            section=self.composite.section,name='Архивный УЗА',is_archived=True,
+        )
+        self.composite.complex_object=facility
+        self.composite.is_archived=True
+        self.composite.save()
+        self.simple.is_archived=True
+        self.simple.save(update_fields=['is_archived','updated_at'])
+        target=reverse('works:work_archive_list')+'?view=tree'
+        page=self.client.get(target)
+        self.assertContains(page,'data-bulk-restore')
+        self.assertContains(page,'Вернуть из архива')
+        self.assertNotContains(page,'Добавить в комплекс')
+        self.assertNotContains(page,'Удалить выбранные')
+
+        preview=self.client.post(reverse('works:catalogue_bulk_archive'),{
+            'action':'restore','selected':[self.simple.pk,self.composite.pk],
+            'return_to':target,
+        })
+        self.assertEqual(preview.status_code,200)
+        self.assertTrue(preview.context['restore'])
+        self.assertContains(preview,'Вернуть выбранные работы из архива')
+        self.assertContains(preview,facility.name)
+
+        response=self.client.post(reverse('works:catalogue_bulk_archive'),{
+            'confirm':'1','selection':preview.context['selection'],'return_to':target,
+        })
+        self.assertRedirects(response,target)
+        self.simple.refresh_from_db();self.composite.refresh_from_db();facility.refresh_from_db()
+        self.assertFalse(self.simple.is_archived)
+        self.assertFalse(self.composite.is_archived)
+        self.assertFalse(facility.is_archived)
+        from apps.audit.models import AuditLog
+        self.assertTrue(AuditLog.objects.filter(
+            entity_type='works.ComplexObject',entity_id=str(facility.pk),
+            new_value__is_archived=False,
+        ).exists())
+
     def test_catalogue_marks_only_approved_gpr_and_smg(self):
         workspace=WorkspaceService.create(
             self.planner,self.obj,'Approved markers',fixtures.JAN,date(2026,1,31),

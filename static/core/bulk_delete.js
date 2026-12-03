@@ -27,6 +27,8 @@
     }
     const archive = form.querySelector('[data-bulk-archive]');
     if (archive) archive.disabled = groupCount > 0 || count === 0;
+    const restore = form.querySelector('[data-bulk-restore]');
+    if (restore) restore.disabled = groupCount === 0 && count === 0;
     form.querySelectorAll('[data-bulk-equipment-merge], [data-bulk-catalog-merge]').forEach(button => {
       button.disabled = count < 2;
     });
