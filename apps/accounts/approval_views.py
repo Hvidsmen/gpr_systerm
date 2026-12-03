@@ -82,6 +82,22 @@ def _formation_bundles(rules):
     return result
 
 
+def _formation_role_groups(bundles):
+    """Group matrix rows that share a role and the same employee scope."""
+    groups={}
+    for bundle in bundles:
+        key=(bundle['role_code'],tuple(sorted(bundle['formation_user_ids'])))
+        group=groups.setdefault(key,{
+            'role_code':bundle['role_code'],
+            'role_label':bundle['role_label'],
+            'users':bundle['users'],
+            'formation_user_ids':bundle['formation_user_ids'],
+            'rows':[],
+        })
+        group['rows'].append(bundle)
+    return list(groups.values())
+
+
 @login_required
 def settings_view(request):
     require_roles(request.user,{'ADMIN'})
@@ -329,8 +345,10 @@ def settings_view(request):
     formation_rules=list(PlanFormationRule.objects.filter(company=request.user.company).select_related(
         'group','construction_object','changed_by').prefetch_related('users__role'))
     formation_bundles=_formation_bundles(formation_rules)
+    formation_role_groups=_formation_role_groups(formation_bundles)
     return render(request,'accounts/approval_settings.html',{'processes':rows,'history':history,'notices':notices,
         'observers':observers,'observer_choices':observer_choices,'approval_objects':objects,'approval_camps':camps,
         'formation_groups':formation_groups,'formation_rules':formation_bundles,
+        'formation_role_groups':formation_role_groups,
         'formation_roles':PlanFormationRule.ROLE_CHOICES,'formation_resources':PlanFormationRule.RESOURCE_CHOICES,
         'formation_labor_groups':labor_groups,'formation_people':formation_people})

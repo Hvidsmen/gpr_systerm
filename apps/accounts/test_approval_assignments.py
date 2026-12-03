@@ -165,6 +165,19 @@ class ApprovalAssignmentTests(TestCase):
         self.assertEqual(set(saved.values_list('process',flat=True)),{'GPR','SMG'})
         self.assertTrue(all(rule.can_add and not rule.can_edit and not rule.can_delete for rule in saved))
 
+    def test_formation_matrix_visually_groups_rows_by_role_and_employee_scope(self):
+        for resource_kind in ('equipment','fuel','labor'):
+            PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='MANAGER',
+                resource_kind=resource_kind,can_add=True,can_edit=True,can_delete=True)
+        self.client.force_login(self.admin)
+
+        page=self.client.get(reverse('accounts:approval_settings'))
+
+        group=next(row for row in page.context['formation_role_groups'] if row['role_code']=='MANAGER')
+        self.assertEqual(len(group['rows']),3)
+        self.assertContains(page,'data-formation-role-group="MANAGER"',count=1)
+        self.assertContains(page,'rowspan="3"',count=2)
+
     def test_existing_gpr_and_smg_rules_are_merged_without_losing_access(self):
         from django.apps import apps
         from importlib import import_module
