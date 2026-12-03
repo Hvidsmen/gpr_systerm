@@ -10,6 +10,7 @@
 {% if request.user|may:'accounts:one_c_jobs' %}<a href="{% url 'accounts:one_c_jobs' %}">Обновление из штатного расписания</a>{% endif %}
 {% if request.user|may:'resources:brigade_create' %}<a href="{% url 'resources:brigade_create' %}">Создать должность вручную</a>{% endif %}
 {% if request.user|may:'resources:brigade_merge' %}<a href="{% url 'resources:brigade_merge' %}">Объединить должности</a>{% endif %}
+{% if request.user|may:'resources:brigade_group_history' %}<a href="{% url 'resources:brigade_group_history' %}">История распределения по группам</a>{% endif %}
 {% if request.user|may:'resources:brigade_link_employees' %}<form method="post" action="{% url 'resources:brigade_link_employees' %}">{% csrf_token %}<button>Связать должности сотрудников</button></form>{% endif %}
 {% if request.user|may:'resources:catalogue_purge' %}<a class="text-danger" href="{% url 'resources:catalogue_purge' 'brigades' %}">Удалить все должности компании…</a>{% endif %}
 </div></details></div></header>

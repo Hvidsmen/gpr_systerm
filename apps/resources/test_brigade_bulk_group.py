@@ -1,14 +1,18 @@
-from django.test import TestCase
+from django.test import TestCase,override_settings
 from django.urls import reverse
 from apps.accounts.models import Company, Role
 from apps.audit.models import AuditLog
-from .models import Brigade, BrigadeGroup, BrigadeMacroGroup
-from .test_brigade_catalogs import BrigadeCatalogTests
+from .models import Brigade, BrigadeGroup, BrigadeMacroGroup, BrigadeGroupAssignmentBatch
+from . import test_brigade_catalogs as catalogue_fixtures
 
 
+@override_settings(STORAGES={
+    'default': {'BACKEND':'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND':'django.contrib.staticfiles.storage.StaticFilesStorage'},
+})
 class BulkPositionGroupTests(TestCase):
     def setUp(self):
-        BrigadeCatalogTests.setUp(self)
+        catalogue_fixtures.BrigadeCatalogTests.setUp(self)
         self.a = Brigade.objects.create(company=self.company, name='Электромонтажник 4 разряда', macro_group=self.macro)
         self.b = Brigade.objects.create(company=self.company, name='Электромонтажник 5 разряда')
         self.other = Brigade.objects.create(company=self.company, name='Сварщик')
@@ -59,11 +63,11 @@ class BulkPositionGroupTests(TestCase):
         self.assertEqual(self.post(selected=[self.a.pk,row.pk],**{'assignment-group':self.group.pk}).status_code,404)
         self.a.refresh_from_db(); self.assertIsNone(self.a.group)
         self.assertFalse(AuditLog.objects.exists())
-        response=self.client.get(reverse('resources:brigade_list'))
+        response=self.client.get(reverse('resources:brigade_list'),{'staffing_current':''})
         self.assertNotContains(response,'Чужая группа'); self.assertNotContains(response,'Чужая макрогруппа')
 
     def test_planner_can_select_and_assign_without_delete_permission(self):
-        response=self.client.get(reverse('resources:brigade_list'))
+        response=self.client.get(reverse('resources:brigade_list'),{'staffing_current':''})
         self.assertContains(response,'data-bulk-group-open')
         self.assertContains(response,'data-bulk-row')
         self.assertNotContains(response,'Удалить выбранные')
@@ -83,6 +87,32 @@ class BulkPositionGroupTests(TestCase):
         self.assertEqual((self.a.group,self.a.macro_group),(self.group,self.macro))
         self.assertEqual(self.b.group,self.group);self.assertIsNone(self.b.macro_group)
 
+    def test_assignment_can_be_undone_when_groups_did_not_change(self):
+        self.post(**{'assignment-group':self.group.pk})
+        batch=BrigadeGroupAssignmentBatch.objects.get()
+        preview=self.client.get(reverse('resources:brigade_group_undo',args=[batch.pk]))
+        self.assertContains(preview,'Проверка пройдена')
+        response=self.client.post(reverse('resources:brigade_group_undo',args=[batch.pk]),
+            {'reason':'Ошибочно выбрана группа водителей','confirm':'on'})
+        self.assertRedirects(response,reverse('resources:brigade_list'))
+        self.a.refresh_from_db();self.b.refresh_from_db();batch.refresh_from_db()
+        self.assertIsNone(self.a.group);self.assertIsNone(self.b.group);self.assertIsNotNone(batch.reverted_at)
+        self.assertEqual(AuditLog.objects.filter(comment__contains='Отмена назначения группы').count(),2)
+
+    def test_later_group_change_blocks_undo_but_other_fields_do_not(self):
+        self.post(**{'assignment-group':self.group.pk})
+        batch=BrigadeGroupAssignmentBatch.objects.get()
+        self.a.description='Допустимое изменение вне групп';self.a.save(update_fields=['description'])
+        other_group=BrigadeGroup.objects.create(company=self.company,name='Другая группа')
+        Brigade.objects.filter(pk=self.b.pk).update(group=other_group)
+        response=self.client.post(reverse('resources:brigade_group_undo',args=[batch.pk]),
+            {'reason':'Проверка','confirm':'on'})
+        self.assertContains(response,'Отмена заблокирована')
+        self.assertContains(response,'группа уже изменена повторно')
+        self.a.refresh_from_db();self.b.refresh_from_db();batch.refresh_from_db()
+        self.assertEqual(self.a.group,self.group);self.assertEqual(self.b.group,other_group)
+        self.assertIsNone(batch.reverted_at)
+
 
 import json, os, shutil, subprocess
 from pathlib import Path
@@ -95,7 +125,7 @@ class BulkPositionGroupBrowserTests(StaticLiveServerTestCase):
     serialized_rollback = True
 
     def test_selected_positions_can_be_grouped_from_catalogue(self):
-        BrigadeCatalogTests.setUp(self)
+        catalogue_fixtures.BrigadeCatalogTests.setUp(self)
         a=Brigade.objects.create(company=self.company,name='Электромонтажник 4 разряда')
         b=Brigade.objects.create(company=self.company,name='Электромонтажник 5 разряда')
         other=Brigade.objects.create(company=self.company,name='Сварщик')

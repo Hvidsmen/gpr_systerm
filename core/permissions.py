@@ -223,7 +223,8 @@ def check_route(user, match, method):
             'employee_list', 'employee_detail', 'employee_create', 'employee_update',
             'brigade_list', 'brigade_create', 'brigade_update', 'brigade_export',
             'brigade_import', 'brigade_import_template', 'brigade_merge', 'brigade_batch_merge',
-            'brigade_link_employees', 'brigade_bulk_group', 'brigade_group_list',
+            'brigade_link_employees', 'brigade_bulk_group', 'brigade_group_history',
+            'brigade_group_undo', 'brigade_group_list',
             'brigade_group_create', 'brigade_group_update', 'brigade_group_merge',
             'brigade_macro_group_list', 'brigade_macro_group_create', 'position_list', 'position_update',
         }
@@ -286,7 +287,8 @@ def check_route(user, match, method):
         require_roles(user, {'ADMIN', 'HR_HEAD', 'PLANNER','PEREVAKHTA_SPECIALIST'});return
     if namespace=='resources' and name in {
         'brigade_list','brigade_create','brigade_update','brigade_export','brigade_import','brigade_import_template',
-        'brigade_merge','brigade_batch_merge','brigade_link_employees','brigade_bulk_group','brigade_group_list',
+        'brigade_merge','brigade_batch_merge','brigade_link_employees','brigade_bulk_group',
+        'brigade_group_history','brigade_group_undo','brigade_group_list',
         'brigade_group_create','brigade_group_update','brigade_group_merge','brigade_macro_group_list',
         'brigade_macro_group_create','position_list','position_update'}:
         read=name.endswith(('_list','_export'))

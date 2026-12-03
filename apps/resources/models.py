@@ -167,6 +167,20 @@ class Brigade(BaseCompanyModel):
         return self.name
 
 
+class BrigadeGroupAssignmentBatch(BaseCompanyModel):
+    """One reversible bulk assignment of positions to a catalogue group."""
+    created_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT,
+        related_name='position_group_assignments')
+    rows = models.JSONField(default=list)
+    reverted_at = models.DateTimeField(null=True, blank=True)
+    reverted_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='reverted_position_group_assignments')
+    revert_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ['-created_at','-pk']
+
+
 class BrigadeMember(BaseCompanyModel):
     brigade = models.ForeignKey(
         Brigade, on_delete=models.CASCADE,
