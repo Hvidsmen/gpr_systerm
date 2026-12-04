@@ -120,6 +120,9 @@ path('equipment/import-errors/<int:pk>/',transport_import_views.correction,name=
 from .equipment_group_import import import_groups as equipment_group_import
 urlpatterns += [path("equipment-units/import-groups/",equipment_group_import,name="equipment_group_import")]
 
+from .equipment_bulk_group import assign_group as equipment_bulk_group
+urlpatterns += [path("equipment-types/assign-group/",equipment_bulk_group,name="equipment_bulk_group")]
+
 from .equipment_inline import create_planning_type
 urlpatterns += [path("equipment-types/quick-create/",create_planning_type,name="equipment_type_quick_create")]
 

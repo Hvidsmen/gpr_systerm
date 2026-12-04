@@ -206,6 +206,8 @@ class EquipmentTypeListView(CatalogFilterMixin, CompanyRequiredMixin, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        from .equipment_bulk_group import EquipmentGroupAssignmentForm
+        context['equipment_group_assignment_form'] = EquipmentGroupAssignmentForm(company=self.get_company(), prefix='assignment')
         context['equipment_view'] = self.get_view_mode()
         context['equipment_grouped'] = context['equipment_view'] == 'groups'
         context['equipment_hierarchical'] = context['equipment_view'] != 'table'

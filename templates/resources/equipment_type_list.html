@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load access static %}
 {% block title %}Справочник техники{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'resources/equipment_catalogue.css' %}?v=20261030-unified-nav">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'resources/equipment_catalogue.css' %}?v=20261030-unified-nav"><link rel="stylesheet" href="{% static 'resources/brigade_bulk_group.css' %}">{% endblock %}
 {% block content %}
 <div class="equipment-catalogue" data-equipment-catalogue data-company="{{ request.user.company_id }}" data-filtered="{{ filters_active|yesno:'true,false' }}">
 <header class="equipment-catalogue-heading">
@@ -26,16 +26,17 @@
 {% with bulk_route='resources:bulk_delete' bulk_kind='equipment' %}
 <div class="equipment-list-tools"><strong class="small">Результаты</strong>
 
-{% if equipment_types %}{% if equipment_hierarchical %}<button type="button" class="btn btn-sm btn-outline-secondary" data-equipment-fold="open">Развернуть все</button><button type="button" class="btn btn-sm btn-outline-secondary" data-equipment-fold="close">Свернуть все</button>{% endif %}{% if request.user|may:bulk_route %}<button type="button" class="btn btn-sm btn-outline-secondary ms-auto" data-equipment-select-page>{% if equipment_hierarchical %}Выбрать все найденные{% else %}Выбрать на странице{% endif %}</button>{% endif %}{% endif %}
+{% if equipment_types %}{% if equipment_hierarchical %}<button type="button" class="btn btn-sm btn-outline-secondary" data-equipment-fold="open">Развернуть все</button><button type="button" class="btn btn-sm btn-outline-secondary" data-equipment-fold="close">Свернуть все</button>{% endif %}{% if request.user|may:bulk_route or request.user|may:'resources:equipment_bulk_group' %}<button type="button" class="btn btn-sm btn-outline-secondary ms-auto" data-equipment-select-page>{% if equipment_hierarchical %}Выбрать все найденные{% else %}Выбрать на странице{% endif %}</button>{% endif %}{% endif %}
 </div>
 {% include 'bulk/toolbar.html' with bulk_contextual=True %}
+{% include 'resources/_equipment_bulk_group.html' %}
 {% if equipment_types %}
   {% if equipment_grouped %}
     {% for category in equipment_category_groups %}
     <details class="equipment-category" data-equipment-category="{{ category.category.pk|default:'none' }}" open>
       <summary><strong>{{ category.label }}</strong><span class="equipment-catalogue-count">Записей: {{ category.count }}</span></summary>
       <div class="equipment-category-body">
-        {% if request.user|may:bulk_route %}<button type="button" class="btn btn-sm btn-link mb-2" data-equipment-select-category>Выбрать записи группы</button>{% endif %}
+        {% if request.user|may:bulk_route or request.user|may:'resources:equipment_bulk_group' %}<button type="button" class="btn btn-sm btn-link mb-2" data-equipment-select-category>Выбрать записи группы</button>{% endif %}
         {% for node in category.nodes %}{% include 'resources/_equipment_type_node.html' %}{% endfor %}
       </div>
     </details>{% endfor %}

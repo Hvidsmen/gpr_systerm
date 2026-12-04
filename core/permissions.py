@@ -278,7 +278,7 @@ def check_route(user, match, method):
         equipment_routes = {
             'equipment_type_list', 'equipment_type_create', 'equipment_type_update',
             'equipment_type_export', 'equipment_type_import', 'equipment_import_template',
-            'equipment_type_merge', 'equipment_type_quick_create', 'equipment_crew',
+            'equipment_type_merge', 'equipment_type_quick_create', 'equipment_bulk_group', 'equipment_crew',
             'equipment_category_list', 'equipment_category_create', 'equipment_category_update',
             'equipment_category_merge', 'equipment_unit_list', 'equipment_unit_detail',
             'equipment_unit_create', 'equipment_unit_update', 'equipment_group_import',
@@ -295,6 +295,8 @@ def check_route(user, match, method):
         raise PermissionDenied('Доступ разрешён только к справочникам вашего направления.')
     if namespace=='resources' and name in {'equipment_unit_list','equipment_unit_detail','equipment_type_list'} and method in {'GET','HEAD'}:
         require_roles(user,EQUIPMENT_CATALOG_READ_ROLES);return
+    if namespace=='resources' and name=='equipment_bulk_group':
+        require_roles(user,EQUIPMENT_CATALOG_EDIT_ROLES);return
     if namespace == 'resources' and name in {'catalogue_review_list', 'catalogue_review_detail'}:
         require_roles(user, {'ADMIN','PLANNER','MANAGER','MECHANIZATION_DISPATCHER','ALL_FACT_DISPATCHER'} | CATALOG_MANAGER_ROLES); return
     if namespace == 'planning' and name in {'catalogue_propose','catalogue_fix'}:

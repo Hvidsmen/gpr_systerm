@@ -1,0 +1,12 @@
+{% load access static %}{% if request.user|may:'resources:equipment_bulk_group' %}
+<dialog class="brigade-group-dialog" data-equipment-bulk-group-dialog aria-labelledby="equipment-bulk-group-title">
+<header class="d-flex justify-content-between align-items-center gap-3"><h2 class="h5 mb-0" id="equipment-bulk-group-title">Сменить группу техники</h2><button type="button" class="btn-close" data-equipment-bulk-group-close aria-label="Закрыть"></button></header>
+<p class="small mt-3" data-equipment-bulk-group-count></p>
+<form method="post" action="{% url 'resources:equipment_bulk_group' %}">{% csrf_token %}
+<input type="hidden" name="return_query" value="{{ request.GET.urlencode }}"><div data-equipment-bulk-group-selection></div>
+{% include 'forms/fields.html' with form=equipment_group_assignment_form %}
+<p class="small text-muted">У моделей группа наследуется от техники для планирования. Поэтому будет изменена плановая позиция, а новая группа автоматически применится ко всем её моделям и машинам с номерами.</p>
+<div class="d-flex gap-2"><button class="btn btn-primary">Применить к выбранным</button><button type="button" class="btn btn-outline-secondary" data-equipment-bulk-group-close>Отмена</button></div>
+</form></dialog>
+<script src="{% static 'resources/equipment_bulk_group.js' %}?v=20261204-1" defer></script>
+{% endif %}

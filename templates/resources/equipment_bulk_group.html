@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}Сменить группу техники{% endblock %}
+{% block content %}
+<h1>Сменить группу техники</h1>
+<p>Выбрано записей: {{ rows|length }}. Будет изменено техники для планирования: {{ root_count }}.</p>
+<details class="mb-3"><summary>Показать выбранные записи</summary><ul>{% for row in rows %}<li>{{ row.name }}{% if row.parent_id %} → {{ row.parent.name }}{% endif %}</li>{% endfor %}</ul></details>
+<form method="post" action="{% url 'resources:equipment_bulk_group' %}" class="card card-body">{% csrf_token %}
+<input type="hidden" name="return_query" value="{{ return_query }}">{% for row in rows %}<input type="hidden" name="selected" value="{{ row.pk }}">{% endfor %}
+{% include 'forms/fields.html' %}
+<p class="small text-muted">Группа меняется у техники для планирования и наследуется всеми её моделями и машинами с номерами.</p>
+<div class="d-flex gap-2"><button class="btn btn-primary">Применить к выбранным</button><a class="btn btn-outline-secondary" href="{{ return_url }}">Отмена</a></div>
+</form>
+{% endblock %}
