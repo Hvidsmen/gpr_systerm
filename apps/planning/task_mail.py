@@ -2,6 +2,7 @@
 from urllib.parse import urljoin
 
 from django.conf import settings
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import EmailMultiAlternatives
 from django.db import transaction
 from django.template.loader import render_to_string
@@ -12,6 +13,69 @@ from apps.accounts import invitation_mail
 from apps.accounts.approval_mail import admin_delivery_users
 from apps.accounts.invitations import safe_mail_error
 from .models import TaskEmailNotice
+
+
+def notice_for_task(task, *, lock=False):
+    """Return the current mail notice without reviving an obsolete approver."""
+    if task.kind == 'APPROVAL':
+        if not task.assigned_to_id:
+            return None
+        from apps.accounts.models import ApprovalNotice
+        query = ApprovalNotice.objects.filter(
+            company=task.company, task_id=task.pk, intended_user_id=task.assigned_to_id)
+        if lock:
+            query = query.select_for_update()
+        return query.order_by('-created_at', '-pk').first()
+    query = TaskEmailNotice.objects.filter(company=task.company, task=task)
+    if lock:
+        query = query.select_for_update()
+    return query.first()
+
+
+def can_resend(user, task):
+    from core.permissions import role_code
+    allowed = user.company_id == task.company_id and (
+        user.is_superuser or role_code(user) == 'ADMIN' or task.created_by_id == user.pk)
+    return bool(allowed and task.status == 'OPEN' and (
+        task.kind != 'APPROVAL' or notice_for_task(task)))
+
+
+@transaction.atomic
+def resend(user, task):
+    """Queue the active task's current notice again and keep an audit event."""
+    from core.permissions import role_code
+    from .models import WorkTask
+    task = WorkTask.objects.select_for_update().select_related('assigned_to').get(
+        pk=task.pk, company=user.company)
+    if not (user.is_superuser or role_code(user) == 'ADMIN' or task.created_by_id == user.pk):
+        raise PermissionDenied('Повторно отправить письмо может автор задания или администратор.')
+    if task.status != 'OPEN':
+        raise ValidationError('Повторная отправка доступна только для активного задания.')
+    notice = notice_for_task(task, lock=True)
+    if task.kind == 'APPROVAL':
+        if notice is None:
+            raise ValidationError('Для текущего согласующего письмо не найдено.')
+        notice.intended_email = notice.intended_user.email if notice.intended_user_id else ''
+        from apps.accounts.approval_mail import send_notice as sender
+    else:
+        if notice is None:
+            notice = TaskEmailNotice(company=task.company, task=task)
+        notice.intended_user = task.assigned_to
+        notice.intended_email = task.assigned_to.email if task.assigned_to_id else ''
+        notice.intended_role = task.role_label if task.target_role else ''
+        sender = send_notice
+    if notice.status == 'PENDING' and notice.pk:
+        raise ValidationError('Письмо уже ожидает отправки.')
+    notice.status = 'PENDING'
+    notice.delivered_to = []
+    notice.delivery_backend = ''
+    notice.error = ''
+    notice.sent_at = None
+    notice.save()
+    from .task_services import event
+    event(task, user, 'Запрошена повторная отправка письма')
+    transaction.on_commit(lambda pk=notice.pk: sender(pk))
+    return notice
 
 
 def queue_task(task):

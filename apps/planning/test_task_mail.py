@@ -67,3 +67,42 @@ class TaskEmailTests(TestCase):
             ('SENT',[self.admin.email]))
         self.assertEqual(len(mail.outbox),2)
         self.assertTrue(mail.outbox[1].subject.startswith('Согласование:'))
+
+    def test_admin_can_resend_regular_task_email_from_task_card(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            task=WorkTask.objects.create(company=self.company,key='mail:resend:regular',kind='MANUAL',
+                title='Повторное письмо по заданию',description='Проверить повторную отправку.',
+                assigned_to=self.assignee,created_by=self.admin)
+        self.assertEqual(len(mail.outbox),1)
+        self.client.force_login(self.admin)
+        url=reverse('planning:task_detail',args=[task.pk])
+        self.assertContains(self.client.get(url),'Повторно отправить письмо')
+        with self.captureOnCommitCallbacks(execute=True):
+            response=self.client.post(url,{'action':'resend_email'})
+        self.assertRedirects(response,url)
+        notice=TaskEmailNotice.objects.get(task=task)
+        self.assertEqual((notice.status,notice.delivered_to),('SENT',[self.admin.email]))
+        self.assertEqual(len(mail.outbox),2)
+        self.assertTrue(task.events.filter(action='Запрошена повторная отправка письма',actor=self.admin).exists())
+        self.client.force_login(self.assignee)
+        self.assertNotContains(self.client.get(url),'Повторно отправить письмо')
+        self.assertEqual(self.client.post(url,{'action':'resend_email'}).status_code,403)
+        self.assertEqual(len(mail.outbox),2)
+
+    def test_admin_can_resend_current_approval_email_from_task_card(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            task=WorkTask.objects.create(company=self.company,key='mail:resend:approval',kind='APPROVAL',
+                title='Повторное согласование ГПР',target_role='HR_HEAD',assigned_to=self.assignee,
+                created_by=self.admin)
+            queue_approval(task,'GPR','HR',self.assignee)
+        self.assertEqual(len(mail.outbox),1)
+        self.client.force_login(self.admin)
+        url=reverse('planning:task_detail',args=[task.pk])
+        self.assertContains(self.client.get(url),'Повторно отправить письмо')
+        with self.captureOnCommitCallbacks(execute=True):
+            response=self.client.post(url,{'action':'resend_email'})
+        self.assertRedirects(response,url)
+        notice=ApprovalNotice.objects.get(task_id=task.pk)
+        self.assertEqual((notice.status,notice.delivered_to),('SENT',[self.admin.email]))
+        self.assertEqual(len(mail.outbox),2)
+        self.assertTrue(mail.outbox[-1].subject.startswith('Согласование:'))

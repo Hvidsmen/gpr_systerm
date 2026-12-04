@@ -163,7 +163,8 @@ class TaskDetail(View):
             executor=service_editor_allowed(request.user,task.schedule if task.schedule_id else task.version)
         author=role_code(request.user)!='OBSERVER' and task.created_by_id==request.user.pk
         can_comment=role_code(request.user)!='OBSERVER' and (role_code(request.user)!='CEO' or executor or author)
-        return render(request,'planning/task_detail.html',{'submission_action_label':next_label,'task':task,'target_url':link(task),'movement_batch_approval':movement_batch,'movement_approval_rows':movement_rows,'personnel_departure_approval':task.key.startswith('personnel-movement-approval:'),'executor':executor,'author':author,'events':task.events.select_related('actor'),'children':service.visible(request.user).filter(estimate_id=task.estimate_id,kind='REMARK') if task.kind=='ESTIMATE' and task.estimate_id else service.visible(request.user).filter(parent=task),'can_comment':can_comment,'fact_completion_without_check':task.kind=='FACT' and task.assigned_to and role_code(task.assigned_to)=='DISPATCHER','fact_sections':[(key,LABELS[key]) for key in LABELS if key in required] if required else [('works','Работы'),('labor','Персонал'),('equipment','Техника'),('fuel','ГСМ')]})
+        from .task_mail import can_resend,notice_for_task
+        return render(request,'planning/task_detail.html',{'submission_action_label':next_label,'task':task,'target_url':link(task),'movement_batch_approval':movement_batch,'movement_approval_rows':movement_rows,'personnel_departure_approval':task.key.startswith('personnel-movement-approval:'),'executor':executor,'author':author,'events':task.events.select_related('actor'),'children':service.visible(request.user).filter(estimate_id=task.estimate_id,kind='REMARK') if task.kind=='ESTIMATE' and task.estimate_id else service.visible(request.user).filter(parent=task),'can_comment':can_comment,'can_resend_email':can_resend(request.user,task),'email_notice':notice_for_task(task),'fact_completion_without_check':task.kind=='FACT' and task.assigned_to and role_code(task.assigned_to)=='DISPATCHER','fact_sections':[(key,LABELS[key]) for key in LABELS if key in required] if required else [('works','Работы'),('labor','Персонал'),('equipment','Техника'),('fuel','ГСМ')]})
     def post(self,request,pk):
         if role_code(request.user)=='OBSERVER':raise PermissionDenied
         task=get_object_or_404(service.visible(request.user),pk=pk)
@@ -173,6 +174,11 @@ class TaskDetail(View):
         action=request.POST.get('action');text=request.POST.get('text','')[:8000]
         try:
             if action=='take':service.take(request.user,task)
+            elif action=='resend_email':
+                from .task_mail import resend
+                resend(request.user,task)
+                messages.success(request,'Письмо по заданию поставлено на повторную отправку.')
+                return redirect('planning:task_detail',pk=pk)
             elif action=='profile_done':
                 if not task.key.startswith('profile-resources:') or not service.is_executor(request.user,task):raise PermissionDenied
                 from .preparation import service_ready
