@@ -92,8 +92,14 @@
  }
  const pendingAddKey='plan-add-after-save:'+location.pathname;
  try{const pending=sessionStorage.getItem(pendingAddKey);sessionStorage.removeItem(pendingAddKey);if(pending&&!root.querySelector('#allocation-editor .errorlist'))requestAnimationFrame(()=>{resourceKind(pending);addDialog.showModal();});}catch{}
+ function addFlush(){
+  if(daily)return window.smgSaveUI?.flush;
+  if(document.querySelector('[data-month-grid]'))return window.planMonthAutosave?.flush;
+  return null;
+ }
  root.querySelectorAll('[data-plan-add-resource]').forEach(button=>button.addEventListener('click',async()=>{
-  if(daily&&window.smgSaveUI?.flush){if(!await window.smgSaveUI.flush())return;}
+  const flush=addFlush();
+  if(flush){if(!await flush())return;}
   else if(!canLeave()){
    const editor=document.getElementById('allocation-editor');
    if(editor?.dataset.dirty==='true'){try{sessionStorage.setItem(pendingAddKey,button.dataset.planAddResource);}catch{}editor.requestSubmit();}
@@ -101,6 +107,16 @@
   }
   resourceKind(button.dataset.planAddResource);addDialog.showModal();
  }));
+ const addForm=addDialog?.querySelector('form');let addSubmitting=false;
+ addForm?.addEventListener('submit',async event=>{
+  const flush=addFlush();if(!flush)return;
+  event.preventDefault();event.stopPropagation();
+  if(addSubmitting)return;
+  addSubmitting=true;const submitter=event.submitter,caption=submitter?.textContent;
+  if(submitter){submitter.disabled=true;submitter.textContent='Добавление…';}
+  if(await flush()){HTMLFormElement.prototype.submit.call(addForm);return;}
+  addSubmitting=false;if(submitter){submitter.disabled=false;submitter.textContent=caption;}
+ },true);
  root.querySelectorAll('[data-plan-close-dialog]').forEach(button=>button.addEventListener('click',()=>button.closest('dialog').close()));
  root.querySelector('[data-plan-excel-help]').addEventListener('click',()=>root.querySelector('[data-plan-excel-dialog]').showModal());
  if(addDialog?.querySelector('.errorlist')&&addDialog.querySelector('[name=kind]').value!=='work'){resourceKind(addDialog.querySelector('[name=kind]').value||'labor');addDialog.showModal();}

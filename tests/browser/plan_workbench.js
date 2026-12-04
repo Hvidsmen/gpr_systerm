@@ -18,9 +18,13 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
    const popup=dialog.locator('.search-select-popup:not([hidden])');
    await popup.locator('input').fill('Экскаватор с машинистом');
    await popup.getByRole('option',{name:'Экскаватор с машинистом',exact:true}).click();
+   const daily=await page.locator('[data-plan-workbench]').getAttribute('data-plan-workbench')==='smg';
+   if(daily){
+    const pending=page.locator('[data-smg-section=work] .smg-day-input').first();
+    await pending.fill(String(Number(await pending.inputValue())+1));
+   }
    await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),dialog.getByRole('button',{name:'Добавить в план',exact:true}).click()]);
    const labor=await page.locator('[data-smg-section=labor]').innerText();assert(labor.includes('Машинист')&&labor.includes('Помощник'),'Adding equipment includes catalogue crew positions');
-   const daily=await page.locator('[data-plan-workbench]').getAttribute('data-plan-workbench')==='smg';
    const selector=daily?'.smg-day-input':'[data-plan-month-input]';
    const machine=()=>page.locator('[data-plan-entry][data-label="Экскаватор с машинистом"] '+selector).first();
    const people=()=>page.locator('[data-plan-entry][data-label="Машинист"] '+selector).first();
