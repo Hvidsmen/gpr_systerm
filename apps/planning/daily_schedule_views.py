@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError, PermissionDenied
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, render, redirect
 from django.http import JsonResponse
+from django.urls import reverse
 from django.views import View
 from core.permissions import require_roles, READ_ROLES, PLAN_ROLES, RMM_SERVICE, role_code,scope_queryset
 from .models import GlobalPlanVersion, DailySchedule, DailyScheduleEntry
@@ -150,9 +151,10 @@ class DailyScheduleDetail(View):
             configure_add_form(form,request.user,schedule)
         if form.is_valid():
             try:
-                add_entry(request.user,schedule,form.cleaned_data)
+                added=add_entry(request.user,schedule,form.cleaned_data)
+                entry=added[0] if isinstance(added,list) else added
                 messages.success(request,'Строка добавлена. Заполните дневные значения в таблице и сохраните изменения.')
-                return redirect('planning:daily_schedule_detail',pk=pk)
+                return redirect(reverse('planning:daily_schedule_detail',args=[pk])+'?focus_entry='+str(entry.pk))
             except ValidationError as exc:form.add_error(None,exc)
         return self.get(request,pk,add_form=form)
 

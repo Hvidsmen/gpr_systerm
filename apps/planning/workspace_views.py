@@ -442,8 +442,13 @@ class WorkspaceEdit(View):
             if form.is_valid():
                 try:
                     created=add_month_resource(request.user,version,selected,form.cleaned_data)
+                    from .plan_workbench import month_resource_fields
+                    kind,fields=month_resource_fields(form.cleaned_data)
+                    focus=version.resource_allocations.filter(month=selected,kind=kind,**fields).values_list('pk',flat=True).first()
                     messages.success(request,'Ресурс добавлен. Заполните месячные значения и сохраните план.' if created else 'Этот ресурс уже есть в месяце. Измените его значения в таблице.')
-                    return redirect(reverse('planning:workspace_edit',args=[version.pk])+'?month='+selected.isoformat())
+                    url=reverse('planning:workspace_edit',args=[version.pk])+'?month='+selected.isoformat()
+                    if focus:url+='&focus_resource='+str(focus)
+                    return redirect(url)
                 except ValidationError as exc:form.add_error(None,exc)
             works,resources=self.forms(request,version,selected)
             ctx=self.context(request,version,selected,months,works,resources);ctx['plan_add_form']=form

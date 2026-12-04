@@ -115,7 +115,13 @@ class MonthlyGridTests(TestCase):
     def test_adding_a_branch_adds_selected_months_without_overwriting_existing_values(self):
         response=self.client.post(self.url,{'action':'add_work','selection':'package:'+str(self.simple.pk),'months':[str(JAN),str(FEB)]})
         self.assertEqual(response.status_code,302,response.content);self.simple_row.refresh_from_db();self.assertEqual(self.simple_row.quantity,5)
+        self.assertIn(f'focus_work={self.simple.pk}',response.url)
         self.assertTrue(self.version.work_allocations.filter(work=self.simple,month=FEB,quantity=0).exists())
+    def test_adding_resource_redirects_to_its_period_row(self):
+        response=self.client.post(self.url,{'action':'add_resource','kind':'equipment','equipment':self.equipment.pk,'months':[str(FEB)]})
+        self.assertEqual(response.status_code,302,response.content)
+        row=self.version.resource_allocations.get(kind='equipment',equipment_type=self.equipment,month=FEB)
+        self.assertIn('focus_key='+monthly_grid.identity(row),response.url)
     def test_adding_checked_object_scope_to_grid_uses_only_selected_work(self):
         facility=ComplexObject.objects.create(company=self.company,construction_object=self.obj,section=self.composite.section,name='УЗА 44')
         self.composite.complex_object=facility;self.composite.save(update_fields=['complex_object'])

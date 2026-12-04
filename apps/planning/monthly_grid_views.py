@@ -7,6 +7,7 @@ from core.sqlite_busy import retry_sqlite_busy, is_sqlite_busy, BUSY_MESSAGE
 from django.http import JsonResponse,Http404
 from django.shortcuts import render,redirect
 from django.urls import reverse
+from urllib.parse import urlencode
 from django.views import View
 from core.permissions import require_planning_object,role_code
 from .workspace_views import version_for
@@ -80,18 +81,24 @@ class WorkspaceMonths(View):
             raise ValidationError([str(error) for errors in form.errors.values() for error in errors])
         if action=='add_work':
             from .work_selection import resolve_checked,extend_allocation
-            for work,selected in resolve_checked(form.works,form.cleaned_data['selection'],form.cleaned_data['branch_selections'],form.cleaned_data['object_customized'],user=request.user):
+            branch=resolve_checked(form.works,form.cleaned_data['selection'],form.cleaned_data['branch_selections'],form.cleaned_data['object_customized'],user=request.user)
+            for work,selected in branch:
                 for month in form.cleaned_data['months']:
                     row,created=WorkMonthAllocation.objects.get_or_create(company=locked.company,version=locked,work=work,month=date.fromisoformat(month),defaults={'selected_item_ids':selected})
                     if not created:extend_allocation(row,selected)
+            focus={'focus_work':branch[0][0].pk} if branch else {}
         else:
-            from .plan_workbench import add_month_resource
+            from .plan_workbench import add_month_resource,month_resource_fields
             months={m.isoformat():m for m in monthly_grid.editable_months(locked)}
             selected=request.POST.getlist('months')
             if not selected or any(m not in months for m in selected):raise ValidationError('Выберите доступные месяцы.')
             if form.cleaned_data['kind']=='work':raise ValidationError('Для работы используйте кнопку «Добавить работы».')
             for month in sorted(set(selected)):add_month_resource(request.user,locked,months[month],form.cleaned_data)
+            kind,fields=month_resource_fields(form.cleaned_data)
+            row=locked.resource_allocations.filter(month=months[sorted(set(selected))[0]],kind=kind,**fields).first()
+            focus={'focus_key':monthly_grid.identity(row)} if row else {}
         locked.snapshot={};locked.save(update_fields=['snapshot'])
+        return focus
 
     def post(self,request,pk):
         version=self.version(request,pk)
@@ -120,9 +127,10 @@ class WorkspaceMonths(View):
         status=400
         if form.is_valid():
             try:
-                self.add_rows(request,version,action)
+                focus=self.add_rows(request,version,action)
                 messages.success(request,'Строки добавлены в выбранные месяцы. Существующие значения сохранены.')
-                return redirect('planning:workspace_months',pk=version.pk)
+                url=reverse('planning:workspace_months',args=[version.pk])
+                return redirect(url+('?'+urlencode(focus) if focus else ''))
             except ValidationError as exc:form.add_error(None,exc)
             except OperationalError as exc:
                 if not is_sqlite_busy(exc):raise

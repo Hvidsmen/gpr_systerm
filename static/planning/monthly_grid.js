@@ -115,5 +115,13 @@
  root.addEventListener('toggle',layout,true);window.addEventListener('resize',layout);
  if(window.ResizeObserver){const observer=new ResizeObserver(layout);[root,view,action,root.querySelector('.plan-workbench-add')].filter(Boolean).forEach(el=>observer.observe(el));}size();
  try{const key='gpr-month-grid:'+location.pathname,saved=JSON.parse(sessionStorage.getItem(key)||'null');sessionStorage.removeItem(key);if(saved){root.querySelectorAll('[data-grid-fold]').forEach(node=>node.open=!(saved.folded||[]).includes(node.dataset.gridFold));requestAnimationFrame(()=>{view.scrollLeft=saved.left;sync(view);scrollTo(0,saved.top);});}}catch{}
+ const focusParams=new URLSearchParams(location.search),focusWork=focusParams.get('focus_work'),focusKey=focusParams.get('focus_key');
+ const focused=focusKey?root.querySelector('[data-grid-entry][data-key="'+CSS.escape(focusKey)+'"]'):focusWork?root.querySelector('[data-grid-entry][data-work-id="'+CSS.escape(focusWork)+'"]'):null;
+ if(focused){
+  for(let parent=focused.parentElement;parent&&parent!==root;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
+  focused.hidden=false;focused.classList.add('plan-added-focus');
+  requestAnimationFrame(()=>{focused.scrollIntoView({block:'center',inline:'nearest'});focused.querySelector('input:not(:disabled)')?.focus({preventScroll:true});});
+  focusParams.delete('focus_work');focusParams.delete('focus_key');const query=focusParams.toString();history.replaceState(null,'',location.pathname+(query?'?'+query:'')+location.hash);
+ }
  window.addEventListener('beforeunload',event=>{if(saving||dirty().length||totalInputs.some(input=>input.value!==input.dataset.originalTotal)){event.preventDefault();event.returnValue='';}});
 })();

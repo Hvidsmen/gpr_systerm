@@ -21,6 +21,16 @@ def decimal(value):
     except InvalidOperation:return ZERO
 
 
+def month_resource_fields(data):
+    """Return the persisted identity of a resource selected in an add form."""
+    kind=data.get('kind')
+    if kind not in {'labor','equipment','fuel'}:raise ValidationError('Выберите вид ресурса.')
+    fields={'labor':{'brigade':data.get('brigade')},
+        'equipment':{'equipment_type':data.get('equipment'),'equipment_number':''},
+        'fuel':{'fuel_type':data.get('fuel'),'equipment_ref':''}}[kind]
+    return kind,fields
+
+
 def catalogue_options(works,choices,included=None):
     included=included or {}
     parents={w.pk:w for w in works.select_related('complex_object')}
@@ -182,13 +192,11 @@ def add_month_resource(user,version,month,data):
     from .preparation import require_resource_input
     version=GlobalPlanVersion.objects.select_for_update().get(pk=version.pk,company=user.company)
     from .formation_access import can_edit_resource
-    kind=data.get('kind');brigade=data.get('brigade')
+    kind,fields=month_resource_fields(data);brigade=data.get('brigade')
     if not can_edit_resource(user,version,kind,brigade,'add'):raise PermissionDenied('Добавление этого ресурса не разрешено матрицей формирования плана.')
     require_planning_object(user,version.construction_object_id)
     from .bulk_add import editable_months
     if month not in editable_months(version):raise ValidationError('Месяц недоступен для редактирования.')
-    if kind not in {'labor','equipment','fuel'}:raise ValidationError('Выберите вид ресурса.')
-    fields={'labor':{'brigade':data.get('brigade')},'equipment':{'equipment_type':data.get('equipment'),'equipment_number':''},'fuel':{'fuel_type':data.get('fuel'),'equipment_ref':''}}[kind]
     from .table_resource_crew import shifts
     crew_data={'members':[]} if kind=='equipment' and not data.get('add_crew',True) else {}
     if kind=='equipment' and shifts(data.get('shifts_per_day',1))!=1:

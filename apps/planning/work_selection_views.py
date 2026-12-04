@@ -7,6 +7,8 @@ from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
 from django.http import Http404,JsonResponse
 from django.shortcuts import get_object_or_404,redirect
+from django.urls import reverse
+from urllib.parse import urlencode
 from core.permissions import PLAN_ROLES,require_roles,require_planning_object
 from apps.works.models import ProjectWork
 from .models import GlobalPlanVersion,WorkMonthAllocation
@@ -125,6 +127,7 @@ def add_branch(request,pk):
     version=GlobalPlanVersion.objects.select_for_update().select_related('workspace').get(pk=version.pk)
     if version.status not in {'DRAFT','REJECTED'}:raise PermissionDenied('Состав меняется только в черновике.')
     form=BranchForm(request.POST,version=version,user=request.user)
+    branch=[]
     try:
         if not form.is_valid():raise ValidationError('Выберите доступную позицию и месяцы.')
         branch=resolve_checked(form.works,form.cleaned_data['selection'],form.cleaned_data['branch_selections'],form.cleaned_data['object_customized'],user=request.user)
@@ -137,4 +140,7 @@ def add_branch(request,pk):
             version.snapshot={};version.save(update_fields=['snapshot'])
         messages.success(request,'Выбранная ветка добавлена. Существующие объёмы сохранены.')
     except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
+    if branch:
+        params={'month':form.cleaned_data['months'][0],'focus_work':branch[0][0].pk}
+        return redirect(reverse('planning:workspace_edit',args=[version.pk])+'?'+urlencode(params))
     return redirect('planning:workspace_edit',pk=version.pk)

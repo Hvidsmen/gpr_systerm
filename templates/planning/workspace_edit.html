@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% load access static %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'planning/plan_actions.css' %}?v=20261204-crew-warning"><link rel="stylesheet" href="{% static 'planning/report_matrix.css' %}"><link rel="stylesheet" href="{% static 'planning/plan_workbench.css' %}?v=20261029-tree-gutter">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'planning/plan_actions.css' %}?v=20261204-crew-warning"><link rel="stylesheet" href="{% static 'planning/report_matrix.css' %}"><link rel="stylesheet" href="{% static 'planning/plan_workbench.css' %}?v=20261204-added-focus">{% endblock %}
 {% block content %}
 <div class="plan-workbench" data-plan-workbench="gpr">
 {% include 'planning/planning_tabs.html' %}
@@ -421,8 +421,6 @@ wireResources();
 wireSubworks();
 refreshRowFilters();
 window.addEventListener('gpr-resources-changed',()=>refreshRowFilters());
-const focusWork=new URLSearchParams(window.location.search).get('focus_work');
-if(focusWork){const row=Array.from(document.querySelectorAll('#work-rows .allocation-row')).find(r=>r.querySelector('[name$="-work"]')?.value===focusWork);if(row){revealAllocationRow(row);row.scrollIntoView({block:'center'});row.querySelector('[name$="-quantity"]')?.focus();}}
 document.querySelectorAll('.allocation-row .errorlist').forEach(error=>revealAllocationRow(error.closest('.allocation-row')));
 </script>
 </div>

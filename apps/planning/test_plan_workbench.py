@@ -43,13 +43,16 @@ class PlanWorkbenchTests(TestCase):
         self.assertContains(response,'data-plan-completion-row')
 
     def test_same_resource_addition_creates_zero_rows_by_type_without_numbers(self):
-        for url in [self.url,self.smg_url]:
+        for url,focus in [(self.url,'focus_resource='),(self.smg_url,'focus_entry=')]:
             response=self.client.post(url,{'action':'add_table_resource','kind':'equipment','equipment':self.equipment.pk,'reference':'IGNORE','rate':'15'})
             self.assertEqual(response.status_code,302)
+            self.assertIn(focus,response.url)
         row=self.version.resource_allocations.get(kind='equipment')
         self.assertEqual((row.count,row.hours,row.equipment_number),(0,0,''))
         entry=self.schedule.entries.get(kind='equipment')
         self.assertTrue(all(r['equipment_number']=='' and Decimal(r['planned_count'])==0 for r in entry.rows))
+        self.assertContains(self.client.get(self.url),f'data-resource-id="{row.pk}"')
+        self.assertContains(self.client.get(self.smg_url),f'data-entry-id="{entry.pk}"')
         variant=EquipmentType.objects.create(company=self.company,parent=self.equipment,name='Модель с номером')
         self.assertEqual(self.client.post(self.url,{'action':'add_table_resource','kind':'equipment','equipment':variant.pk}).status_code,400)
         self.assertEqual(self.version.resource_allocations.filter(kind='equipment').count(),1)
@@ -84,6 +87,7 @@ class PlanWorkbenchTests(TestCase):
         response=self.client.post(self.smg_url,{'kind':'work','selection':'item:'+str(self.a.pk)})
         self.assertEqual(response.status_code,302)
         entry=self.schedule.entries.get(kind='work');self.assertEqual([i['id'] for i in entry.metadata['items']],[self.a.pk])
+        self.assertIn(f'focus_entry={entry.pk}',response.url)
         self.assertTrue(all(Decimal(r['quantity'])==0 for r in entry.rows))
 
     def test_smg_row_removal_is_revision_checked_and_preserves_catalogue(self):

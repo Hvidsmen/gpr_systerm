@@ -16,6 +16,7 @@
  const search=document.getElementById('smg-search'),kind=document.getElementById('smg-kind'),deviations=document.getElementById('smg-deviations');
  const notice=root.querySelector('[data-plan-copy-status]');
  const filters={};
+ const focusParams=new URLSearchParams(location.search);
  const message=text=>{notice.textContent=text;};
  function source(entry,field,item=''){
   if(!entry.dataset.nativePrefix)return null;
@@ -341,6 +342,17 @@
  matrix.addEventListener('input',event=>{if(event.target.closest('[data-smg-section=equipment],[data-smg-section=labor]'))syncTableCrew();});
  requestAnimationFrame(()=>{syncTableCrew();if(daily){matrix.querySelectorAll('[data-smg-fill-month]').forEach(fill=>refreshMonthFill(fill.closest('tr')));matrix.querySelectorAll('[data-smg-total-input]').forEach(total=>refreshWorkTotal(total.closest('tr'),true));}refreshResourceTotals();});
  filter();
+ const focusEntry=focusParams.get('focus_entry'),focusWork=focusParams.get('focus_work'),focusResource=focusParams.get('focus_resource');
+ const focused=focusEntry?matrix.querySelector('[data-entry-id="'+CSS.escape(focusEntry)+'"]'):
+  focusResource?matrix.querySelector('[data-resource-id="'+CSS.escape(focusResource)+'"]'):
+  focusWork?matrix.querySelector('[data-work-id="'+CSS.escape(focusWork)+'"]'):null;
+ if(focused){
+  for(let parent=focused.parentElement;parent&&parent!==root;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
+  focused.hidden=false;focused.classList.add('plan-added-focus');
+  requestAnimationFrame(()=>{focused.scrollIntoView({block:'center',inline:'nearest'});focused.querySelector('input:not([type=hidden]):not(:disabled)')?.focus({preventScroll:true});});
+  for(const name of ['focus_entry','focus_work','focus_resource'])focusParams.delete(name);
+  const query=focusParams.toString();history.replaceState(null,'',location.pathname+(query?'?'+query:'')+location.hash);
+ }
 })();
 
 // Keep the common monthly editor heading aligned while the tree changes depth.

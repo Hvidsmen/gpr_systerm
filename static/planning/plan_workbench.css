@@ -36,3 +36,6 @@
 
 /* Aligned tables extend to the common axis; keep their paint out of the tree gutter. */
 .gpr-editor-grid .matrix-scroll{clip-path:inset(0 0 0 var(--gpr-inset,0px));border-radius:0}
+.plan-added-focus>tr>*{animation:plan-added-focus 2.4s ease-out}
+@keyframes plan-added-focus{0%,35%{background:#fff3bf;box-shadow:inset 4px 0 #f0ad00}100%{background:inherit;box-shadow:none}}
+@media (prefers-reduced-motion:reduce){.plan-added-focus>tr>*{animation:none;background:#fff3bf}}
