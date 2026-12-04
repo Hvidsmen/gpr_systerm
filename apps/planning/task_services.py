@@ -218,6 +218,24 @@ def create_repair(version,actor,comment):
 
 
 def sync_company(company):
+    # Versions deployed before resource confirmation closed the manager task
+    # only at submission time. Reconcile those already-confirmed tasks when
+    # the inbox is opened so they do not remain active forever.
+    from .preparation import sync_ready_task
+    seen=set()
+    legacy_tasks=WorkTask.objects.filter(
+        company=company,key__startswith='prepare-resources:',status__in=ACTIVE,
+    ).select_related('version__preparation','schedule__preparation').defer(
+        'version__snapshot','schedule__source__snapshot',
+    )
+    for task in legacy_tasks:
+        owner=task.schedule if task.schedule_id else task.version
+        marker=(type(owner),owner.pk)
+        if marker in seen:continue
+        seen.add(marker)
+        try:preparation=owner.preparation
+        except AttributeError:continue
+        sync_ready_task(owner,preparation)
     from apps.resources.catalogue_tasks import sync_company as sync_catalogue_tasks
     sync_catalogue_tasks(company)
     for estimate in EstimateReviewTask.objects.filter(company=company).select_related('version','schedule__source').defer('version__snapshot','schedule__source__snapshot').iterator():estimate_task(estimate)

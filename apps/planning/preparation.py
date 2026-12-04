@@ -359,6 +359,21 @@ def service_ready(user,owner):
     return task
 
 
+def sync_ready_task(owner,preparation=None,actor=None):
+    """Close a legacy active manager task when its resources are already current."""
+    preparation=preparation or record(owner)
+    if not preparation or not preparation.resources_ready_at:
+        return False
+    if preparation.resources_fingerprint!=resource_signature(owner):
+        return False
+    from .task_services import state
+    tasks=list(resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']))
+    for task in tasks:
+        state(task,'DONE',actor or preparation.resources_ready_by,
+            'Ресурсы подтверждены руководителем проекта, начальником участка или администратором.')
+    return bool(tasks)
+
+
 @transaction.atomic
 def ready(user,owner):
     if owner.company_id!=user.company_id:raise PermissionDenied
@@ -374,9 +389,7 @@ def ready(user,owner):
     preparation.resources_fingerprint=resource_signature(owner);preparation.resources_ready_at=timezone.now()
     preparation.resources_ready_by=user
     preparation.save(update_fields=['resources_fingerprint','resources_ready_at','resources_ready_by','updated_at'])
-    from .task_services import state
-    for task in resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']):
-        state(task,'DONE',user,'Ресурсы подтверждены руководителем проекта, начальником участка или администратором.')
+    sync_ready_task(owner,preparation,user)
     return preparation
 
 

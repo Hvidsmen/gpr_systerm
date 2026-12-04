@@ -71,6 +71,13 @@ class PreparationTests(TestCase):
         self.assertEqual(record.resources_ready_by,admin)
         self.assertTrue(task.events.filter(actor=admin,action='Выполнено').exists())
 
+        # Reconcile a task left open by an older deployed version.
+        WorkTask.objects.filter(pk=task.pk).update(status='OPEN')
+        from .task_services import sync_company
+        sync_company(self.company)
+        task.refresh_from_db()
+        self.assertEqual(task.status,'DONE')
+
     def test_resource_changes_preserve_work_review_but_require_manager_reconfirmation(self):
         self.handoff();task=self.checked();preparation.ready(self.manager,self.version)
         ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='labor',brigade=self.brigade,count=3)
