@@ -9,7 +9,7 @@ from .preparation_views import HandoffForm
 
 def editor_context(user,schedule,approval):
     record=preparation.record(schedule);latest=schedule.estimate_reviews.order_by('-pk').first()
-    role=role_code(user);draft=schedule.status=='DRAFT'
+    role=preparation.service_role(user,schedule) or role_code(user);draft=schedule.status=='DRAFT'
     resources=bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(schedule))
     manager=preparation.resource_editor_allowed(user,schedule,record)
     status={'APPLIED':'APPROVED','ARCHIVED':'COMPLETED','CANCELLED':'COMPLETED'}.get(schedule.status,schedule.status)

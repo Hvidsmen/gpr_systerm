@@ -2,12 +2,23 @@
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 
-from core.permissions import role_code
+from core.permissions import role_code,role_codes
 from .models import DailySchedule,PlanFormationRule,PlanLaborGroupPermission
 
 
 FORMATION_RESOURCE_ROLES={'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD','RMM_SERVICE'}
 ACTIONS={'add':'can_add','edit':'can_edit','delete':'can_delete'}
+
+
+def formation_role(user,owner=None):
+    primary=role_code(user)
+    if primary in FORMATION_RESOURCE_ROLES:return primary
+    if owner is not None:
+        from .preparation import service_role
+        service=service_role(user,owner)
+        if service:return service
+    inherited=[role for role in ('TECH_HEAD','SBO_HEAD','RMM_SERVICE') if role in role_codes(user)]
+    return inherited[0] if len(inherited)==1 else primary
 
 
 def process_code(owner):
@@ -19,22 +30,23 @@ def _configured(owner,role=None):
     return rules.filter(role_code=role).exists() if role else rules.exists()
 
 
-def _legacy_group_ids(user):
-    if role_code(user) not in {'TECH_HEAD','SBO_HEAD'}:return set()
+def _legacy_group_ids(user,owner=None):
+    role=formation_role(user,owner)
+    if role not in {'TECH_HEAD','SBO_HEAD'}:return set()
     return set(PlanLaborGroupPermission.objects.filter(
-        company=user.company,role_code=role_code(user),group__company=user.company
+        company=user.company,role_code=role,group__company=user.company
     ).values_list('group_id',flat=True))
 
 
 def _legacy_allowed(user,owner,kind,brigade=None):
-    role=role_code(user)
+    role=formation_role(user,owner)
     if role in {'MANAGER','SITE_CHIEF'}:
         from .preparation import resource_editor_allowed
         return resource_editor_allowed(user,owner)
     if role=='TECH_HEAD' and kind in {'equipment','fuel'}:return True
     if role in {'TECH_HEAD','SBO_HEAD'} and kind=='labor':
         group_id=getattr(brigade,'group_id',None)
-        return bool(group_id and group_id in _legacy_group_ids(user))
+        return bool(group_id and group_id in _legacy_group_ids(user,owner))
     return False
 
 
@@ -43,7 +55,7 @@ def _rules(user,owner,kind,action):
     if not field:return PlanFormationRule.objects.none()
     object_id=getattr(owner,'construction_object_id',None)
     return PlanFormationRule.objects.filter(
-        company=user.company,process=process_code(owner),role_code=role_code(user),resource_kind=kind,
+        company=user.company,process=process_code(owner),role_code=formation_role(user,owner),resource_kind=kind,
         **{field:True},
     ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=object_id)).filter(
         Q(users__isnull=True)|Q(users=user)
@@ -52,7 +64,7 @@ def _rules(user,owner,kind,action):
 
 def can_edit_resource(user,owner,kind,brigade=None,action='edit'):
     """Check one row and one action against the formation matrix."""
-    role=role_code(user)
+    role=formation_role(user,owner)
     if role in {'ADMIN','PLANNER'}:return True
     if role not in FORMATION_RESOURCE_ROLES or kind not in {'labor','equipment','fuel'}:return False
     if role in {'MANAGER','SITE_CHIEF'}:
@@ -72,7 +84,7 @@ def can_edit_resource(user,owner,kind,brigade=None,action='edit'):
 
 def can_edit_kind(user,owner,kind,action='edit'):
     """Check whether at least one row of a resource kind may be changed."""
-    role=role_code(user)
+    role=formation_role(user,owner)
     if role in {'ADMIN','PLANNER'}:return True
     if role not in FORMATION_RESOURCE_ROLES:return False
     if role in {'MANAGER','SITE_CHIEF'}:
@@ -82,7 +94,7 @@ def can_edit_kind(user,owner,kind,action='edit'):
         from .preparation import service_editor_allowed
         if not service_editor_allowed(user,owner):return False
     if not _configured(owner,role):
-        if kind=='labor':return role in {'MANAGER','SITE_CHIEF'} or bool(_legacy_group_ids(user))
+        if kind=='labor':return role in {'MANAGER','SITE_CHIEF'} or bool(_legacy_group_ids(user,owner))
         return _legacy_allowed(user,owner,kind)
     return _rules(user,owner,kind,action).exists()
 
@@ -93,13 +105,14 @@ def can_edit_any_resource(user,owner,action='edit'):
 
 def allowed_group_ids(user,owner=None,action='edit'):
     """Return allowed labor groups; None means all groups."""
-    if role_code(user) in {'ADMIN','PLANNER'}:return None
-    if owner is not None and role_code(user) in {'TECH_HEAD','SBO_HEAD','RMM_SERVICE'} and _configured(owner,role_code(user)):
+    role=formation_role(user,owner)
+    if role in {'ADMIN','PLANNER'}:return None
+    if owner is not None and role in {'TECH_HEAD','SBO_HEAD','RMM_SERVICE'} and _configured(owner,role):
         from .preparation import service_editor_allowed
         if not service_editor_allowed(user,owner):return set()
-    if owner is None or not _configured(owner,role_code(user)):
-        if role_code(user) in {'MANAGER','SITE_CHIEF'}:return None
-        return _legacy_group_ids(user)
+    if owner is None or not _configured(owner,role):
+        if role in {'MANAGER','SITE_CHIEF'}:return None
+        return _legacy_group_ids(user,owner)
     rules=_rules(user,owner,'labor',action)
     if rules.filter(group__isnull=True,ungrouped_only=False).exists():return None
     groups=set(rules.exclude(group__isnull=True).values_list('group_id',flat=True))

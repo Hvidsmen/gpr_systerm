@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import AccessGroup,Role,User
 from apps.resources.models import Brigade, BrigadeGroup
 
 from . import estimate_review, preparation
@@ -227,6 +227,7 @@ class CollaborativeFormationTests(TestCase):
             self.assertContains(page,label)
         from .formation_access import can_edit_kind
         self.assertFalse(can_edit_kind(tech,self.version,'equipment'))
+
         with self.assertRaisesMessage(ValidationError,'передайте ресурсы профильным службам'):
             preparation.ready(self.manager,self.version)
         assignees={'TECH_HEAD':tech,'SBO_HEAD':sbo,'RMM_SERVICE':rmm}
@@ -282,6 +283,33 @@ class CollaborativeFormationTests(TestCase):
         for actor in [tech,sbo,rmm]:preparation.service_ready(actor,self.version)
         preparation.ready(self.manager,self.version)
         self.assertFalse(can_edit_kind(tech,self.version,'equipment'))
+
+    def test_service_assignee_can_inherit_sbo_role_from_a_secondary_access_group(self):
+        commandant_group=AccessGroup.objects.create(company=self.company,name='Комендант Дудинка',
+            role=Role.objects.get(code='COMMANDANT'))
+        sbo_group=AccessGroup.objects.create(company=self.company,name='СБО',
+            role=Role.objects.get(code='SBO_HEAD'))
+        rovkova=User.objects.create_user(username='larovkova',first_name='Любовь',last_name='Ровкова',
+            company=self.company,role=commandant_group.role)
+        rovkova.access_groups.set([commandant_group,sbo_group])
+        rovkova.refresh_from_db()
+        group=BrigadeGroup.objects.create(company=self.company,name='Должности СБО')
+        brigade=Brigade.objects.create(company=self.company,name='Работник СБО',group=group)
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='SBO_HEAD',
+            resource_kind='labor',group=group)
+        record=preparation.handoff(self.planner,self.version,self.manager,self.estimator)
+
+        from .preparation_views import ServiceDelegationForm
+        form=ServiceDelegationForm(owner=self.version,preparation_record=record)
+        self.assertEqual(rovkova.role.code,'COMMANDANT')
+        self.assertIn(rovkova,form.fields['service_SBO_HEAD'].queryset)
+        preparation.delegate_services(self.manager,self.version,{'SBO_HEAD':rovkova})
+        self.assertEqual(preparation.service_role(rovkova,self.version,record),'SBO_HEAD')
+        from .formation_access import can_edit_resource
+        self.assertTrue(can_edit_resource(rovkova,self.version,'labor',brigade,'add'))
+        task=preparation.service_ready(rovkova,self.version)
+        self.assertEqual(task.target_role,'SBO_HEAD')
+        self.assertEqual(task.status,'DONE')
 
     def test_smg_submission_is_also_controlled_by_planner(self):
         from .independent_smg import create

@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Q
 from uuid import uuid4
 from django.utils import timezone
-from core.permissions import require_roles,role_code,require_planning_object
+from core.permissions import require_roles,role_code,role_codes,require_planning_object
 from .models import PlanPreparation,DailySchedule,WorkTask,PlanFormationRule
 from . import estimate_review
 
@@ -51,9 +51,26 @@ def eligible_service_users(owner,role):
     rules=PlanFormationRule.objects.filter(
         company=owner.company,process=process,role_code=role,
     ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=owner.construction_object_id))
-    users=User.objects.filter(company=owner.company,is_active=True,role__code=role)
+    users=User.objects.filter(company=owner.company,is_active=True).filter(
+        Q(role__code=role)|Q(access_groups__role__code=role)|Q(access_group__role__code=role)
+    ).distinct()
     if rules.filter(users__isnull=True).exists():return users
     return users.filter(plan_formation_rules__in=rules).distinct()
+
+
+def service_role(user,owner,preparation=None):
+    """Resolve the service role from all access groups and the assigned task."""
+    available=[role for role in required_service_roles(owner) if role in role_codes(user)]
+    if not available:return None
+    preparation=preparation or record(owner)
+    if preparation:
+        task=service_tasks(owner,preparation).filter(
+            assigned_to=user,target_role__in=available,status__in=['OPEN','IN_REVIEW','DONE'],
+        ).order_by('-pk').first()
+        if task:return task.target_role
+    primary=role_code(user)
+    if primary in available:return primary
+    return available[0] if len(available)==1 else None
 
 
 def service_tasks(owner,preparation=None,all_rounds=False):
@@ -89,9 +106,9 @@ def services_current(owner,preparation=None):
 
 
 def service_editor_allowed(user,owner,preparation=None):
-    role=role_code(user)
-    if role not in PROFILE_SERVICE_ROLES:return False
     preparation=preparation or record(owner)
+    role=service_role(user,owner,preparation)
+    if role not in PROFILE_SERVICE_ROLES:return False
     if not preparation or role not in required_service_roles(owner):return False
     process='SMG' if isinstance(owner,DailySchedule) else 'GPR'
     if not PlanFormationRule.objects.filter(
@@ -114,7 +131,7 @@ def service_editor_allowed(user,owner,preparation=None):
 def service_can_confirm(user,owner,preparation=None):
     """Only an active task needs confirmation; DONE remains editable for now."""
     preparation=preparation or record(owner)
-    role=role_code(user)
+    role=service_role(user,owner,preparation)
     if not preparation or not service_editor_allowed(user,owner,preparation):return False
     return service_tasks(owner,preparation).filter(
         target_role=role,status__in=['OPEN','IN_REVIEW'],
@@ -123,9 +140,9 @@ def service_can_confirm(user,owner,preparation=None):
 
 def service_changed(user,owner):
     """Revoke this service's confirmation after its successful resource edit."""
-    role=role_code(user)
-    if role not in PROFILE_SERVICE_ROLES:return False
     preparation=record(owner)
+    role=service_role(user,owner,preparation)
+    if role not in PROFILE_SERVICE_ROLES:return False
     if not preparation:return False
     task=service_tasks(owner,preparation).filter(target_role=role).order_by('-pk').first()
     if not task or task.status!='DONE':return False
@@ -290,7 +307,7 @@ def service_ready(user,owner):
     if owner.company_id!=user.company_id:raise PermissionDenied
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Ресурсы меняются только в черновике.')
-    preparation=record(owner);role=role_code(user)
+    preparation=record(owner);role=service_role(user,owner,preparation)
     if not preparation or role not in required_service_roles(owner) or not service_editor_allowed(user,owner,preparation):raise PermissionDenied
     task=service_tasks(owner,preparation).filter(target_role=role,status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
     if not task:raise ValidationError('Активного задания для вашей службы нет.')
