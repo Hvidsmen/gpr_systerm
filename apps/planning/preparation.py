@@ -242,16 +242,23 @@ def return_to_planner(user,owner,comment):
 
 
 @transaction.atomic
-def delegate_services(user,owner):
+def delegate_services(user,owner,assignees):
     if owner.company_id!=user.company_id:raise PermissionDenied
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
     preparation=require_resource_editor(user,owner)
     preparation=PlanPreparation.objects.select_for_update().get(pk=preparation.pk)
     roles=required_service_roles(owner)
     if not roles:raise ValidationError('Для этого плана не настроены правила профильных служб.')
-    eligible={role:list(eligible_service_users(owner,role).order_by('pk')) for role in roles}
-    missing=[PROFILE_SERVICE_LABELS[role] for role in roles if not eligible[role]]
+    eligible={role:eligible_service_users(owner,role) for role in roles}
+    missing=[PROFILE_SERVICE_LABELS[role] for role in roles if not eligible[role].exists()]
     if missing:raise ValidationError('Не назначены активные исполнители: '+', '.join(missing)+'.')
+    selected={}
+    for role in roles:
+        candidate=(assignees or {}).get(role)
+        candidate_id=getattr(candidate,'pk',candidate)
+        selected[role]=eligible[role].filter(pk=candidate_id).first()
+        if not selected[role]:
+            raise ValidationError(f'Выберите сотрудника для «{PROFILE_SERVICE_LABELS[role]}».')
     from .task_services import ensure,state,event
     for task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
         state(task,'SUPERSEDED',user,'Начат новый раунд заполнения ресурсов.')
@@ -270,9 +277,11 @@ def delegate_services(user,owner):
         ensure(owner.company,f'profile-resources:{preparation.pk}:{preparation.services_round}:{role}',kind='RESOURCES',
             title=f'Заполнить ресурсы: {label}',
             description='Заполните и проверьте разделы, разрешённые вашей службе матрицей формирования. После заполнения подтвердите готовность своего раздела.',
-            assigned_to=eligible[role][0] if len(eligible[role])==1 else None,target_role=role,
+            assigned_to=selected[role],target_role=role,
             created_by=user,construction_object_id=owner.construction_object_id,parent=parent,**key)
-    if parent:event(parent,user,'Передано профильным службам',', '.join(PROFILE_SERVICE_LABELS[role] for role in roles))
+    if parent:event(parent,user,'Передано профильным службам',', '.join(
+        f'{PROFILE_SERVICE_LABELS[role]} — {selected[role]}' for role in roles
+    ))
     return preparation
 
 
@@ -360,6 +369,7 @@ def service_context(user,owner,preparation=None):
     visible_ids=set(visible(user).filter(pk__in=[task.pk for task in tasks.values()]).values_list('pk',flat=True))
     from django.urls import reverse
     rows=[{'role':role,'label':PROFILE_SERVICE_LABELS[role],'task':tasks.get(role),
+        'assignee':tasks[role].assigned_to if role in tasks else None,
         'task_url':reverse('planning:task_detail',args=[tasks[role].pk]) if role in tasks and tasks[role].pk in visible_ids else '',
         'done':bool(tasks.get(role) and tasks[role].status=='DONE')} for role in roles]
     dispatched=bool(preparation and preparation.services_round)

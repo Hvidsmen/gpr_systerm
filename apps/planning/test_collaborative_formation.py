@@ -51,10 +51,13 @@ class CollaborativeFormationTests(TestCase):
         preparation.ready(self.manager, owner)
         self.check_estimate(owner)
 
-    def delegate(self, owner=None):
+    def delegate(self, owner=None, assignees=None):
         owner=owner or self.version
         preparation.handoff(self.planner,owner,self.manager,self.estimator)
-        return preparation.delegate_services(self.manager,owner)
+        selected={role:preparation.eligible_service_users(owner,role).order_by('pk').first()
+            for role in preparation.required_service_roles(owner)}
+        selected.update(assignees or {})
+        return preparation.delegate_services(self.manager,owner,selected)
 
     def test_admin_is_not_an_assignable_formation_participant(self):
         from .preparation_views import HandoffForm
@@ -130,7 +133,7 @@ class CollaborativeFormationTests(TestCase):
         tech=User.objects.create_user(username='matrix-tech',company=self.company,role=Role.objects.get(code='TECH_HEAD'))
         PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
             resource_kind='labor',group=first,can_add=False,can_edit=True,can_delete=False)
-        self.delegate()
+        self.delegate(assignees={'TECH_HEAD':tech})
         from .formation_access import can_edit_resource
         self.assertTrue(can_edit_resource(tech,self.version,'labor',allowed,'edit'))
         self.assertFalse(can_edit_resource(tech,self.version,'labor',allowed,'add'))
@@ -141,7 +144,7 @@ class CollaborativeFormationTests(TestCase):
         schedule=create(self.planner,self.obj,JAN)
         PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='TECH_HEAD',
             resource_kind='fuel',can_add=True,can_edit=True,can_delete=True)
-        self.delegate(schedule)
+        self.delegate(schedule,{'TECH_HEAD':tech})
         self.assertTrue(can_edit_resource(tech,schedule,'fuel',action='add'))
         self.assertFalse(can_edit_resource(tech,schedule,'labor',allowed,'edit'))
 
@@ -159,7 +162,7 @@ class CollaborativeFormationTests(TestCase):
         rule=PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='RMM_SERVICE',
             resource_kind='labor',group=first,can_add=True,can_edit=True,can_delete=False)
         rule.users.add(rmm)
-        self.delegate()
+        self.delegate(assignees={'RMM_SERVICE':rmm})
         self.assertTrue(can_edit_resource(rmm,self.version,'labor',allowed,'add'))
         self.assertFalse(can_edit_resource(other_rmm,self.version,'labor',allowed,'add'))
         with self.assertRaises(PermissionDenied):preparation.service_ready(other_rmm,self.version)
@@ -183,7 +186,7 @@ class CollaborativeFormationTests(TestCase):
         self.assertFalse(can_edit_resource(rmm,schedule,'labor',allowed,'add'))
         PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='RMM_SERVICE',
             resource_kind='labor',group=first,can_add=True,can_edit=True,can_delete=False)
-        self.delegate(schedule)
+        self.delegate(schedule,{'RMM_SERVICE':rmm})
         self.assertTrue(can_edit_resource(rmm,schedule,'labor',allowed,'add'))
 
     def test_matrix_explicitly_allows_positions_without_a_group(self):
@@ -201,7 +204,7 @@ class CollaborativeFormationTests(TestCase):
         self.assertFalse(can_edit_resource(tech,self.version,'labor',ungrouped,'add'))
         PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
             resource_kind='labor',ungrouped_only=True,can_add=True,can_edit=True,can_delete=False)
-        self.delegate()
+        self.delegate(assignees={'TECH_HEAD':tech})
         self.assertTrue(can_edit_resource(tech,self.version,'labor',grouped,'add'))
         self.assertTrue(can_edit_resource(tech,self.version,'labor',ungrouped,'add'))
         self.assertFalse(can_edit_resource(tech,self.version,'labor',denied,'add'))
@@ -226,9 +229,26 @@ class CollaborativeFormationTests(TestCase):
         self.assertFalse(can_edit_kind(tech,self.version,'equipment'))
         with self.assertRaisesMessage(ValidationError,'передайте ресурсы профильным службам'):
             preparation.ready(self.manager,self.version)
-        record=preparation.delegate_services(self.manager,self.version)
+        assignees={'TECH_HEAD':tech,'SBO_HEAD':sbo,'RMM_SERVICE':rmm}
+        with self.assertRaisesMessage(ValidationError,'Выберите сотрудника для «Техническая служба»'):
+            preparation.delegate_services(self.manager,self.version,{**assignees,'TECH_HEAD':self.manager})
+        delegation_url=reverse('planning:preparation_gpr',args=[self.version.pk])+'?delegate=1'
+        delegation_page=self.client.get(delegation_url)
+        for field in ['service_TECH_HEAD','service_SBO_HEAD','service_RMM_SERVICE']:
+            self.assertContains(delegation_page,f'name="{field}"')
+        self.assertContains(delegation_page,tech.full_name)
+        self.assertContains(delegation_page,sbo.full_name)
+        self.assertContains(delegation_page,rmm.full_name)
+        response=self.client.post(reverse('planning:preparation_gpr',args=[self.version.pk]),{
+            'action':'delegate_services',
+            **{f'service_{role}':actor.pk for role,actor in assignees.items()},
+        })
+        self.assertEqual(response.status_code,302)
+        record=preparation.record(self.version)
         tasks=preparation.service_tasks(self.version,record)
         self.assertEqual(set(tasks.values_list('target_role',flat=True)),{'TECH_HEAD','SBO_HEAD','RMM_SERVICE'})
+        self.assertEqual({task.target_role:task.assigned_to_id for task in tasks},
+            {role:actor.pk for role,actor in assignees.items()})
         self.assertTrue(can_edit_kind(tech,self.version,'equipment'))
         with self.assertRaisesMessage(ValidationError,'всех профильных служб'):
             preparation.ready(self.manager,self.version)
@@ -258,7 +278,7 @@ class CollaborativeFormationTests(TestCase):
         self.assertFalse(preparation.services_current(self.version,record))
         with self.assertRaisesMessage(ValidationError,'Передайте их службам повторно'):
             preparation.ready(self.manager,self.version)
-        preparation.delegate_services(self.manager,self.version)
+        preparation.delegate_services(self.manager,self.version,assignees)
         for actor in [tech,sbo,rmm]:preparation.service_ready(actor,self.version)
         preparation.ready(self.manager,self.version)
         self.assertFalse(can_edit_kind(tech,self.version,'equipment'))
@@ -289,7 +309,7 @@ class CollaborativeFormationTests(TestCase):
         PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='SBO_HEAD',resource_kind='labor',group=group)
         PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='RMM_SERVICE',resource_kind='labor',group=group)
         schedule=create(self.planner,self.obj,JAN)
-        record=self.delegate(schedule)
+        record=self.delegate(schedule,{'TECH_HEAD':tech,'SBO_HEAD':sbo,'RMM_SERVICE':rmm})
         task=preparation.service_tasks(schedule,record).get(target_role='RMM_SERVICE')
         preparation.service_ready(rmm,schedule)
         self.assertTrue(can_edit_kind(rmm,schedule,'labor','add'))

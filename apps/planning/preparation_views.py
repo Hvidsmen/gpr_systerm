@@ -27,6 +27,24 @@ class HandoffForm(forms.Form):
         for field in self.fields.values():field.widget.attrs['data-native-select']='true'
 
 
+class ServiceDelegationForm(forms.Form):
+    def __init__(self,*args,owner,preparation_record=None,**kwargs):
+        super().__init__(*args,**kwargs)
+        current={task.target_role:task.assigned_to_id for task in preparation.service_tasks(owner,preparation_record)} if preparation_record else {}
+        for role in preparation.required_service_roles(owner):
+            name='service_'+role
+            self.fields[name]=forms.ModelChoiceField(
+                label=preparation.PROFILE_SERVICE_LABELS[role],
+                queryset=preparation.eligible_service_users(owner,role).order_by('last_name','first_name','username','pk'),
+                empty_label='Выберите сотрудника',required=True,initial=current.get(role),
+                help_text='Задание получит выбранный сотрудник.',
+            )
+            self.fields[name].widget.attrs['data-native-select']='true'
+
+    def assignees(self):
+        return {name.removeprefix('service_'):value for name,value in self.cleaned_data.items() if name.startswith('service_')}
+
+
 class ManagerResourceSet(ResourceAllocationSet):
     extra=3
 
@@ -40,12 +58,13 @@ class PreparationView(View):
         record=preparation.record(owner);action=request.POST.get('action') if bound else None
         can_handoff=role_code(request.user) in {'ADMIN','PLANNER'} and owner.status in {'DRAFT','REJECTED'}
         can_resources=owner.status in {'DRAFT','REJECTED'} and preparation.resource_editor_allowed(request.user,owner,record)
-        if not bound and self.kind=='gpr' and can_resources and record and request.GET.get('legacy')!='1' and not (can_handoff and request.GET.get('handoff')=='1'):
+        if not bound and self.kind=='gpr' and can_resources and record and request.GET.get('legacy')!='1' and request.GET.get('delegate')!='1' and not (can_handoff and request.GET.get('handoff')=='1'):
             return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources')
-        if not bound and self.kind=='smg' and can_resources and record and request.GET.get('legacy')!='1' and not (can_handoff and request.GET.get('handoff')=='1'):
+        if not bound and self.kind=='smg' and can_resources and record and request.GET.get('legacy')!='1' and request.GET.get('delegate')!='1' and not (can_handoff and request.GET.get('handoff')=='1'):
             return redirect(reverse('planning:daily_schedule_detail',args=[owner.pk])+'#smg-matrix')
         latest_review=owner.estimate_reviews.order_by('-pk').first()
         form=HandoffForm(request.POST if action=='handoff' else None,company=request.user.company,initial={'manager':record.manager_id if record else None,'estimator':latest_review.assigned_to_id if latest_review else None})
+        service_form=ServiceDelegationForm(request.POST if action=='delegate_services' else None,owner=owner,preparation_record=record)
         resource_forms=None;months=[];month=None
         if self.kind=='gpr':
             start,end=estimate_review.review_period(owner);months=months_between(start,end)
@@ -92,10 +111,12 @@ class PreparationView(View):
                         from .daily_schedule_table import add_entry
                         add_entry(request.user,owner,resource_add_form.cleaned_data);return redirect(request.path)
                 elif action=='delegate_services':
-                    preparation.delegate_services(request.user,owner)
-                    messages.success(request,'Задания переданы профильным службам.')
-                    if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
-                    return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
+                    if not preparation.service_context(request.user,owner,record)['can_delegate_services']:raise PermissionDenied
+                    if service_form.is_valid():
+                        preparation.delegate_services(request.user,owner,service_form.assignees())
+                        messages.success(request,'Задания переданы выбранным сотрудникам профильных служб.')
+                        if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
+                        return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
                 elif action=='service_ready':
                     preparation.service_ready(request.user,owner)
                     messages.success(request,'Ваш раздел ресурсов подтверждён.')
@@ -124,6 +145,7 @@ class PreparationView(View):
                 for message in error.messages:messages.error(request,message)
         latest=owner.estimate_reviews.order_by('-pk').first()
         from apps.resources.catalogue_review import context as catalogue_context
-        return render(request,'planning/preparation.html',{**catalogue_context(request.user,owner),**preparation.task_context(request.user,owner),**preparation.service_context(request.user,owner,record),'owner':owner,'kind':self.kind,'preparation':record,'handoff_form':form,'resource_forms':resource_forms,'resource_add_form':resource_add_form,'resource_entries':owner.entries.exclude(kind='work') if self.kind=='smg' else [],'months':months,'month':month,'can_handoff':can_handoff,'show_handoff':can_handoff and (request.GET.get('handoff')=='1' or action=='handoff'),'can_resources':can_resources,'estimator_approved':estimate_review.check_valid(owner,latest),'resources_ready':bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(owner))})
+        service_data=preparation.service_context(request.user,owner,record)
+        return render(request,'planning/preparation.html',{**catalogue_context(request.user,owner),**preparation.task_context(request.user,owner),**service_data,'owner':owner,'kind':self.kind,'preparation':record,'handoff_form':form,'service_delegation_form':service_form,'show_service_delegation':service_data['can_delegate_services'] and (request.GET.get('delegate')=='1' or action=='delegate_services'),'resource_forms':resource_forms,'resource_add_form':resource_add_form,'resource_entries':owner.entries.exclude(kind='work') if self.kind=='smg' else [],'months':months,'month':month,'can_handoff':can_handoff,'show_handoff':can_handoff and (request.GET.get('handoff')=='1' or action=='handoff'),'can_resources':can_resources,'estimator_approved':estimate_review.check_valid(owner,latest),'resources_ready':bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(owner))})
     def get(self,request,pk):return self.display(request,pk)
     def post(self,request,pk):return self.display(request,pk,True)
