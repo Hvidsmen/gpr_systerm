@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from core.permissions import ROLES,ASSIGNABLE_ROLES,role_code,require_roles,DISPATCHER_ROLES
+from core.permissions import ROLES,ASSIGNABLE_ROLES,role_code,role_codes,require_roles,DISPATCHER_ROLES
 from core.plan_approval import DEPARTMENTS,ROLE_SECTIONS
 from apps.accounts.models import User
 from .models import WorkTask,WorkTaskEvent,DailyTaskCursor,EstimateReviewTask,GlobalPlanVersion,CarryoverReviewTask
@@ -18,13 +18,14 @@ def filter_scope(query, user, scope):
         return query.filter(created_by=user)
     if scope == 'all' and role_code(user) in {'ADMIN', 'OBSERVER', 'CEO'}:
         return query
-    movement=Q(key__startswith='personnel-movement-') if role_code(user) in {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
-    return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role=role_code(user)) | movement)
+    codes=role_codes(user)
+    movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
+    return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role__in=codes) | movement)
 
 
 def filter_role(query, code):
     if not code:return query
-    return query.filter(Q(assigned_to__role__code=code) | Q(assigned_to__isnull=True,target_role=code))
+    return query.filter(Q(target_role=code)|Q(target_role='',assigned_to__role__code=code))
 
 
 def filter_status(query, status):
@@ -101,9 +102,10 @@ def visible(user):
         return q.filter(Q(kind='TRAINING',assigned_to=user)|Q(kind='CATALOGUE',target_role=role_code(user))|Q(kind='MANUAL',key__startswith='zup-schedule-change:',target_role=role_code(user))).filter(Q(assigned_to=user)|Q(assigned_to__isnull=True))
     if role_code(user)=='PLANNER':
         q=q.filter(Q(construction_object__in=user.assigned_objects.filter(company=user.company))|Q(construction_object__isnull=True))
-    if role_code(user) not in {'ADMIN','OBSERVER','CEO'}:
-        movement=Q(key__startswith='personnel-movement-') if role_code(user) in {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
-        q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role=role_code(user))|movement)
+    codes=role_codes(user)
+    if codes.isdisjoint({'ADMIN','OBSERVER','CEO'}):
+        movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
+        q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role__in=codes)|movement)
     return q
 
 
@@ -114,7 +116,7 @@ def is_executor(user,task):
         from apps.accounts.approval_assignments import authorized
         return any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
             for row in task_route_rows(task) for stage in active_route_roles(row))
-    return task.assigned_to_id==user.pk or (not task.assigned_to_id and task.target_role==role_code(user)) or role_code(user)=='ADMIN'
+    return task.assigned_to_id==user.pk or (not task.assigned_to_id and task.target_role in role_codes(user)) or 'ADMIN' in role_codes(user)
 
 
 def estimate_task(estimate,*,restart_closed=False):

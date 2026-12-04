@@ -1,6 +1,6 @@
 """State-only presentation helpers for the single GPR workspace."""
 from django.core.exceptions import ObjectDoesNotExist
-def path_context(version, context, user=None):
+def path_context(version, context, user=None, service_owner=None):
     locked=version.status in {'SUBMITTED','APPROVED','COMPLETED'}
     approved=version.status in {'APPROVED','COMPLETED'}
     handed=bool(context.get('resource_preparation')) or locked
@@ -21,9 +21,9 @@ def path_context(version, context, user=None):
         for branch in step.get('branches',[]):branch['state_label']=names[branch['state']]
     from core.permissions import role_code
     role=role_code(user) if user else ''
-    if user:
+    if user and (service_owner is not None or hasattr(version,'company')):
         from .preparation import service_role
-        role=service_role(user,version) or role
+        role=service_role(user,service_owner or version) or role
     if version.status=='COMPLETED':instruction='План завершён. Данные и решения доступны для просмотра.'
     elif approved:instruction='План утверждён. Используйте его как основание для СМГ; история согласования сохранена.'
     elif locked:

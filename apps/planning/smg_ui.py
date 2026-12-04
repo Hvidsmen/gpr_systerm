@@ -15,7 +15,7 @@ def editor_context(user,schedule,approval):
     status={'APPLIED':'APPROVED','ARCHIVED':'COMPLETED','CANCELLED':'COMPLETED'}.get(schedule.status,schedule.status)
     returned=draft and any(decision.action=='REJECT' for decision in approval['smg_decisions'])
     if returned:status='REJECTED'
-    path=path_context(SimpleNamespace(status=status,approval_round=schedule.approval_round),{'resource_preparation':record,'resources_ready':resources,'estimator_approved':approval['smg_checked'],'approval_ready':all(item['done'] for item in approval['smg_actions'])},user)
+    path=path_context(SimpleNamespace(status=status,approval_round=schedule.approval_round),{'resource_preparation':record,'resources_ready':resources,'estimator_approved':approval['smg_checked'],'approval_ready':all(item['done'] for item in approval['smg_actions'])},user,schedule)
     state='done' if schedule.status in {'APPLIED','ARCHIVED'} else 'current' if schedule.status=='APPROVED' else 'pending'
     path['gpr_path'].append({'key':'operational','label':'Оперативный план','state':state,'state_label':{'done':'Применён','current':'Нужно применить','pending':'Предстоит'}[state]})
     if schedule.status=='APPLIED' and role=='ADMIN':instruction='СМГ применён. Для исправлений верните эту редакцию в доработку с указанием причины либо создайте новую редакцию.'

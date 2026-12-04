@@ -203,13 +203,24 @@ def handoff(user,owner,manager,estimator):
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Передать можно только черновик плана.')
     if manager.company_id!=owner.company_id or not manager.is_active or role_code(manager) not in {'MANAGER','SITE_CHIEF'}:raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
-    preparation,_=PlanPreparation.objects.update_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None,'services_round':0,'services_dispatched_at':None,'services_dispatched_by':None,'services_fingerprint':'','returned_to_planner_at':None,'returned_to_planner_by':None,'return_comment':''})
+    preparation,created=PlanPreparation.objects.get_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None,'services_round':0,'services_dispatched_at':None,'services_dispatched_by':None,'services_fingerprint':'','returned_to_planner_at':None,'returned_to_planner_by':None,'return_comment':''})
+    if not created:
+        preparation.manager=manager
+        preparation.handed_by=user
+        preparation.resources_fingerprint=''
+        preparation.resources_ready_at=None
+        preparation.resources_ready_by=None
+        preparation.services_fingerprint=''
+        preparation.returned_to_planner_at=None
+        preparation.returned_to_planner_by=None
+        preparation.return_comment=''
+        preparation.save(update_fields=['manager','handed_by','resources_fingerprint','resources_ready_at','resources_ready_by','services_fingerprint','returned_to_planner_at','returned_to_planner_by','return_comment','updated_at'])
     # The former additional-participants field is no longer part of the
     # workflow. Clear legacy assignments so they cannot keep hidden access.
     preparation.resource_editors.clear()
     from .task_services import state
-    for profile_task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
-        state(profile_task,'SUPERSEDED',user,'Состав участников формирования обновлён.')
+    # Re-saving the project participant must not cancel service assignments.
+    # Service assignees are maintained separately by delegate_services().
     for returned_task in return_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']):
         state(returned_task,'SUPERSEDED',user,'План повторно передан руководителю.')
     task=estimate_review.assign(user,owner,estimator)
@@ -277,25 +288,51 @@ def delegate_services(user,owner,assignees):
         if not selected[role]:
             raise ValidationError(f'Выберите сотрудника для «{PROFILE_SERVICE_LABELS[role]}».')
     from .task_services import ensure,state,event
-    for task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
-        state(task,'SUPERSEDED',user,'Начат новый раунд заполнения ресурсов.')
-    preparation.services_round+=1
+    current=service_tasks(owner,preparation).select_for_update()
+    # A completed round must be repeated when the resources have changed. For
+    # an unfinished round, however, keep the existing tasks: the manager may
+    # add a missed service or replace one assignee without making the other
+    # services repeat work that they have already confirmed.
+    new_round=(not preparation.services_round
+        or services_ready(owner,preparation) and not services_current(owner,preparation)
+        or current.filter(status='CLOSED_ADMIN').exists())
+    if new_round:
+        for task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
+            state(task,'SUPERSEDED',user,'Начат новый раунд заполнения ресурсов.')
+        preparation.services_round+=1
+        current=WorkTask.objects.none()
     preparation.services_dispatched_at=timezone.now()
     preparation.services_dispatched_by=user
-    preparation.services_fingerprint=''
-    preparation.resources_ready_at=None
-    preparation.resources_ready_by=None
-    preparation.resources_fingerprint=''
-    preparation.save(update_fields=['services_round','services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
     parent=resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
+    changed=new_round
     for role in roles:
         label=PROFILE_SERVICE_LABELS[role]
-        ensure(owner.company,f'profile-resources:{preparation.pk}:{preparation.services_round}:{role}',kind='RESOURCES',
+        task=current.filter(target_role=role).order_by('-pk').first() if not new_round else None
+        if task is None:
+            task=ensure(owner.company,f'profile-resources:{preparation.pk}:{preparation.services_round}:{role}',kind='RESOURCES',
             title=f'Заполнить ресурсы: {label}',
             description='Заполните и проверьте разделы, разрешённые вашей службе матрицей формирования. После заполнения подтвердите готовность своего раздела.',
             assigned_to=selected[role],target_role=role,
             created_by=user,construction_object_id=owner.construction_object_id,parent=parent,**key)
+            changed=True
+        assignee_changed=task.assigned_to_id!=selected[role].pk
+        if assignee_changed:
+            previous=str(task.assigned_to) if task.assigned_to_id else 'не назначен'
+            task.assigned_to=selected[role]
+            task.started_at=None
+            task.save(update_fields=['assigned_to','started_at','updated_at'])
+            event(task,user,'Переназначено',f'{previous} → {selected[role]}')
+            changed=True
+        if task.status not in {'OPEN','IN_REVIEW'} and (task.status!='DONE' or assignee_changed):
+            state(task,'OPEN',user,'Задание выдано выбранному сотруднику профильной службы.')
+            changed=True
+    if changed:
+        preparation.services_fingerprint=''
+        preparation.resources_ready_at=None
+        preparation.resources_ready_by=None
+        preparation.resources_fingerprint=''
+    preparation.save(update_fields=['services_round','services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
     if parent:event(parent,user,'Передано профильным службам',', '.join(
         f'{PROFILE_SERVICE_LABELS[role]} — {selected[role]}' for role in roles
     ))
@@ -394,11 +431,10 @@ def service_context(user,owner,preparation=None):
     current=services_current(owner,preparation)
     manager=bool(preparation and not preparation.returned_to_planner_at and resource_editor_allowed(user,owner,preparation)
         and owner.status in {'DRAFT','REJECTED'})
-    active=any(row['task'] and row['task'].status in {'OPEN','IN_REVIEW'} for row in rows)
     return {'profile_service_rows':rows,'profile_services_required':bool(roles),
         'profile_services_dispatched':dispatched,'profile_services_ready':complete,
         'profile_services_current':current,
-        'can_delegate_services':manager and bool(roles) and (not dispatched or complete and not current) and not active,
+        'can_delegate_services':manager and bool(roles),
         'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_can_confirm(user,owner,preparation),
         'can_return_to_planner':manager,'preparation_returned':bool(preparation and preparation.returned_to_planner_at),
         'preparation_return_comment':preparation.return_comment if preparation else ''}

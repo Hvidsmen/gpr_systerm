@@ -311,6 +311,55 @@ class CollaborativeFormationTests(TestCase):
         self.assertEqual(task.target_role,'SBO_HEAD')
         self.assertEqual(task.status,'DONE')
 
+    def test_service_tasks_stay_active_and_manager_can_fix_assignments(self):
+        group=BrigadeGroup.objects.create(company=self.company,name='Служебные должности')
+        tech=User.objects.create_user(username='active-tech',company=self.company,
+            role=Role.objects.get(code='TECH_HEAD'))
+        first_sbo=User.objects.create_user(username='active-sbo-first',company=self.company,
+            role=Role.objects.get(code='SBO_HEAD'))
+        replacement_sbo=User.objects.create_user(username='active-sbo-replacement',company=self.company,
+            role=Role.objects.get(code='SBO_HEAD'))
+        rmm=User.objects.create_user(username='active-rmm',company=self.company,
+            role=Role.objects.get(code='RMM_SERVICE'))
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',resource_kind='equipment')
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='SBO_HEAD',resource_kind='labor',group=group)
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='RMM_SERVICE',resource_kind='labor',group=group)
+        record=preparation.handoff(self.planner,self.version,self.manager,self.estimator)
+        selected={'TECH_HEAD':tech,'SBO_HEAD':first_sbo,'RMM_SERVICE':rmm}
+        preparation.delegate_services(self.manager,self.version,selected)
+        record.refresh_from_db()
+        tasks={task.target_role:task for task in preparation.service_tasks(self.version,record)}
+        self.assertEqual({task.status for task in tasks.values()},{'OPEN'})
+
+        # Re-saving the general formation participants used to cancel all
+        # service tasks immediately.
+        preparation.handoff(self.planner,self.version,self.manager,self.estimator)
+        for task in tasks.values():
+            task.refresh_from_db()
+            self.assertEqual(task.status,'OPEN')
+
+        # Simulate legacy data with a missed/cancelled SBO assignment. The
+        # manager can repair only that assignment without restarting the work
+        # of the other services.
+        sbo_task=tasks['SBO_HEAD']
+        sbo_task.assigned_to=None
+        sbo_task.status='SUPERSEDED'
+        sbo_task.save(update_fields=['assigned_to','status','updated_at'])
+        preparation.service_ready(rmm,self.version)
+        self.assertTrue(preparation.service_context(self.manager,self.version,record)['can_delegate_services'])
+        selected['SBO_HEAD']=replacement_sbo
+        preparation.delegate_services(self.manager,self.version,selected)
+        record.refresh_from_db()
+        for task in tasks.values():task.refresh_from_db()
+        self.assertEqual(tasks['TECH_HEAD'].status,'OPEN')
+        self.assertEqual(tasks['RMM_SERVICE'].status,'DONE')
+        self.assertEqual((sbo_task.status,sbo_task.assigned_to_id),('OPEN',replacement_sbo.pk))
+        self.assertEqual(record.services_round,1)
+
+        self.client.force_login(replacement_sbo)
+        inbox=self.client.get(reverse('planning:task_list'),{'scope':'incoming','status':'active'})
+        self.assertContains(inbox,sbo_task.title)
+
     def test_smg_submission_is_also_controlled_by_planner(self):
         from .independent_smg import create
         from .daily_schedule_table import add_entry
