@@ -244,5 +244,7 @@ def save(user,version,changes):
     for row in ResourceMonthAllocation.objects.filter(version=version,month__in=resource_months):
         key=identity(row);token=('resource',key,row.month.isoformat())
         if token in sent:continue
-        saved.append({'kind':'resource','key':key,'month':row.month.isoformat(),'id':row.pk,'revision':row.updated_at.isoformat()});sent.add(token)
+        values={field:str(getattr(row,field) or 0) for field in ('count','liters','balance')}
+        saved.append({'kind':'resource','key':key,'month':row.month.isoformat(),'id':row.pk,
+            'revision':row.updated_at.isoformat(),'values':values});sent.add(token)
     return {'count':len(forms),'cells':saved}

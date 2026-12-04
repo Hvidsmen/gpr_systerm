@@ -128,7 +128,10 @@ class MonthlyGridTests(TestCase):
         EquipmentCrewPosition.objects.create(company=self.company,equipment_type=self.equipment,position=self.position,count=2)
         machine=ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=0)
         response=self.send([self.patch(machine,FEB,'count',3)]);self.assertEqual(response.status_code,200,response.content)
-        self.assertEqual(self.version.resource_allocations.get(month=FEB,kind='labor',brigade=self.brigade).count,6)
+        labor=self.version.resource_allocations.get(month=FEB,kind='labor',brigade=self.brigade)
+        self.assertEqual(labor.count,6)
+        crew_cell=next(cell for cell in response.json()['cells'] if cell['kind']=='resource' and cell['key']==monthly_grid.identity(labor) and cell['month']==FEB.isoformat())
+        self.assertEqual(crew_cell['values']['count'],'6')
 
     def test_manager_cannot_smuggle_work_changes_with_resource_edits(self):
         from .preparation import handoff

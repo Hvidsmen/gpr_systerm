@@ -47,8 +47,16 @@
   const changes=changedInputs.map(input=>{const cell=input.closest('td'),entry=input.closest('[data-grid-entry]');return {kind:entry.dataset.kind,key:entry.dataset.key,source:entry.dataset.source,month:cell.dataset.month,id:cell.dataset.id,revision:cell.dataset.revision,field:input.closest('[data-grid-measure]').dataset.field,value:input.value};});
   const submitted=new Map(changedInputs.map(input=>[input,input.value]));saving=true;say('Сохранение…',false,'saving');
   try{const response=await fetch(root.dataset.url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':form.querySelector('[name=csrfmiddlewaretoken]').value},body:JSON.stringify({changes})});let result;try{result=await response.json();}catch{throw new Error('Сервер не смог сохранить план. Введённые значения остались в форме; повторите сохранение.');}if(!response.ok)throw new Error(result.error||'Не удалось сохранить план.');
-   (result.cells||[]).forEach(saved=>entries.filter(entry=>entry.dataset.kind===saved.kind&&entry.dataset.key===saved.key).forEach(entry=>entry.querySelectorAll(`[data-month="${saved.month}"]`).forEach(cell=>{cell.dataset.id=String(saved.id);cell.dataset.revision=saved.revision;})));
+   const refreshed=[];
+   (result.cells||[]).forEach(saved=>entries
+    .filter(entry=>entry.dataset.kind===saved.kind&&entry.dataset.key===saved.key)
+    .forEach(entry=>entry.querySelectorAll(`[data-month="${saved.month}"]`).forEach(cell=>{
+     cell.dataset.id=String(saved.id);cell.dataset.revision=saved.revision;
+     const field=cell.closest('[data-grid-measure]')?.dataset.field,value=saved.values?.[field],input=cell.querySelector('[data-grid-input]');
+     if(input&&value!==undefined)refreshed.push([entry,cell,input,String(value)]);
+    })));
    changedInputs.forEach(input=>{if(input.value===submitted.get(input)){input.dataset.initial=input.value;input.removeAttribute('data-dirty');}});totalInputs.forEach(input=>input.dataset.originalTotal=input.value);
+   const refreshedEntries=new Set();refreshed.forEach(([entry,cell,input,value])=>{if(input.value!==input.dataset.initial)return;input.value=value;input.dataset.initial=value;cell.dataset.value=value;input.removeAttribute('data-dirty');refreshedEntries.add(entry);});refreshedEntries.forEach(periodTotals);if(refreshedEntries.size)resourceTotals();
    form.dataset.dirty=dirty().length?'true':'false';if(!dirty().length)window.gprSaveUI?.markPlanSaved();say(dirty().length?'Сохраняются новые изменения…':'Сохранено',false,dirty().length?'dirty':'saved');
   }catch(error){say(error.message+' Изменения остались в таблице.',true);}finally{saving=false;if(saveQueued){saveQueued=false;scheduleSave(300);}}
  }
