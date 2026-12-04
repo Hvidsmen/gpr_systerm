@@ -46,11 +46,8 @@ class CollaborativeFormationTests(TestCase):
 
     def prepare(self, owner=None):
         owner = owner or self.version
-        preparation.handoff(
-            self.planner, owner, self.manager, self.estimator,
-            resource_editors=[self.site_chief],
-        )
-        preparation.ready(self.site_chief, owner)
+        preparation.handoff(self.planner, owner, self.manager, self.estimator)
+        preparation.ready(self.manager, owner)
         self.check_estimate(owner)
 
     def test_admin_is_not_an_assignable_formation_participant(self):
@@ -59,29 +56,37 @@ class CollaborativeFormationTests(TestCase):
         admin=User.objects.create_user(username='formation-admin-candidate',company=self.company,
             role=Role.objects.get(code='ADMIN'))
         handoff=HandoffForm(company=self.company)
-        for name in ['manager','resource_editors','estimator']:
+        self.assertNotIn('resource_editors',handoff.fields)
+        for name in ['manager','estimator']:
             self.assertNotIn(admin,handoff.fields[name].queryset)
         legacy=AssignForm(company=self.company)
         self.assertNotIn(admin,legacy.fields['manager'].queryset)
         self.assertNotIn(admin,legacy.fields['estimator'].queryset)
         with self.assertRaisesMessage(ValidationError,'руководителя проекта или начальника участка'):
             preparation.handoff(self.planner,self.version,admin,self.estimator)
-        with self.assertRaisesMessage(ValidationError,'Участниками ресурсной части'):
-            preparation.handoff(self.planner,self.version,self.manager,self.estimator,[admin])
         with self.assertRaisesMessage(ValidationError,'действующего сметчика'):
             preparation.handoff(self.planner,self.version,self.manager,admin)
 
-    def test_planner_launches_and_either_project_participant_closes_shared_stage(self):
+    def test_legacy_additional_participant_has_no_hidden_access(self):
+        record=preparation.handoff(self.planner,self.version,self.manager,self.estimator)
+        record.resource_editors.add(self.site_chief)
+        self.assertFalse(preparation.resource_editor_allowed(self.site_chief,self.version,record))
+        with self.assertRaises(PermissionDenied):
+            preparation.ready(self.site_chief,self.version)
+        preparation.handoff(self.planner,self.version,self.manager,self.estimator)
+        self.assertFalse(record.resource_editors.exists())
+
+    def test_planner_launches_and_selected_project_participant_closes_stage(self):
         self.prepare()
         with self.assertRaises(PermissionDenied):
             GlobalPlanService.transition(self.version, self.manager, 'submit')
         submitted = GlobalPlanService.transition(self.version, self.planner, 'submit')
         self.assertEqual(submitted.status, 'SUBMITTED')
         submitted = GlobalPlanService.transition(
-            submitted, self.site_chief, 'approve_project',
+            submitted, self.manager, 'approve_project',
         )
         decision = current_review(submitted).decisions.get(section='PROJECT')
-        self.assertEqual(decision.actor, self.site_chief)
+        self.assertEqual(decision.actor, self.manager)
         with self.assertRaises(ValidationError):
             GlobalPlanService.transition(submitted, self.manager, 'approve_project')
         for role, action in [

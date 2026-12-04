@@ -16,16 +16,13 @@ from . import preparation,estimate_review
 
 
 class HandoffForm(forms.Form):
-    manager=forms.ModelChoiceField(label='Основной участник: получает задание',queryset=User.objects.none(),
+    manager=forms.ModelChoiceField(label='Участник ресурсной части: получает задание',queryset=User.objects.none(),
         help_text='Выберите руководителя проекта или начальника участка.')
-    resource_editors=forms.ModelMultipleChoiceField(label='Дополнительные участники ресурсной части',queryset=User.objects.none(),required=False,
-        help_text='Имеют те же права на изменение и подтверждение ресурсов, но отдельное задание не получают. Подтверждения любого назначенного участника достаточно.')
     estimator=forms.ModelChoiceField(label='Сметчик',queryset=User.objects.none())
     def __init__(self,*args,company,**kwargs):
         super().__init__(*args,**kwargs)
         editors=User.objects.filter(company=company,is_active=True,role__code__in=['MANAGER','SITE_CHIEF'])
         self.fields['manager'].queryset=editors
-        self.fields['resource_editors'].queryset=editors
         self.fields['estimator'].queryset=User.objects.filter(company=company,is_active=True,role__code='ESTIMATOR')
         for field in self.fields.values():field.widget.attrs['data-native-select']='true'
 
@@ -48,7 +45,7 @@ class PreparationView(View):
         if not bound and self.kind=='smg' and can_resources and record and request.GET.get('legacy')!='1' and not (can_handoff and request.GET.get('handoff')=='1'):
             return redirect(reverse('planning:daily_schedule_detail',args=[owner.pk])+'#smg-matrix')
         latest_review=owner.estimate_reviews.order_by('-pk').first()
-        form=HandoffForm(request.POST if action=='handoff' else None,company=request.user.company,initial={'manager':record.manager_id if record else None,'resource_editors':list(record.resource_editors.values_list('pk',flat=True)) if record else [],'estimator':latest_review.assigned_to_id if latest_review else None})
+        form=HandoffForm(request.POST if action=='handoff' else None,company=request.user.company,initial={'manager':record.manager_id if record else None,'estimator':latest_review.assigned_to_id if latest_review else None})
         resource_forms=None;months=[];month=None
         if self.kind=='gpr':
             start,end=estimate_review.review_period(owner);months=months_between(start,end)
@@ -67,7 +64,7 @@ class PreparationView(View):
                 if action=='handoff':
                     if not can_handoff:raise PermissionDenied
                     if form.is_valid():
-                        preparation.handoff(request.user,owner,form.cleaned_data['manager'],form.cleaned_data['estimator'],form.cleaned_data['resource_editors'])
+                        preparation.handoff(request.user,owner,form.cleaned_data['manager'],form.cleaned_data['estimator'])
                         messages.success(request,"План передан участникам формирования ресурсной части и сметчику. Задания созданы или обновлены.")
                         if self.kind=='gpr' and owner.workspace_id and request.POST.get('return_to_gpr')=='1':
                             return redirect(reverse('planning:workspace_edit',args=[owner.pk])+'?month='+month.isoformat())

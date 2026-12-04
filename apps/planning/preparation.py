@@ -19,8 +19,6 @@ def resource_editor_allowed(user, owner, preparation=None):
     role=role_code(user)
     if role=='ADMIN':return True
     if role not in {'MANAGER','SITE_CHIEF'} or not preparation:return False
-    if preparation.resource_editors.filter(pk=user.pk).exists():return True
-    # Existing records created before collaborative formation keep their owner.
     return preparation.manager_id==user.pk
 
 
@@ -66,19 +64,18 @@ def require_resource_editor(user,owner):
 
 
 @transaction.atomic
-def handoff(user,owner,manager,estimator,resource_editors=()):
+def handoff(user,owner,manager,estimator):
     require_roles(user,{'ADMIN','PLANNER'})
     if owner.company_id!=user.company_id:raise PermissionDenied
     require_planning_object(user,owner.construction_object_id)
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Передать можно только черновик плана.')
     if manager.company_id!=owner.company_id or not manager.is_active or role_code(manager) not in {'MANAGER','SITE_CHIEF'}:raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
-    editors={manager,*resource_editors}
-    if any(person.company_id!=owner.company_id or not person.is_active or role_code(person) not in {'MANAGER','SITE_CHIEF'} for person in editors):
-        raise ValidationError('Участниками ресурсной части могут быть руководители проекта и начальники участка своей компании.')
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
     preparation,_=PlanPreparation.objects.update_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None})
-    preparation.resource_editors.set(editors)
+    # The former additional-participants field is no longer part of the
+    # workflow. Clear legacy assignments so they cannot keep hidden access.
+    preparation.resource_editors.clear()
     task=estimate_review.assign(user,owner,estimator)
     from .task_services import ensure,state
     candidates=resource_tasks(owner,preparation).select_for_update()
@@ -89,8 +86,7 @@ def handoff(user,owner,manager,estimator,resource_editors=()):
         worktask=ensure(owner.company,task_key,kind='RESOURCES',title='Определить ресурсы для выполнения работ',description='Работы параллельно проверяет сметчик. Совместно подготовьте ресурсную часть; после подтверждения планировщик проверит маршрут и запустит согласование.',assigned_to=manager,created_by=user,construction_object_id=owner.construction_object_id,**key)
     worktask.assigned_to=manager;worktask.save(update_fields=['assigned_to'])
     from .task_services import event
-    names=', '.join(sorted(person.full_name for person in editors))
-    event(worktask,user,'Передано на совместное формирование',f'Ресурсная часть: {names}. Работы параллельно переданы сметчику.')
+    event(worktask,user,'Передано на формирование',f'Ресурсная часть: {manager.full_name}. Работы параллельно переданы сметчику.')
     if worktask.status!='OPEN':state(worktask,'OPEN',user,'Работы переданы на подготовку ресурсов.')
     return preparation
 
