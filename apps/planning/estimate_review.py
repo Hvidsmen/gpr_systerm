@@ -41,6 +41,67 @@ def review_allocations(obj):
     return obj.work_allocations.filter(month__range=(start,end))
 
 
+def _dated_price(work,start):
+    """Return the established price, including pre-history catalogue values."""
+    from apps.works.prices import rate_on
+    history=list(work.price_history.all())
+    # Some prices created before immutable WorkPrice history was introduced
+    # have a valid cached catalogue value and only the old initial zero row.
+    # That zero must not replace the already established catalogue price.
+    stale_initial=(not history or all(row.effective_from==date.min and row.price==0 for row in history))
+    if stale_initial and work.unit_price:
+        return Decimal(work.unit_price),date.min,history,True
+    applicable=[row for row in history if row.effective_from<=start]
+    effective=applicable[-1].effective_from if applicable else date.min
+    return rate_on(history,start,work.unit_price),effective,history,False
+
+
+def price_for_review(work,start):
+    """Resolve the price checked by the estimator without changing data on GET.
+
+    A draft may still reference an internal historical work revision.  If that
+    revision has no price, use the unique current revision of the same catalogue
+    work.  The price is copied to the planned revision only when the estimator
+    confirms it.
+    """
+    amount,effective,history,stale=_dated_price(work,start)
+    if amount or stale or not work.is_legacy_structure:
+        return amount,work,effective,history,stale
+    current=list(ProjectWork.objects.filter(
+        company_id=work.company_id,section_id=work.section_id,
+        complex_object_id=work.complex_object_id,name=work.name,kind=work.kind,
+        unit=work.unit,is_legacy_structure=False,is_archived=False,
+        merged_source__isnull=True,
+    ).exclude(pk=work.pk).prefetch_related('price_history')[:2])
+    if len(current)!=1:
+        return amount,work,effective,history,False
+    source=current[0]
+    source_amount,source_effective,source_history,source_stale=_dated_price(source,start)
+    if not source_amount:
+        return amount,work,effective,history,False
+    return source_amount,source,source_effective,source_history,True
+
+
+def transfer_established_price(user,work,obj):
+    """Persist an established catalogue price on the revision used by a plan."""
+    start,_=review_period(obj)
+    amount,source,effective,_history,needs_transfer=price_for_review(work,start)
+    if not needs_transfer:
+        return amount
+    WorkPrice.objects.create(
+        company=work.company,work=work,price=amount,effective_from=effective,
+        created_by=user,reason=(
+            'Перенесено из установленной цены текущей редакции справочника '
+            f'№{source.pk}' if source.pk!=work.pk else
+            'Восстановлено из ранее установленной цены справочника'
+        ),
+    )
+    from apps.works.prices import price_on
+    ProjectWork.objects.filter(pk=work.pk).update(unit_price=price_on(work))
+    work.refresh_from_db()
+    return amount
+
+
 def editable(obj):
     if obj.status not in {'DRAFT','REJECTED','SUBMITTED'}:
         raise ValidationError('Проверка доступна для черновика, плана на доработке или на согласовании.')
@@ -197,7 +258,9 @@ def review_work(user,task,work_id,approved,comment=''):
     task=lock_task(user,task);work=scoped_work(task,work_id)
     if not approved and not comment.strip():raise ValidationError('Укажите, что необходимо уточнить в цене работы.')
     if not approved:return_to_draft(task,user,comment.strip())
-    task.decisions[str(work.pk)]={'approved':approved,'comment':comment.strip(),'signature':decision_signature(work,target(task))}
+    obj=target(task)
+    transfer_established_price(user,work,obj)
+    task.decisions[str(work.pk)]={'approved':approved,'comment':comment.strip(),'signature':decision_signature(work,obj)}
     task.save(update_fields=['decisions','updated_at']);event(task,user,'WORK_APPROVE' if approved else 'WORK_REJECT',{'work':work.pk,'comment':comment})
     return task
 

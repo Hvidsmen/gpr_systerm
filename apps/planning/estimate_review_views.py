@@ -78,13 +78,12 @@ def review_rows(task,obj):
     start,end=service.review_period(obj)
     from django.db.models import Sum
     quantities=dict(service.review_allocations(obj).values('work_id').annotate(total=Sum('quantity')).values_list('work_id','total')) if isinstance(obj,GlobalPlanVersion) else {}
-    from apps.works.prices import rate_on
     completed_valid=service.check_valid(obj,task)
     for work in works:
         work.review_decision=task.decisions.get(str(work.pk),{})
         work.review_valid=work.review_decision.get('approved') and (completed_valid or work.review_decision.get('signature')==service.decision_signature(work,obj))
         work.review_status='checked' if work.review_valid else 'rejected' if work.review_decision.get('approved') is False else 'pending'
-        work.review_price=rate_on(sorted(work.price_history.all(),key=lambda row:(row.effective_from,row.pk)),start,work.unit_price)
+        work.review_price,work.review_price_source,_effective,work.review_price_history,work.review_price_transferred=service.price_for_review(work,start)
         work.review_quantity=quantities.get(work.pk,Decimal(0)) if isinstance(obj,GlobalPlanVersion) else None
     works.sort(key=lambda work:(bool(work.review_valid),work.section.name.casefold(),work.name.casefold(),work.pk))
     return works,start,end
@@ -96,7 +95,7 @@ def live_state(user,task):
     return {'task_status':task.status,'task_label':task.get_status_display(),'can_review':editable,
         'snapshot':service.price_edit_token(user,task) if editable else '',
         'checked':sum(bool(work.review_valid) for work in works),'total':len(works),
-        'rows':[{'id':work.pk,'price':str(work.review_price),'status':work.review_status,'comment':work.review_decision.get('comment',''),'history':[{'date':row.effective_from.strftime('%d.%m.%Y'),'price':str(row.price),'reason':row.reason} for row in work.price_history.all()]} for work in works]}
+        'rows':[{'id':work.pk,'price':str(work.review_price),'status':work.review_status,'comment':work.review_decision.get('comment',''),'history':[{'date':row.effective_from.strftime('%d.%m.%Y'),'price':str(row.price),'reason':row.reason} for row in work.review_price_history]} for work in works]}
 
 
 class ReviewDetail(View):

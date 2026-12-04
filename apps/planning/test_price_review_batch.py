@@ -69,6 +69,41 @@ class PriceReviewBatchTests(TestCase):
         page=self.client.get(self.url)
         self.assertContains(page,'Цена на '+self.day.strftime('%d.%m.%Y'))
 
+    def test_previously_set_catalogue_price_replaces_stale_initial_zero_in_review(self):
+        self.simple.price_history.update(price=0)
+        ProjectWork.objects.filter(pk=self.simple.pk).update(unit_price=Decimal('3269.35'))
+        self.simple.refresh_from_db()
+
+        response=self.client.get(self.url)
+        self.assertContains(response,'value="3269.35"')
+        self.assertContains(response,'ранее установленная цена справочника')
+        service.review_work(self.estimator,self.task,self.simple.pk,True)
+
+        self.simple.refresh_from_db()
+        self.assertEqual(self.simple.unit_price,Decimal('3269.35'))
+        self.assertEqual(service.price_for_review(self.simple,self.day)[0],Decimal('3269.35'))
+        self.assertTrue(self.simple.price_history.filter(
+            price=Decimal('3269.35'),reason='Восстановлено из ранее установленной цены справочника').exists())
+
+    def test_price_from_current_revision_is_shown_and_copied_to_planned_revision(self):
+        self.simple.price_history.update(price=0)
+        ProjectWork.objects.filter(pk=self.simple.pk).update(unit_price=0,is_legacy_structure=True)
+        current=ProjectWork.objects.create(
+            company=self.company,section=self.simple.section,name=self.simple.name,
+            unit=self.simple.unit,unit_price=Decimal('3269.35'),load_profile=self.simple.load_profile)
+        self.simple.refresh_from_db()
+
+        response=self.client.get(self.url)
+        self.assertContains(response,'value="3269.35"')
+        self.assertContains(response,f'текущей редакции справочника №{current.pk}')
+        service.review_work(self.estimator,self.task,self.simple.pk,True)
+
+        self.simple.refresh_from_db();current.refresh_from_db()
+        self.assertEqual(self.simple.unit_price,Decimal('3269.35'))
+        self.assertEqual(current.unit_price,Decimal('3269.35'))
+        self.assertTrue(self.simple.price_history.filter(
+            price=Decimal('3269.35'),reason__contains=f'№{current.pk}').exists())
+
     def test_one_invalid_row_or_missing_basis_saves_nothing(self):
         before=WorkPrice.objects.count()
         payload=self.data([{'work_id':self.simple.pk,'price':'12'},{'work_id':self.second.pk,'price':'-1'}])
