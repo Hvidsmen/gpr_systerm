@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404,render,redirect
 from django.http import Http404
 from django.urls import reverse
 from django.views import View
-from core.permissions import READ_ROLES,require_roles,scope_queryset,role_code
+from core.permissions import READ_ROLES,RMM_SERVICE,require_roles,scope_queryset,role_code
 from apps.accounts.models import User
 from .models import GlobalPlanVersion,DailySchedule
 from .workspace_forms import ResourceAllocationSet
@@ -34,7 +34,7 @@ class ManagerResourceSet(ResourceAllocationSet):
 class PreparationView(View):
     kind=None
     def display(self,request,pk,bound=False):
-        require_roles(request.user,READ_ROLES)
+        require_roles(request.user,READ_ROLES|{RMM_SERVICE})
         model=DailySchedule if self.kind=='smg' else GlobalPlanVersion
         owner=get_object_or_404(scope_queryset(model.objects.all(),request.user),pk=pk)
         record=preparation.record(owner);action=request.POST.get('action') if bound else None
@@ -91,6 +91,16 @@ class PreparationView(View):
                     if resource_add_form and resource_add_form.is_valid():
                         from .daily_schedule_table import add_entry
                         add_entry(request.user,owner,resource_add_form.cleaned_data);return redirect(request.path)
+                elif action=='delegate_services':
+                    preparation.delegate_services(request.user,owner)
+                    messages.success(request,'Задания переданы профильным службам.')
+                    if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
+                    return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
+                elif action=='service_ready':
+                    preparation.service_ready(request.user,owner)
+                    messages.success(request,'Ваш раздел ресурсов подтверждён.')
+                    if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
+                    return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
                 elif action=='ready':
                     preparation.ready(request.user,owner)
                     if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
@@ -109,6 +119,6 @@ class PreparationView(View):
                 for message in error.messages:messages.error(request,message)
         latest=owner.estimate_reviews.order_by('-pk').first()
         from apps.resources.catalogue_review import context as catalogue_context
-        return render(request,'planning/preparation.html',{**catalogue_context(request.user,owner),**preparation.task_context(request.user,owner),'owner':owner,'kind':self.kind,'preparation':record,'handoff_form':form,'resource_forms':resource_forms,'resource_add_form':resource_add_form,'resource_entries':owner.entries.exclude(kind='work') if self.kind=='smg' else [],'months':months,'month':month,'can_handoff':can_handoff,'show_handoff':can_handoff and (request.GET.get('handoff')=='1' or action=='handoff'),'can_resources':can_resources,'estimator_approved':estimate_review.check_valid(owner,latest),'resources_ready':bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(owner))})
+        return render(request,'planning/preparation.html',{**catalogue_context(request.user,owner),**preparation.task_context(request.user,owner),**preparation.service_context(request.user,owner,record),'owner':owner,'kind':self.kind,'preparation':record,'handoff_form':form,'resource_forms':resource_forms,'resource_add_form':resource_add_form,'resource_entries':owner.entries.exclude(kind='work') if self.kind=='smg' else [],'months':months,'month':month,'can_handoff':can_handoff,'show_handoff':can_handoff and (request.GET.get('handoff')=='1' or action=='handoff'),'can_resources':can_resources,'estimator_approved':estimate_review.check_valid(owner,latest),'resources_ready':bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(owner))})
     def get(self,request,pk):return self.display(request,pk)
     def post(self,request,pk):return self.display(request,pk,True)

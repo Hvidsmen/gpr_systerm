@@ -58,6 +58,9 @@ def can_edit_resource(user,owner,kind,brigade=None,action='edit'):
     if role in {'MANAGER','SITE_CHIEF'}:
         from .preparation import resource_editor_allowed
         if not resource_editor_allowed(user,owner):return False
+    elif role in {'TECH_HEAD','SBO_HEAD','RMM_SERVICE'} and _configured(owner,role):
+        from .preparation import service_editor_allowed
+        if not service_editor_allowed(user,owner):return False
     if not _configured(owner,role):return _legacy_allowed(user,owner,kind,brigade)
     rules=_rules(user,owner,kind,action)
     if kind!='labor':return rules.filter(group__isnull=True,ungrouped_only=False).exists()
@@ -75,6 +78,9 @@ def can_edit_kind(user,owner,kind,action='edit'):
     if role in {'MANAGER','SITE_CHIEF'}:
         from .preparation import resource_editor_allowed
         if not resource_editor_allowed(user,owner):return False
+    elif role in {'TECH_HEAD','SBO_HEAD','RMM_SERVICE'} and _configured(owner,role):
+        from .preparation import service_editor_allowed
+        if not service_editor_allowed(user,owner):return False
     if not _configured(owner,role):
         if kind=='labor':return role in {'MANAGER','SITE_CHIEF'} or bool(_legacy_group_ids(user))
         return _legacy_allowed(user,owner,kind)
@@ -88,6 +94,9 @@ def can_edit_any_resource(user,owner,action='edit'):
 def allowed_group_ids(user,owner=None,action='edit'):
     """Return allowed labor groups; None means all groups."""
     if role_code(user) in {'ADMIN','PLANNER'}:return None
+    if owner is not None and role_code(user) in {'TECH_HEAD','SBO_HEAD','RMM_SERVICE'} and _configured(owner,role_code(user)):
+        from .preparation import service_editor_allowed
+        if not service_editor_allowed(user,owner):return set()
     if owner is None or not _configured(owner,role_code(user)):
         if role_code(user) in {'MANAGER','SITE_CHIEF'}:return None
         return _legacy_group_ids(user)

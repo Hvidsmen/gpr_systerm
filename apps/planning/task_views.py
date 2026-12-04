@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.views import View
 from django.db import transaction
 from django.utils import timezone
-from core.permissions import role_code,ROLES,require_roles,scope_queryset,DISPATCHER_ROLES
+from core.permissions import role_code,ROLES,ASSIGNABLE_ROLES,require_roles,scope_queryset,DISPATCHER_ROLES
 from apps.accounts.models import User
 from apps.projects.models import ConstructionObject
 from .models import WorkTask,EstimateReviewTask
@@ -39,7 +39,7 @@ def link(task):
         return reverse('accounts:training_enter',args=[task.key.split(':')[1]])
     if task.key.startswith('actuation-reason:'):return reverse('production:actuation_reason_review',args=[int(task.key.rsplit(':',1)[1])])
     if task.catalogue_request_id:return reverse('resources:catalogue_review_detail',args=[task.catalogue_request_id])
-    if task.key.startswith('prepare-resources:'):return reverse('planning:daily_schedule_detail',args=[task.schedule_id])+'#smg-matrix' if task.schedule_id else reverse('planning:global_detail',args=[task.version_id])+'#work-resources'
+    if task.key.startswith(('prepare-resources:','profile-resources:')):return reverse('planning:daily_schedule_detail',args=[task.schedule_id])+'#smg-matrix' if task.schedule_id else reverse('planning:global_detail',args=[task.version_id])+'#work-resources'
     if task.key.startswith('smg-update:'):
         return reverse('planning:daily_schedule_detail',args=[task.schedule_id]) if task.schedule_id else reverse('planning:global_detail',args=[task.version_id])
     if task.kind=='FACT':return reverse('production:fact_day_workspace')+'?'+urlencode({'construction_object':task.construction_object_id,'date':task.fact_date.isoformat()})
@@ -53,7 +53,7 @@ def link(task):
 
 class TaskList(View):
     def get(self,request):
-        require_roles(request.user,ROLES)
+        require_roles(request.user,ASSIGNABLE_ROLES)
         from core.permissions import CATALOG_MANAGER_ROLES
         catalogue_role=role_code(request.user) in CATALOG_MANAGER_ROLES
         if not catalogue_role:service.generate_daily(request.user)
@@ -86,7 +86,7 @@ class TaskList(View):
         tasks=service.filter_status(tasks,mode)
         from django.core.paginator import Paginator
         page=Paginator(tasks.select_related('assigned_to__role','created_by','construction_object').order_by('due_date','-created_at','-pk'),50).get_page(request.GET.get('page'))
-        return render(request,'planning/task_list.html',{'roles':roles,'selected_role':selected_role,'page':page,'stages':stages,'kind':kind,'can_view_all':role_code(request.user) in {'ADMIN','OBSERVER','CEO'},'status_options':[('active','Все активные'),('overdue','Просроченные'),('IN_REVIEW','На проверке автора'),('all','Все статусы'),('DONE','Выполненные'),('CLOSED_ADMIN','Принудительно закрытые'),('SUPERSEDED','Заменённые / отменённые')],'status':mode,'scope':scope,'kinds':[choice for choice in WorkTask._meta.get_field('kind').choices if not catalogue_role or choice[0] in {'CATALOGUE','TRAINING','MANUAL'}],'can_create':role_code(request.user) not in {'OBSERVER','FUEL_WAREHOUSE','CEO'} and not catalogue_role,'needs_objects':role_code(request.user) in {'DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER'} and not request.user.assigned_objects.exists()})
+        return render(request,'planning/task_list.html',{'roles':roles,'selected_role':selected_role,'page':page,'stages':stages,'kind':kind,'can_view_all':role_code(request.user) in {'ADMIN','OBSERVER','CEO'},'status_options':[('active','Все активные'),('overdue','Просроченные'),('IN_REVIEW','На проверке автора'),('all','Все статусы'),('DONE','Выполненные'),('CLOSED_ADMIN','Принудительно закрытые'),('SUPERSEDED','Заменённые / отменённые')],'status':mode,'scope':scope,'kinds':[choice for choice in WorkTask._meta.get_field('kind').choices if not catalogue_role or choice[0] in {'CATALOGUE','TRAINING','MANUAL'}],'can_create':role_code(request.user) in ROLES-{'OBSERVER','FUEL_WAREHOUSE','CEO'} and not catalogue_role,'needs_objects':role_code(request.user) in {'DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER'} and not request.user.assigned_objects.exists()})
 
 
 class TaskCreate(View):
@@ -158,6 +158,9 @@ class TaskDetail(View):
                 if row.can_route_decide and row.status=='RETURNED':row.status='PENDING_APPROVAL'
                 row.approval_comment=render_to_string('personnel/_movement_approval_route.html',{'row':row})
         executor=role_code(request.user)!='OBSERVER' and service.is_executor(request.user,task)
+        if executor and task.key.startswith('profile-resources:'):
+            from .preparation import service_editor_allowed
+            executor=service_editor_allowed(request.user,task.schedule if task.schedule_id else task.version)
         author=role_code(request.user)!='OBSERVER' and task.created_by_id==request.user.pk
         can_comment=role_code(request.user)!='OBSERVER' and (role_code(request.user)!='CEO' or executor or author)
         return render(request,'planning/task_detail.html',{'submission_action_label':next_label,'task':task,'target_url':link(task),'movement_batch_approval':movement_batch,'movement_approval_rows':movement_rows,'personnel_departure_approval':task.key.startswith('personnel-movement-approval:'),'executor':executor,'author':author,'events':task.events.select_related('actor'),'children':service.visible(request.user).filter(estimate_id=task.estimate_id,kind='REMARK') if task.kind=='ESTIMATE' and task.estimate_id else service.visible(request.user).filter(parent=task),'can_comment':can_comment,'fact_completion_without_check':task.kind=='FACT' and task.assigned_to and role_code(task.assigned_to)=='DISPATCHER','fact_sections':[(key,LABELS[key]) for key in LABELS if key in required] if required else [('works','Работы'),('labor','Персонал'),('equipment','Техника'),('fuel','ГСМ')]})
@@ -170,6 +173,10 @@ class TaskDetail(View):
         action=request.POST.get('action');text=request.POST.get('text','')[:8000]
         try:
             if action=='take':service.take(request.user,task)
+            elif action=='profile_done':
+                if not task.key.startswith('profile-resources:') or not service.is_executor(request.user,task):raise PermissionDenied
+                from .preparation import service_ready
+                service_ready(request.user,task.schedule if task.schedule_id else task.version)
             elif action in {'comment','resolve','accept','reopen','cancel'}:service.discussion_action(request.user,task,action,text)
             elif action=='fact_done':service.complete_fact(request.user,task,request.POST.getlist('confirmed'))
             elif action=='claim':

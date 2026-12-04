@@ -6,8 +6,16 @@ from django.db.models import Q
 from uuid import uuid4
 from django.utils import timezone
 from core.permissions import require_roles,role_code,require_planning_object
-from .models import PlanPreparation,DailySchedule,WorkTask
+from .models import PlanPreparation,DailySchedule,WorkTask,PlanFormationRule
 from . import estimate_review
+
+
+PROFILE_SERVICE_ROLES=('TECH_HEAD','SBO_HEAD','RMM_SERVICE')
+PROFILE_SERVICE_LABELS={
+    'TECH_HEAD':'Техническая служба',
+    'SBO_HEAD':'Служба СБО',
+    'RMM_SERVICE':'Служба РММ',
+}
 
 
 def record(owner):
@@ -25,6 +33,68 @@ def resource_editor_allowed(user, owner, preparation=None):
 def project_approver_allowed(user,owner):
     """Either appointed project manager/site chief may close the shared stage."""
     return role_code(user) in {'MANAGER','SITE_CHIEF'} and resource_editor_allowed(user,owner)
+
+
+def required_service_roles(owner):
+    """Only matrix-configured services participate in this plan's resource round."""
+    process='SMG' if isinstance(owner,DailySchedule) else 'GPR'
+    configured=set(PlanFormationRule.objects.filter(
+        company=owner.company,process=process,role_code__in=PROFILE_SERVICE_ROLES,
+    ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=owner.construction_object_id)
+    ).values_list('role_code',flat=True))
+    return [role for role in PROFILE_SERVICE_ROLES if role in configured]
+
+
+def eligible_service_users(owner,role):
+    from apps.accounts.models import User
+    process='SMG' if isinstance(owner,DailySchedule) else 'GPR'
+    rules=PlanFormationRule.objects.filter(
+        company=owner.company,process=process,role_code=role,
+    ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=owner.construction_object_id))
+    users=User.objects.filter(company=owner.company,is_active=True,role__code=role)
+    if rules.filter(users__isnull=True).exists():return users
+    return users.filter(plan_formation_rules__in=rules).distinct()
+
+
+def service_tasks(owner,preparation=None,all_rounds=False):
+    preparation=preparation or record(owner)
+    if not preparation:return WorkTask.objects.none()
+    prefix=f'profile-resources:{preparation.pk}:'
+    if not all_rounds:prefix+=f'{preparation.services_round}:'
+    key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
+    return WorkTask.objects.filter(key__startswith=prefix,company=owner.company,**key)
+
+
+def services_ready(owner,preparation=None):
+    preparation=preparation or record(owner)
+    roles=required_service_roles(owner)
+    if not roles:return True
+    if not preparation or not preparation.services_round:return False
+    tasks=service_tasks(owner,preparation)
+    return tasks.filter(target_role__in=roles,status='DONE').count()==len(roles)
+
+
+def services_current(owner,preparation=None):
+    preparation=preparation or record(owner)
+    if not required_service_roles(owner):return True
+    return bool(preparation and services_ready(owner,preparation)
+        and preparation.services_fingerprint==resource_signature(owner))
+
+
+def service_editor_allowed(user,owner,preparation=None):
+    role=role_code(user)
+    if role not in PROFILE_SERVICE_ROLES:return False
+    preparation=preparation or record(owner)
+    if not preparation or role not in required_service_roles(owner):return False
+    process='SMG' if isinstance(owner,DailySchedule) else 'GPR'
+    if not PlanFormationRule.objects.filter(
+        company=owner.company,process=process,role_code=role,
+    ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=owner.construction_object_id)
+    ).filter(Q(users__isnull=True)|Q(users=user)).exists():return False
+    task=service_tasks(owner,preparation).filter(target_role=role,status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
+    if not task:return False
+    from .task_services import is_executor
+    return is_executor(user,task)
 
 
 def resource_signature(owner):
@@ -72,12 +142,15 @@ def handoff(user,owner,manager,estimator):
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Передать можно только черновик плана.')
     if manager.company_id!=owner.company_id or not manager.is_active or role_code(manager) not in {'MANAGER','SITE_CHIEF'}:raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
-    preparation,_=PlanPreparation.objects.update_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None})
+    preparation,_=PlanPreparation.objects.update_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None,'services_round':0,'services_dispatched_at':None,'services_dispatched_by':None,'services_fingerprint':''})
     # The former additional-participants field is no longer part of the
     # workflow. Clear legacy assignments so they cannot keep hidden access.
     preparation.resource_editors.clear()
+    from .task_services import state
+    for profile_task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
+        state(profile_task,'SUPERSEDED',user,'Состав участников формирования обновлён.')
     task=estimate_review.assign(user,owner,estimator)
-    from .task_services import ensure,state
+    from .task_services import ensure
     candidates=resource_tasks(owner,preparation).select_for_update()
     worktask=candidates.filter(status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
     if worktask is None:
@@ -92,11 +165,72 @@ def handoff(user,owner,manager,estimator):
 
 
 @transaction.atomic
+def delegate_services(user,owner):
+    if owner.company_id!=user.company_id:raise PermissionDenied
+    owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
+    preparation=require_resource_editor(user,owner)
+    preparation=PlanPreparation.objects.select_for_update().get(pk=preparation.pk)
+    roles=required_service_roles(owner)
+    if not roles:raise ValidationError('Для этого плана не настроены правила профильных служб.')
+    eligible={role:list(eligible_service_users(owner,role).order_by('pk')) for role in roles}
+    missing=[PROFILE_SERVICE_LABELS[role] for role in roles if not eligible[role]]
+    if missing:raise ValidationError('Не назначены активные исполнители: '+', '.join(missing)+'.')
+    from .task_services import ensure,state,event
+    for task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
+        state(task,'SUPERSEDED',user,'Начат новый раунд заполнения ресурсов.')
+    preparation.services_round+=1
+    preparation.services_dispatched_at=timezone.now()
+    preparation.services_dispatched_by=user
+    preparation.services_fingerprint=''
+    preparation.resources_ready_at=None
+    preparation.resources_ready_by=None
+    preparation.resources_fingerprint=''
+    preparation.save(update_fields=['services_round','services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
+    key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
+    parent=resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
+    for role in roles:
+        label=PROFILE_SERVICE_LABELS[role]
+        ensure(owner.company,f'profile-resources:{preparation.pk}:{preparation.services_round}:{role}',kind='RESOURCES',
+            title=f'Заполнить ресурсы: {label}',
+            description='Заполните и проверьте разделы, разрешённые вашей службе матрицей формирования. После заполнения подтвердите готовность своего раздела.',
+            assigned_to=eligible[role][0] if len(eligible[role])==1 else None,target_role=role,
+            created_by=user,construction_object_id=owner.construction_object_id,parent=parent,**key)
+    if parent:event(parent,user,'Передано профильным службам',', '.join(PROFILE_SERVICE_LABELS[role] for role in roles))
+    return preparation
+
+
+@transaction.atomic
+def service_ready(user,owner):
+    if owner.company_id!=user.company_id:raise PermissionDenied
+    owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
+    if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Ресурсы меняются только в черновике.')
+    preparation=record(owner);role=role_code(user)
+    if not preparation or role not in required_service_roles(owner) or not service_editor_allowed(user,owner,preparation):raise PermissionDenied
+    task=service_tasks(owner,preparation).filter(target_role=role,status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
+    if not task:raise ValidationError('Активного задания для вашей службы нет.')
+    from .task_services import is_executor,state
+    if not is_executor(user,task):raise PermissionDenied
+    if not task.assigned_to_id:
+        task.assigned_to=user;task.started_at=task.started_at or timezone.now()
+        task.save(update_fields=['assigned_to','started_at','updated_at'])
+    state(task,'DONE',user,'Раздел ресурсов заполнен и проверен.')
+    preparation.services_fingerprint=resource_signature(owner) if services_ready(owner,preparation) else ''
+    preparation.save(update_fields=['services_fingerprint','updated_at'])
+    return task
+
+
+@transaction.atomic
 def ready(user,owner):
     if owner.company_id!=user.company_id:raise PermissionDenied
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
     preparation=require_resource_editor(user,owner)
     if not preparation:raise ValidationError('Планировщик должен передать работы руководителю и сметчику.')
+    if required_service_roles(owner) and not preparation.services_round:
+        raise ValidationError('Сначала передайте ресурсы профильным службам.')
+    if not services_ready(owner,preparation):
+        raise ValidationError('Дождитесь подтверждения всех профильных служб.')
+    if not services_current(owner,preparation):
+        raise ValidationError('После подтверждения служб ресурсы изменились. Передайте их службам повторно.')
     preparation.resources_fingerprint=resource_signature(owner);preparation.resources_ready_at=timezone.now()
     preparation.resources_ready_by=user
     preparation.save(update_fields=['resources_fingerprint','resources_ready_at','resources_ready_by','updated_at'])
@@ -115,6 +249,7 @@ def require_submission(user,owner):
     require_planning_object(user,owner.construction_object_id)
     from apps.resources.catalogue_review import require_reviewed
     require_reviewed(owner)
+    if not services_current(owner,preparation):raise ValidationError('Профильные службы должны подтвердить актуальные ресурсы.')
     if not preparation.resources_ready_at or preparation.resources_fingerprint!=resource_signature(owner):raise ValidationError('Руководитель проекта или начальник участка должен подтвердить ресурсную часть. После изменений подтвердите ресурсы заново.')
     estimate_review.require_approved(owner)
 
@@ -138,6 +273,29 @@ def task_context(user,owner):
     return {'preparation_manager_task':manager_task,'preparation_estimator_task':estimator_task,
             'preparation_manager_task_url':reverse('planning:task_detail',args=[manager_task.pk]) if manager_task and manager_task.pk in allowed else '',
             'preparation_estimator_task_url':reverse('planning:task_detail',args=[estimator_task.pk]) if estimator_task and estimator_task.pk in allowed else ''}
+
+
+def service_context(user,owner,preparation=None):
+    preparation=preparation or record(owner)
+    roles=required_service_roles(owner)
+    tasks={task.target_role:task for task in service_tasks(owner,preparation)} if preparation else {}
+    from .task_services import visible
+    visible_ids=set(visible(user).filter(pk__in=[task.pk for task in tasks.values()]).values_list('pk',flat=True))
+    from django.urls import reverse
+    rows=[{'role':role,'label':PROFILE_SERVICE_LABELS[role],'task':tasks.get(role),
+        'task_url':reverse('planning:task_detail',args=[tasks[role].pk]) if role in tasks and tasks[role].pk in visible_ids else '',
+        'done':bool(tasks.get(role) and tasks[role].status=='DONE')} for role in roles]
+    dispatched=bool(preparation and preparation.services_round)
+    complete=services_ready(owner,preparation)
+    current=services_current(owner,preparation)
+    manager=bool(preparation and resource_editor_allowed(user,owner,preparation)
+        and owner.status in {'DRAFT','REJECTED'})
+    active=any(row['task'] and row['task'].status in {'OPEN','IN_REVIEW'} for row in rows)
+    return {'profile_service_rows':rows,'profile_services_required':bool(roles),
+        'profile_services_dispatched':dispatched,'profile_services_ready':complete,
+        'profile_services_current':current,
+        'can_delegate_services':manager and bool(roles) and (not dispatched or complete and not current) and not active,
+        'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_editor_allowed(user,owner,preparation)}
 
 
 def require_resource_input(user,owner):

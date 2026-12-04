@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from core.permissions import ROLES,role_code,require_roles,DISPATCHER_ROLES
+from core.permissions import ROLES,ASSIGNABLE_ROLES,role_code,require_roles,DISPATCHER_ROLES
 from core.plan_approval import DEPARTMENTS,ROLE_SECTIONS
 from apps.accounts.models import User
 from .models import WorkTask,WorkTaskEvent,DailyTaskCursor,EstimateReviewTask,GlobalPlanVersion,CarryoverReviewTask
@@ -45,11 +45,14 @@ def filter_status(query, status):
 
 @transaction.atomic
 def take(user, task):
-    require_roles(user, ROLES - {'OBSERVER'})
+    require_roles(user, ASSIGNABLE_ROLES - {'OBSERVER'})
     from django.shortcuts import get_object_or_404
     task = get_object_or_404(visible(user).select_for_update(), pk=task.pk)
     if not is_executor(user, task):
         raise PermissionDenied
+    if task.key.startswith('profile-resources:'):
+        from .preparation import service_editor_allowed
+        if not service_editor_allowed(user,task.schedule if task.schedule_id else task.version):raise PermissionDenied
     if task.status != 'OPEN':
         raise ValidationError('Задание уже завершено или передано на проверку.')
     if task.kind == 'ESTIMATE' and not task.estimate_id:
@@ -90,7 +93,7 @@ def ensure(company,key,**defaults):
 
 
 def visible(user):
-    require_roles(user,ROLES)
+    require_roles(user,ASSIGNABLE_ROLES)
     from core.permissions import scope_queryset
     q=scope_queryset(WorkTask.objects.all(),user)
     from core.permissions import CATALOG_MANAGER_ROLES

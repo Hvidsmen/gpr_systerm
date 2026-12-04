@@ -230,6 +230,7 @@ def check_route(user, match, method):
         planning_routes = namespace == 'planning' and name in {
             'workspace_list','workspace_detail','workspace_edit','workspace_months',
             'daily_schedule_list','daily_schedule_detail','daily_schedule_edit',
+            'preparation_gpr','preparation_smg','task_list','task_detail',
         }
         if own_account or planning_routes:
             return

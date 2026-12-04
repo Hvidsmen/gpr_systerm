@@ -1381,7 +1381,7 @@ class WorkTask(BaseCompanyModel):
 
     @property
     def role_label(self):
-        return {'MANAGER':'Руководитель проекта / начальник участка','SITE_CHIEF':'Начальник участка','PEREVAKHTA_SPECIALIST':'Специалист перевахты','MOVEMENT_PARALLEL':'Параллельное согласование','PERSONNEL_CATALOG_MANAGER':'Ответственный за справочник сотрудников','EQUIPMENT_CATALOG_MANAGER':'Ответственный за справочник техники','ESTIMATOR':'Сметчик','PRODUCTION_HEAD':'Руководитель производства','HR_HEAD':'Руководитель кадровой службы','TECH_HEAD':'Руководитель технической службы','SECURITY_HEAD':'Служба безопасности','SBO_HEAD':'Служба СБО','CEO':'Генеральный директор'}.get(self.target_role,'Не назначен')
+        return {'MANAGER':'Руководитель проекта / начальник участка','SITE_CHIEF':'Начальник участка','PEREVAKHTA_SPECIALIST':'Специалист перевахты','MOVEMENT_PARALLEL':'Параллельное согласование','PERSONNEL_CATALOG_MANAGER':'Ответственный за справочник сотрудников','EQUIPMENT_CATALOG_MANAGER':'Ответственный за справочник техники','ESTIMATOR':'Сметчик','PRODUCTION_HEAD':'Руководитель производства','HR_HEAD':'Руководитель кадровой службы','TECH_HEAD':'Руководитель технической службы','SECURITY_HEAD':'Служба безопасности','SBO_HEAD':'Служба СБО','RMM_SERVICE':'Служба РММ','CEO':'Генеральный директор'}.get(self.target_role,'Не назначен')
 
     @property
     def overdue(self):
@@ -1557,6 +1557,13 @@ class PlanPreparation(BaseCompanyModel):
         'accounts.User', null=True, blank=True, on_delete=models.PROTECT,
         related_name='confirmed_plan_resources', verbose_name='Ресурсы подтвердил',
     )
+    services_round = models.PositiveIntegerField(default=0)
+    services_dispatched_at = models.DateTimeField(null=True, blank=True)
+    services_dispatched_by = models.ForeignKey(
+        'accounts.User', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='dispatched_plan_resource_services',
+    )
+    services_fingerprint = models.CharField(max_length=64, blank=True)
 
     class Meta:
         constraints = [models.CheckConstraint(condition=(models.Q(version__isnull=False,schedule__isnull=True)|models.Q(version__isnull=True,schedule__isnull=False)),name='preparation_exactly_one_plan')]
