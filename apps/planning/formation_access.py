@@ -11,6 +11,19 @@ ACTIONS={'add':'can_add','edit':'can_edit','delete':'can_delete'}
 
 
 def formation_role(user,owner=None):
+    # An explicit service assignment for this formation round is more precise
+    # than the user's primary role (one employee may belong to several access
+    # groups).  Use the task role so the matching matrix row controls both the
+    # available resource kinds and the position groups.
+    if owner is not None:
+        from .preparation import record,required_service_roles,service_tasks
+        preparation=record(owner)
+        available=set(required_service_roles(owner)) & role_codes(user)
+        if preparation and available:
+            task=service_tasks(owner,preparation).filter(
+                assigned_to=user,target_role__in=available,status__in=['OPEN','IN_REVIEW','DONE'],
+            ).order_by('-pk').first()
+            if task:return task.target_role
     primary=role_code(user)
     if primary in FORMATION_RESOURCE_ROLES:return primary
     if owner is not None:
@@ -139,6 +152,7 @@ def require_month_row(user,owner,row,action='edit'):
 
 def configure_add_form(form,user,owner):
     kinds=[kind for kind in ('labor','equipment','fuel') if can_edit_kind(user,owner,kind,'add')]
+    form.allowed_resource_kinds=frozenset(kinds)
     form.fields['kind'].choices=[choice for choice in form.fields['kind'].choices if choice[0] in kinds]
     if 'brigade' in form.fields and 'labor' in kinds:
         groups=allowed_group_ids(user,owner,'add')

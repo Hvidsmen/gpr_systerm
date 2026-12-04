@@ -189,6 +189,52 @@ class CollaborativeFormationTests(TestCase):
         self.delegate(schedule,{'RMM_SERVICE':rmm})
         self.assertTrue(can_edit_resource(rmm,schedule,'labor',allowed,'add'))
 
+    def test_service_add_controls_and_positions_follow_each_matrix_scope(self):
+        groups={
+            role:BrigadeGroup.objects.create(company=self.company,name=label)
+            for role,label in [
+                ('TECH_HEAD','Должности технической службы'),
+                ('SBO_HEAD','Должности СБО'),
+                ('RMM_SERVICE','Должности РММ'),
+            ]
+        }
+        positions={
+            role:Brigade.objects.create(company=self.company,name=f'Позиция {role}',group=group,
+                staffing_current=True)
+            for role,group in groups.items()
+        }
+        users={
+            role:User.objects.create_user(username=f'matrix-ui-{role.lower()}',company=self.company,
+                role=Role.objects.get(code=role))
+            for role in groups
+        }
+        for role,group in groups.items():
+            PlanFormationRule.objects.create(company=self.company,process='GPR',role_code=role,
+                resource_kind='labor',group=group,can_add=True,can_edit=True,can_delete=True)
+        PlanFormationRule.objects.create(company=self.company,process='GPR',role_code='TECH_HEAD',
+            resource_kind='equipment',can_add=True,can_edit=True,can_delete=True)
+        self.delegate(assignees=users)
+
+        expected_kinds={
+            'TECH_HEAD':{'labor','equipment'},
+            'SBO_HEAD':{'labor'},
+            'RMM_SERVICE':{'labor'},
+        }
+        url=reverse('planning:workspace_edit',args=[self.version.pk])
+        for role,user in users.items():
+            self.client.force_login(user)
+            page=self.client.get(url)
+            self.assertEqual(page.status_code,200)
+            form=page.context['plan_add_form']
+            self.assertEqual({value for value,label in form.fields['kind'].choices},expected_kinds[role])
+            self.assertEqual(set(form.fields['brigade'].queryset.values_list('pk',flat=True)),
+                {positions[role].pk})
+            html=page.content.decode()
+            for kind in ('labor','equipment','fuel'):
+                marker=f'data-plan-add-resource="{kind}"'
+                if kind in expected_kinds[role]:self.assertIn(marker,html)
+                else:self.assertNotIn(marker,html)
+
     def test_matrix_explicitly_allows_positions_without_a_group(self):
         from .formation_access import allowed_group_ids,can_edit_resource
 

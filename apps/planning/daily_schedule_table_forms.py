@@ -20,6 +20,7 @@ class AddEntryForm(forms.Form):
 
     def __init__(self,*args,schedule,user=None,**kwargs):
         super().__init__(*args,**kwargs)
+        self.allowed_resource_kinds=frozenset(('labor','equipment','fuel'))
         from .estimate_catalog import alternatives
         from apps.works.planning_access import planning_works
         self.fields['work'].queryset=planning_works(alternatives(schedule),user,whole=True)
