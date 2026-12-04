@@ -30,6 +30,15 @@ class PriceForm(forms.Form):
         queryset=WorkPrice.objects.none(),
         empty_label="Новая цена",
     )
+    apply_to_matches = forms.BooleanField(
+        label="Применить ко всем одинаковым работам проекта",
+        required=False,
+        help_text=(
+            "Цена будет предложена всем действующим работам с тем же названием, "
+            "видом и единицей измерения в КТП и других объектах проекта. "
+            "Перед сохранением откроется полный список изменений."
+        ),
+    )
 
     def __init__(self, *args, work, user=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -47,6 +56,7 @@ class PriceForm(forms.Form):
         )
         for field in self.fields.values():
             field.widget.attrs["class"] = "form-control"
+        self.fields["apply_to_matches"].widget.attrs["class"] = "form-check-input"
 
     def clean(self):
         data = super().clean()
@@ -101,7 +111,13 @@ class WorkPriceChange(View):
             try:
                 from .propagation import preview
                 d=form.cleaned_data
-                return preview(request,self.work,{'price':{'price':str(d['price']),'effective_from':d['effective_from'].isoformat(),'reason':d['reason'],'corrects':d['corrects'].pk if d.get('corrects') else None}})
+                return preview(request,self.work,{'price':{
+                    'price':str(d['price']),
+                    'effective_from':d['effective_from'].isoformat(),
+                    'reason':d['reason'],
+                    'corrects':d['corrects'].pk if d.get('corrects') else None,
+                    'apply_to_matches':d['apply_to_matches'],
+                }})
             except ValidationError as error:
                 form.add_error(None, error)
         return render(

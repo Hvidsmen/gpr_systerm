@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from apps.projects.models import ConstructionObject,Section
 from .tests import WorkLocationTests
 from .models import ProjectWork
 from .prices import change_price, price_on
@@ -51,6 +52,37 @@ class PriceInheritanceTests(TestCase):
         self.assertIn(f'№{self.source.pk}', self.target.price_history.last().reason)
         change_price(self.user, self.source.pk, Decimal(200), timezone.localdate(), 'Новая цена')
         self.assertEqual(price_on(self.target), Decimal(125))
+
+    def test_confirmed_price_can_be_applied_to_all_exact_project_matches(self):
+        obj=ConstructionObject.objects.create(
+            company=self.company,project=self.projects[0],code='ktp-2',name='КТП-2')
+        section=Section.objects.create(
+            company=self.company,construction_object=obj,code='section',name='Раздел КТП-2')
+        self.user.assigned_objects.add(obj)
+        duplicate = self.make_work(section, ' ИСПЫТАНИЕ   СВАЙ ', 'm', 7)
+        different_unit = self.make_work(section, 'Испытание свай', 'km', 8)
+        response = self.client.post(self.url, self.data(
+            price_source='', price='3269.35', apply_to_matches='on',
+            reason='Единая цена проекта',
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({plan['work'].pk for plan in response.context['plans']}, {
+            self.target.pk, duplicate.pk,
+        })
+
+        response = self.client.post(
+            reverse('works:work_change_confirm'),
+            {'token':response.context['token']},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        for work in (self.target,duplicate):
+            work.refresh_from_db()
+            self.assertEqual(work.unit_price,Decimal('3269.35'))
+        self.source.refresh_from_db()
+        self.assertEqual(self.source.unit_price,Decimal(125))
+        different_unit.refresh_from_db()
+        self.assertEqual(different_unit.unit_price,Decimal(8))
 
     def test_scheduled_price_is_copied_for_chosen_effective_date(self):
         tomorrow = timezone.localdate() + timedelta(days=1)

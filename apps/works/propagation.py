@@ -100,6 +100,30 @@ def prepare(user,work,changes):
     require_roles(user,PLAN_ROLES)
     if work.is_legacy_structure:raise ValidationError('Измените действующую редакцию работы. Прежняя сохранена для истории.')
     selected,digest,_=state(user,work);changes=normalize(changes);plans=[]
+    price=changes.get('price')
+    if price and price.get('apply_to_matches'):
+        from .price_sources import identity
+        selected_ids={target.pk for target,_mapping in selected}
+        matches=[]
+        for target in ProjectWork.objects.filter(
+            company=user.company,
+            section__construction_object__project_id=work.section.construction_object.project_id,
+            kind=work.kind,
+            is_archived=False,
+            is_legacy_structure=False,
+            merged_source__isnull=True,
+        ).select_related('section__construction_object').order_by('pk'):
+            if target.pk in selected_ids:
+                continue
+            if identity(target.name)==identity(work.name) and identity(target.unit)==identity(work.unit):
+                matches.append((target,{}))
+        permitted=set(scope_queryset(
+            ProjectWork.objects.filter(pk__in=[target.pk for target,_mapping in matches]),user
+        ).values_list('pk',flat=True))
+        if permitted!={target.pk for target,_mapping in matches}:
+            raise PermissionDenied('Для общей цены нужны права на все одинаковые работы проекта.')
+        selected.extend(matches)
+        selected.sort(key=lambda row:row[0].pk)
     source_ids={str(i.pk) for i in work.items.all()}
     if not set(changes.get('items',{}))<=source_ids:raise ValidationError('Работа в составе другого комплекса.')
     for target,mapping in selected:
@@ -115,7 +139,6 @@ def prepare(user,work,changes):
                 if str(before)!=str(value):
                     changed[field]=value;rows.append({'item':item.name,'field':FIELDS[field],'before':before,'after':value})
             if changed:updates[local_id]=changed
-        price=changes.get('price')
         if price:
             from .prices import price_on,can_backdate_price
             effective=date.fromisoformat(price['effective_from'])
@@ -137,7 +160,10 @@ def preview(request,work,changes):
     payload['catalogue_return']=return_path(request) if route=='work_structure_update' else ''
     payload['anchor']='#work-structure' if route in {'work_structure_update','work_cost_shares'} else ''
     token=signing.dumps(payload,salt=SALT,compress=True)
-    return render(request,'works/propagation_preview.html',{'work':work,'plans':plans,'token':token})
+    return render(request,'works/propagation_preview.html',{
+        'work':work,'plans':plans,'token':token,
+        'shared_price':bool(changes.get('price',{}).get('apply_to_matches')),
+    })
 
 
 def clone_work(work,user):
