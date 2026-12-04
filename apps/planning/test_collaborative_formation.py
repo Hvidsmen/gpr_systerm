@@ -209,6 +209,7 @@ class CollaborativeFormationTests(TestCase):
 
     def test_manager_delegates_to_three_services_before_final_confirmation(self):
         group=BrigadeGroup.objects.create(company=self.company,name='Профильные должности')
+        profile_brigade=Brigade.objects.create(company=self.company,name='Профильный сотрудник',group=group)
         tech=User.objects.create_user(username='stage-tech',company=self.company,role=Role.objects.get(code='TECH_HEAD'))
         sbo=User.objects.create_user(username='stage-sbo',company=self.company,role=Role.objects.get(code='SBO_HEAD'))
         rmm=User.objects.create_user(username='stage-rmm',company=self.company,role=Role.objects.get(code='RMM_SERVICE'))
@@ -236,9 +237,23 @@ class CollaborativeFormationTests(TestCase):
         self.assertContains(self.client.get(reverse('planning:task_list')),rmm_task.title)
         self.assertContains(self.client.get(reverse('planning:task_detail',args=[rmm_task.pk])),'Мой раздел заполнен')
         self.assertEqual(self.client.post(reverse('planning:preparation_gpr',args=[self.version.pk]),{'action':'service_ready'}).status_code,302)
+        rmm_task.refresh_from_db()
+        self.assertEqual(rmm_task.status,'DONE')
+        # A confirmed service may still fix its section while other services
+        # are working. The successful change revokes only its confirmation.
+        self.assertTrue(can_edit_kind(rmm,self.version,'labor','add'))
+        from .plan_workbench import add_month_resource
+        self.assertTrue(add_month_resource(rmm,self.version,JAN,{
+            'kind':'labor','brigade':profile_brigade,'rate':0,
+        }))
+        rmm_task.refresh_from_db()
+        self.assertEqual(rmm_task.status,'OPEN')
+        self.assertFalse(preparation.services_ready(self.version,record))
+        preparation.service_ready(rmm,self.version)
         for actor in [tech,sbo]:preparation.service_ready(actor,self.version)
         record.refresh_from_db()
         self.assertTrue(preparation.services_current(self.version,record))
+        self.assertFalse(can_edit_kind(rmm,self.version,'labor'))
         ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='labor',brigade=self.brigade,count=1)
         self.assertFalse(preparation.services_current(self.version,record))
         with self.assertRaisesMessage(ValidationError,'Передайте их службам повторно'):
@@ -259,3 +274,32 @@ class CollaborativeFormationTests(TestCase):
             smg_transition(self.manager, schedule, 'submit')
         submitted = smg_transition(self.planner, schedule, 'submit')
         self.assertEqual(submitted.status, 'SUBMITTED')
+
+    def test_confirmed_smg_service_edit_reopens_only_its_task(self):
+        from .daily_schedule_table import add_entry
+        from .formation_access import can_edit_kind
+        from .independent_smg import create
+
+        group=BrigadeGroup.objects.create(company=self.company,name='СМГ профильные должности')
+        brigade=Brigade.objects.create(company=self.company,name='СМГ профильный сотрудник',group=group)
+        tech=User.objects.create_user(username='smg-stage-tech',company=self.company,role=Role.objects.get(code='TECH_HEAD'))
+        sbo=User.objects.create_user(username='smg-stage-sbo',company=self.company,role=Role.objects.get(code='SBO_HEAD'))
+        rmm=User.objects.create_user(username='smg-stage-rmm',company=self.company,role=Role.objects.get(code='RMM_SERVICE'))
+        PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='TECH_HEAD',resource_kind='equipment')
+        PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='SBO_HEAD',resource_kind='labor',group=group)
+        PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='RMM_SERVICE',resource_kind='labor',group=group)
+        schedule=create(self.planner,self.obj,JAN)
+        record=self.delegate(schedule)
+        task=preparation.service_tasks(schedule,record).get(target_role='RMM_SERVICE')
+        preparation.service_ready(rmm,schedule)
+        self.assertTrue(can_edit_kind(rmm,schedule,'labor','add'))
+        add_entry(rmm,schedule,{'kind':'labor','brigade':brigade,'rate':0})
+        task.refresh_from_db()
+        self.assertEqual(task.status,'OPEN')
+        preparation.service_ready(rmm,schedule)
+        for actor in [tech,sbo]:preparation.service_ready(actor,schedule)
+        record.refresh_from_db()
+        self.assertTrue(preparation.services_current(schedule,record))
+        self.assertFalse(can_edit_kind(rmm,schedule,'labor','add'))
+        with self.assertRaises(PermissionDenied):
+            add_entry(rmm,schedule,{'kind':'labor','brigade':brigade,'rate':0})

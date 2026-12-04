@@ -118,6 +118,9 @@ def add_entry(user,schedule,data):
     if kind=='equipment':
         from .table_resource_crew import add_daily_crew
         add_daily_crew(user,schedule,data['equipment'])
+    if kind!='work':
+        from .preparation import service_changed
+        service_changed(user,schedule)
     return entry
 
 

@@ -231,6 +231,9 @@ def save(user,version,changes):
     warnings=[]
     for month in {form.instance.month for form in forms if isinstance(form.instance,ResourceMonthAllocation)}:sync_monthly(user,version,month,edited_counts=crew_edits[month],warnings=warnings)
     if forms:version.snapshot={};version.save(update_fields=['snapshot'])
+    if any(isinstance(form.instance,ResourceMonthAllocation) for form in forms):
+        from .preparation import service_changed
+        service_changed(user,version)
     # The browser keeps the matrix open after an automatic save. Return the
     # authoritative ids and timestamps (crew synchronization can touch a row
     # once more) so the next edit uses a fresh optimistic-lock revision.

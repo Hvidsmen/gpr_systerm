@@ -201,6 +201,9 @@ def add_month_resource(user,version,month,data):
     if kind=='equipment':
         from .table_resource_crew import add_monthly_crew
         created=bool(add_monthly_crew(user,version,month,data['equipment'])) or created
+    if created:
+        from .preparation import service_changed
+        service_changed(user,version)
     return created
 
 
@@ -233,3 +236,6 @@ def remove_smg_entry(user,schedule,entry_id,revision,*,removal_actions=None):
     if equipment:
         from .table_resource_crew import sync_daily
         sync_daily(user,schedule)
+    if entry.kind!='work':
+        from .preparation import service_changed
+        service_changed(user,schedule)

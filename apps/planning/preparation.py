@@ -98,10 +98,47 @@ def service_editor_allowed(user,owner,preparation=None):
         company=owner.company,process=process,role_code=role,
     ).filter(Q(construction_object__isnull=True)|Q(construction_object_id=owner.construction_object_id)
     ).filter(Q(users__isnull=True)|Q(users=user)).exists():return False
-    task=service_tasks(owner,preparation).filter(target_role=role,status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
+    # A service that has already confirmed its section may still correct it
+    # while another service is working.  The first saved correction reopens
+    # its task (see service_changed below).  Once every service has confirmed,
+    # the whole resource round is frozen for profile services.
+    if services_ready(owner,preparation):return False
+    task=service_tasks(owner,preparation).filter(
+        target_role=role,status__in=['OPEN','IN_REVIEW','DONE'],
+    ).order_by('-pk').first()
     if not task:return False
     from .task_services import is_executor
     return is_executor(user,task)
+
+
+def service_can_confirm(user,owner,preparation=None):
+    """Only an active task needs confirmation; DONE remains editable for now."""
+    preparation=preparation or record(owner)
+    role=role_code(user)
+    if not preparation or not service_editor_allowed(user,owner,preparation):return False
+    return service_tasks(owner,preparation).filter(
+        target_role=role,status__in=['OPEN','IN_REVIEW'],
+    ).exists()
+
+
+def service_changed(user,owner):
+    """Revoke this service's confirmation after its successful resource edit."""
+    role=role_code(user)
+    if role not in PROFILE_SERVICE_ROLES:return False
+    preparation=record(owner)
+    if not preparation:return False
+    task=service_tasks(owner,preparation).filter(target_role=role).order_by('-pk').first()
+    if not task or task.status!='DONE':return False
+    # All-DONE is a hard lock. Normally the edit permission check prevents
+    # reaching this branch; keep the guard for callers added in the future.
+    if services_ready(owner,preparation):
+        raise PermissionDenied('Все профильные службы завершили работу. Ресурсная часть зафиксирована.')
+    from .task_services import state
+    state(task,'OPEN',user,'После подтверждения внесены изменения. Проверьте раздел и подтвердите его повторно.')
+    if preparation.services_fingerprint:
+        preparation.services_fingerprint=''
+        preparation.save(update_fields=['services_fingerprint','updated_at'])
+    return True
 
 
 def resource_signature(owner):
@@ -335,7 +372,7 @@ def service_context(user,owner,preparation=None):
         'profile_services_dispatched':dispatched,'profile_services_ready':complete,
         'profile_services_current':current,
         'can_delegate_services':manager and bool(roles) and (not dispatched or complete and not current) and not active,
-        'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_editor_allowed(user,owner,preparation),
+        'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_can_confirm(user,owner,preparation),
         'can_return_to_planner':manager,'preparation_returned':bool(preparation and preparation.returned_to_planner_at),
         'preparation_return_comment':preparation.return_comment if preparation else ''}
 

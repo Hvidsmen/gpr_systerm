@@ -195,12 +195,16 @@ def save_entry(user,entry,values,revision,*,sync_crew=True,access_action='edit')
         rows=[deepcopy(r) for r in entry.rows if r['date']<cutoff]+[r for r in rows if r['date']>=cutoff]
     if differences(entry,rows) and not ALLOW_MONTH_CHANGES:raise ValidationError('Месячные итоги отличаются от ГПР. Перераспределите объемы между днями, сохранив итог месяца.')
     old_counts={r['date']:str(row_value(entry.kind,r,'planned_count')) for r in entry.rows} if entry.kind=='labor' else {}
+    changed=rows!=entry.rows
     entry.rows=rows;entry.revision+=1;entry.save(update_fields=['rows','revision'])
     if sync_crew and entry.kind in {'labor','equipment'}:
         from .table_resource_crew import sync_daily
         explicit={r['date']:r['planned_count'] for r in rows if entry.kind=='labor' and str(r.get('planned_count'))!=old_counts.get(r['date'])}
         sync_daily(user,schedule,edited_counts={entry.pk:explicit} if explicit else {})
         entry.refresh_from_db()
+    if changed and entry.kind!='work':
+        from .preparation import service_changed
+        service_changed(user,schedule)
     return entry
 
 

@@ -460,6 +460,7 @@ class WorkspaceEdit(View):
                         raise ValidationError("Версия уже отправлена на согласование.")
                     if role_code(request.user) not in {'ADMIN','PLANNER'} and any(form.has_changed() for form in works):raise PermissionDenied('Работы добавляет и изменяет только планировщик.')
                     from .formation_access import require_month_row
+                    resource_changed=any(form.has_changed() for form in resources)
                     for form in resources:
                         if form.has_changed():require_month_row(request.user,locked,form.instance,'delete' if form.cleaned_data.get('DELETE') else 'edit')
                     works.save()
@@ -475,6 +476,9 @@ class WorkspaceEdit(View):
                     # Clear a stale preview atomically with changed monthly inputs.
                     locked.snapshot = {}
                     locked.save(update_fields=["snapshot"])
+                    if resource_changed:
+                        from .preparation import service_changed
+                        service_changed(request.user,locked)
                 messages.success(request, f"Месячные данные сохранены. Удалено нулевых работ: {removed}." if removed is not None else "Месячные данные сохранены.")
                 for warning in crew_warnings:messages.warning(request,warning)
                 if request.POST.get("action") == "preview":
