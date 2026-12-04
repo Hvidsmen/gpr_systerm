@@ -88,6 +88,18 @@ class EstimateReviewTests(TestCase):
         self.assertEqual(self.client.post(reverse('planning:workspace_edit',args=[self.version.pk]),{}).status_code,403)
         self.assertEqual(self.client.post(reverse('planning:estimate_review_assign',args=['gpr',self.version.pk]),{'estimator':self.estimator.pk}).status_code,403)
 
+    def test_review_list_hides_closed_checks_in_history(self):
+        self.prepare();closed=self.checked()
+        current=service.assign(self.planner,self.version,self.estimator)
+        self.client.force_login(self.estimator)
+        url=reverse('planning:estimate_review_list')
+        active=self.client.get(url)
+        self.assertEqual(list(active.context['tasks'].values_list('pk',flat=True)),[current.pk])
+        self.assertEqual((active.context['active_count'],active.context['history_count']),(1,1))
+        history=self.client.get(url+'?status=history')
+        self.assertEqual(list(history.context['tasks'].values_list('pk',flat=True)),[closed.pk])
+        self.assertContains(history,'История · 1')
+
     def test_replace_duplicate_preserves_monthly_quantities(self):
         from apps.works.models import ProjectWork
         from .models import WorkMonthAllocation

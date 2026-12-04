@@ -44,7 +44,15 @@ def tasks(user):
 
 class ReviewList(View):
     def get(self,request):
-        return render(request,'planning/estimate_reviews.html',{'tasks':tasks(request.user).order_by('-pk')})
+        query=tasks(request.user)
+        mode=request.GET.get('status','active')
+        if mode not in {'active','history'}:mode='active'
+        active_count=query.filter(status='OPEN').count()
+        history_count=query.exclude(status='OPEN').count()
+        query=query.filter(status='OPEN') if mode=='active' else query.exclude(status='OPEN')
+        return render(request,'planning/estimate_reviews.html',{
+            'tasks':query.order_by('-pk'),'status':mode,
+            'active_count':active_count,'history_count':history_count})
 
 
 class ReviewAssign(View):
