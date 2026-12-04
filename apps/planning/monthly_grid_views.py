@@ -100,7 +100,7 @@ class WorkspaceMonths(View):
                 payload=json.loads(request.body)
                 if not isinstance(payload,dict):raise ValidationError('Некорректные изменения.')
                 result=monthly_grid.save(request.user,version,payload.get('changes'))
-                return JsonResponse({'saved':True,'rows':result['count'],'cells':result['cells']})
+                return JsonResponse({'saved':True,'rows':result['count'],'cells':result['cells'],'warnings':result['warnings']})
             except (json.JSONDecodeError,UnicodeDecodeError,ValidationError) as exc:return JsonResponse({'error':'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Некорректные изменения.'},status=400)
             except OperationalError as exc:
                 if not is_sqlite_busy(exc):raise

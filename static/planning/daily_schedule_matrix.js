@@ -46,7 +46,7 @@
     if (saving) { saveQueued=true; return; }
     const edits = changed();
     if(root.querySelector('[data-smg-total-input]:invalid')){message('Проверьте итог работы за месяц.','error');return;}
-    if(root.querySelector('[data-smg-fill-month]:invalid')){message('Проверьте месячное количество: требуется целое число не меньше экипажа техники.','error');return;}
+    if(root.querySelector('[data-smg-fill-month]:invalid')){message('Проверьте месячное количество: требуется целое неотрицательное число.','error');return;}
     if (!edits.length) { message('Сохранено','saved'); return; }
     if (edits.some(input => !input.value || !input.checkValidity())) { message('Проверьте числа: значения должны быть неотрицательными и соответствовать шагу поля.','error'); return; }
     const entries = new Map();
@@ -62,7 +62,7 @@
       if (!response.ok) throw new Error(result.error || 'Не удалось сохранить СМГ.');
       root.querySelectorAll('[data-smg-entry]').forEach(body=>{const revision=result.revisions?.[body.dataset.entryId];if(revision!==undefined)body.dataset.revision=String(revision);});
       edits.forEach(input => { if(input.value===submitted.get(input))input.dataset.original=input.value; });totalInputs.forEach(input=>input.dataset.originalTotal=input.value);
-      refresh();
+      refresh();if((result.warnings||[]).length&&!changed().length)message('Сохранено с предупреждением: '+result.warnings.join(' '),'warning');
     } catch (error) { message((error.message || 'Ошибка сохранения.')+' Изменения остаются в таблице.','error'); }
     finally { saving=false;if(saveQueued){saveQueued=false;scheduleSave(300);} }
   }

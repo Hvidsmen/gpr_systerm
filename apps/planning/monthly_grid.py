@@ -228,7 +228,8 @@ def save(user,version,changes):
         row=form.save()
         if isinstance(row,ResourceMonthAllocation) and row.kind=='labor' and 'count' in form.changed_data:crew_edits[row.month][row.pk]=form.cleaned_data['count']
     from .table_resource_crew import sync_monthly
-    for month in {form.instance.month for form in forms if isinstance(form.instance,ResourceMonthAllocation)}:sync_monthly(user,version,month,edited_counts=crew_edits[month])
+    warnings=[]
+    for month in {form.instance.month for form in forms if isinstance(form.instance,ResourceMonthAllocation)}:sync_monthly(user,version,month,edited_counts=crew_edits[month],warnings=warnings)
     if forms:version.snapshot={};version.save(update_fields=['snapshot'])
     # The browser keeps the matrix open after an automatic save. Return the
     # authoritative ids and timestamps (crew synchronization can touch a row
@@ -247,4 +248,4 @@ def save(user,version,changes):
         values={field:str(getattr(row,field) or 0) for field in ('count','liters','balance')}
         saved.append({'kind':'resource','key':key,'month':row.month.isoformat(),'id':row.pk,
             'revision':row.updated_at.isoformat(),'values':values});sent.add(token)
-    return {'count':len(forms),'cells':saved}
+    return {'count':len(forms),'cells':saved,'warnings':warnings}

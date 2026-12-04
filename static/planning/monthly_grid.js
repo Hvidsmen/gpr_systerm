@@ -4,7 +4,7 @@
  const folded=()=>[...root.querySelectorAll('[data-grid-fold]')].filter(node=>!node.open).map(node=>node.dataset.gridFold);
  const rowVisible=row=>{if(row.hidden||row.closest('tbody').hidden)return false;for(let node=row.parentElement;node&&node!==root;node=node.parentElement)if(node.hidden||node.tagName==='DETAILS'&&!node.open)return false;return true;};
  const dirty=()=>inputs.filter(input=>input.value!==input.dataset.initial),numeric=value=>Number(String(value).replace(/\s/g,'').replace(',','.'));
- function say(text,error=false,state='saved'){status.textContent=text;status.classList.toggle('text-danger',error);const header=document.querySelector('[data-plan-save-status]');if(header){header.textContent=text;header.dataset.state=error?'error':state;}}
+ function say(text,error=false,state='saved'){status.textContent=text;status.classList.toggle('text-danger',error);status.classList.toggle('text-warning',state==='warning');const header=document.querySelector('[data-plan-save-status]');if(header){header.textContent=text;header.dataset.state=error?'error':state;}}
  const periodNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:6});
  const fieldNumber=(value,step)=>{const text=String(step),digits=text.includes('.')?text.split('.')[1].length:0;return Number(value.toFixed(digits)).toString();};
  function periodTotals(entry){
@@ -57,7 +57,7 @@
     })));
    changedInputs.forEach(input=>{if(input.value===submitted.get(input)){input.dataset.initial=input.value;input.removeAttribute('data-dirty');}});totalInputs.forEach(input=>input.dataset.originalTotal=input.value);
    const refreshedEntries=new Set();refreshed.forEach(([entry,cell,input,value])=>{if(input.value!==input.dataset.initial)return;input.value=value;input.dataset.initial=value;cell.dataset.value=value;input.removeAttribute('data-dirty');refreshedEntries.add(entry);});refreshedEntries.forEach(periodTotals);if(refreshedEntries.size)resourceTotals();
-   form.dataset.dirty=dirty().length?'true':'false';if(!dirty().length)window.gprSaveUI?.markPlanSaved();say(dirty().length?'Сохраняются новые изменения…':'Сохранено',false,dirty().length?'dirty':'saved');
+   const warnings=result.warnings||[],stillDirty=dirty().length;form.dataset.dirty=stillDirty?'true':'false';if(!stillDirty)window.gprSaveUI?.markPlanSaved();say(stillDirty?'Сохраняются новые изменения…':warnings.length?'Сохранено с предупреждением: '+warnings.join(' '):'Сохранено',false,stillDirty?'dirty':warnings.length?'warning':'saved');
   }catch(error){say(error.message+' Изменения остались в таблице.',true);}finally{saving=false;if(saveQueued){saveQueued=false;scheduleSave(300);}}
  }
  if(inputs.length){status.title='Ctrl+S — сохранить сейчас';document.addEventListener('keydown',event=>{

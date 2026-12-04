@@ -1,6 +1,5 @@
 from datetime import date
 from decimal import Decimal
-from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 from apps.resources.models import Brigade, BrigadeGroup, BrigadeMacroGroup, EquipmentType, EquipmentCrewPosition
@@ -73,14 +72,14 @@ class TableCrewCountTests(TestCase):
         save_table(self.planner,self.schedule,[self.edit(gear,'2026-01-01',0)])
         people.refresh_from_db();self.assertEqual(people.rows[0]['planned_workers'],'3')
 
-    def test_daily_batch_order_independent_and_invalid_total_rolls_back(self):
+    def test_daily_batch_order_independent_and_crew_shortage_is_warning(self):
         gear,people=self.daily()
         save_table(self.planner,self.schedule,[self.edit(people,'2026-01-02',5),self.edit(gear,'2026-01-02',2)])
         people.refresh_from_db();self.assertEqual(people.rows[1]['planned_workers'],'5')
-        with self.assertRaises(ValidationError):
-            save_table(self.planner,self.schedule,[self.edit(gear,'2026-01-02',8),self.edit(people,'2026-01-02',1)])
-        gear.refresh_from_db();self.assertEqual(gear.rows[1]['planned_count'],'2')
-        people.refresh_from_db();self.assertEqual(people.rows[1]['planned_workers'],'5')
+        result=save_table(self.planner,self.schedule,[self.edit(gear,'2026-01-02',8),self.edit(people,'2026-01-02',1)])
+        gear.refresh_from_db();self.assertEqual(gear.rows[1]['planned_count'],'8')
+        people.refresh_from_db();self.assertEqual(people.rows[1]['planned_workers'],'1')
+        self.assertIn('указано 1 чел., для экипажа техники требуется 8 чел.',result['warnings'][0])
 
     def test_closed_daily_history_and_machine_removal(self):
         gear,people=self.daily()

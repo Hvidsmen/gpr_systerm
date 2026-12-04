@@ -450,6 +450,7 @@ class WorkspaceEdit(View):
             return render(request,'planning/workspace_edit.html',ctx,status=400)
         works, resources = self.forms(request, version, selected, True)
         if works.is_valid() and resources.is_valid():
+            crew_warnings=[]
             try:
                 with transaction.atomic():
                     locked = GlobalPlanVersion.objects.select_for_update().get(
@@ -466,7 +467,7 @@ class WorkspaceEdit(View):
                     crew_removed=set(locked.resource_allocations.filter(pk__in=[f.instance.pk for f in resources if f.cleaned_data.get('DELETE')],kind='labor').values_list('brigade_id',flat=True))
                     resources.save()
                     from .table_resource_crew import sync_monthly
-                    sync_monthly(request.user,locked,selected,edited_counts=crew_edits,removed_brigades=crew_removed,removal_actions=request.POST.get('crew_removal_actions'))
+                    sync_monthly(request.user,locked,selected,edited_counts=crew_edits,removed_brigades=crew_removed,removal_actions=request.POST.get('crew_removal_actions'),warnings=crew_warnings)
                     removed = None
                     if request.POST.get('action') == 'remove_zero_works':
                         from .zero_works import remove_zero_works
@@ -475,6 +476,7 @@ class WorkspaceEdit(View):
                     locked.snapshot = {}
                     locked.save(update_fields=["snapshot"])
                 messages.success(request, f"Месячные данные сохранены. Удалено нулевых работ: {removed}." if removed is not None else "Месячные данные сохранены.")
+                for warning in crew_warnings:messages.warning(request,warning)
                 if request.POST.get("action") == "preview":
                     try:
                         WorkspaceService.refresh(version, request.user)

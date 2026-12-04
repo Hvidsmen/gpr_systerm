@@ -291,7 +291,7 @@
    const fill=event.target.closest('[data-smg-fill-month]');
    if(fill){
     if(!fill.value)return;
-    if(!fill.checkValidity()){message('Для заполнения месяца введите целое количество не меньше численности экипажа.');return;}
+    if(!fill.checkValidity()){message('Для заполнения месяца введите целое неотрицательное количество.');return;}
     const row=fill.closest('tr'),inputs=[...row.querySelectorAll('.smg-day-input:not(:disabled)')];
     inputs.forEach(input=>input.value=fill.value);
     inputs.forEach(input=>input.dispatchEvent(new Event('input',{bubbles:true})));
@@ -326,19 +326,19 @@
     for(const input of people.querySelectorAll(daily?'[data-field=planned_count]':'[data-field=count]')){
      const day=daily?input.dataset.date:'month',before=Number(cache[day]||0),after=totals.get(people.dataset.brigadeId+'|'+day)||0;
      const current=Number(input.value);if(!Number.isFinite(current)||current<0)continue;
-     const extra=Math.max(0,current-before),total=extra+after;input.min=String(after);input.title='Из экипажа: '+after+'. Дополнительно: '+extra+'.';
+     const extra=current-before,total=Math.max(0,extra+after),shortage=Math.max(0,after-total);input.min='0';input.classList.toggle('border-warning',shortage>0);input.title=shortage?'Внимание: указано '+total+', экипажу требуется '+after+'.':'Из экипажа: '+after+'. Дополнительно: '+Math.max(0,extra)+'.';
      cache[day]=after;
      if(String(total)!==input.value){input.value=String(total);input.dispatchEvent(new Event('input',{bubbles:true}));}
      if(after||before){
       let note=people.querySelector('[data-crew-note]');if(!note){note=document.createElement('small');note.className='d-block text-muted';note.dataset.crewNote='';people.querySelector('.matrix-label strong').after(note);}
-      note.textContent=daily?'Численность включает экипаж техники. Можно добавить людей сверх экипажа.':'Экипаж техники: '+after+' чел. · Дополнительно: '+extra+' чел.';
+      note.classList.toggle('text-muted',shortage===0);note.classList.toggle('text-warning',shortage>0);note.textContent=shortage?'Дефицит экипажа: '+shortage+' чел. Требуется '+after+', указано '+total+'.':daily?'Численность включает экипаж техники. Можно добавить людей сверх экипажа.':'Экипаж техники: '+after+' чел. · Дополнительно: '+Math.max(0,extra)+' чел.';
      }
     }
     people.dataset.crewCounts=JSON.stringify(cache);
    }
   }finally{crewUpdating=false;}
  }
- matrix.addEventListener('input',event=>{if(event.target.closest('[data-smg-section=equipment]'))syncTableCrew();});
+ matrix.addEventListener('input',event=>{if(event.target.closest('[data-smg-section=equipment],[data-smg-section=labor]'))syncTableCrew();});
  requestAnimationFrame(()=>{syncTableCrew();if(daily){matrix.querySelectorAll('[data-smg-fill-month]').forEach(fill=>refreshMonthFill(fill.closest('tr')));matrix.querySelectorAll('[data-smg-total-input]').forEach(total=>refreshWorkTotal(total.closest('tr'),true));}refreshResourceTotals();});
  filter();
 })();

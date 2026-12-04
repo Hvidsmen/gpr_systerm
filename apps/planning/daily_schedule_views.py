@@ -140,7 +140,7 @@ class DailyScheduleDetail(View):
                 payload=json.loads(request.body)
                 if not isinstance(payload,dict):raise ValidationError('Неверный запрос.')
                 result=save_table(request.user,schedule,payload.get('entries'))
-                return JsonResponse({'saved':result['count'],'revisions':result['revisions']})
+                return JsonResponse({'saved':result['count'],'revisions':result['revisions'],'warnings':result['warnings']})
             except (ValidationError,ValueError) as exc:
                 return JsonResponse({'error':'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Неверный формат запроса.'},status=400)
         from .daily_schedule_table_forms import AddEntryForm

@@ -63,7 +63,7 @@ def daily_crew_input(entry):
 
 
 @transaction.atomic
-def sync_monthly(user,version,month,*,edited_counts=None,removed_brigades=(),removal_actions=None):
+def sync_monthly(user,version,month,*,edited_counts=None,removed_brigades=(),removal_actions=None,warnings=None):
     if version.company_id!=user.company_id:raise PermissionDenied
     edited_counts=edited_counts or {}
     rows=list(version.resource_allocations.select_for_update().filter(company=user.company,month=month).select_related('equipment_type','brigade'))
@@ -91,8 +91,9 @@ def sync_monthly(user,version,month,*,edited_counts=None,removed_brigades=(),rem
         old=int(row.crew_data.get('count',0));new=wanted[brigade_id]
         if row.pk in edited_counts:
             total=int(edited_counts[row.pk])
-            if total<new:raise ValidationError(f'«{row.brigade}»: численность не может быть меньше экипажа техники ({new}).')
-        else:total=max(0,row.count-old)+new
+        else:total=max(0,row.count-old+new)
+        if total<new and warnings is not None:
+            warnings.append(f'«{row.brigade}», {month:%m.%Y}: указано {total} чел., для экипажа техники требуется {new} чел.')
         data={'count':new} if new or old or brigade_id in members else row.crew_data
         if (row.count,row.crew_data)!=(total,data):
             row.count=total;row.crew_data=data;row.save(update_fields=['count','crew_data','updated_at'])
@@ -113,7 +114,7 @@ def new_daily_labor(schedule,brigade,rate):
 
 
 @transaction.atomic
-def sync_daily(user,schedule,*,edited_counts=None):
+def sync_daily(user,schedule,*,edited_counts=None,warnings=None):
     if schedule.company_id!=user.company_id:raise PermissionDenied
     edited_counts=edited_counts or {};entries=list(schedule.entries.select_for_update().exclude(kind='work'))
     labor={};wanted=defaultdict(lambda:defaultdict(int));members={};created=0
@@ -144,8 +145,9 @@ def sync_daily(user,schedule,*,edited_counts=None):
             explicit=edited_counts.get(entry.pk,{})
             if day in explicit:
                 total=int(Decimal(str(explicit[day]).replace(',','.')))
-                if total<new:raise ValidationError(f'«{entry.label}», {day}: численность не может быть меньше экипажа техники ({new}).')
-            else:total=max(0,int(Decimal(str(row.get('planned_workers',row.get('planned_count',0)))))-int(old.get(day,0)))+new
+            else:total=max(0,int(Decimal(str(row.get('planned_workers',row.get('planned_count',0)))))-int(old.get(day,0))+new)
+            if total<new and warnings is not None:
+                warnings.append(f'«{entry.label}», {day}: указано {total} чел., для экипажа техники требуется {new} чел.')
             row['planned_count']=row['planned_workers']=str(total)
             if new or day in old or brigade_id in members:row['table_crew_count']=new;cache[day]=new
         metadata={**entry.metadata,'table_crew_counts':cache} if cache else entry.metadata
