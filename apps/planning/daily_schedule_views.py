@@ -153,7 +153,13 @@ class DailyScheduleDetail(View):
             try:
                 added=add_entry(request.user,schedule,form.cleaned_data)
                 entry=added[0] if isinstance(added,list) else added
-                messages.success(request,'Строка добавлена. Заполните дневные значения в таблице и сохраните изменения.')
+                entries=added if isinstance(added,list) else [added]
+                if all(getattr(row,'_already_present',False) for row in entries):
+                    messages.success(request,'Позиция уже есть в СМГ. Перешли к существующей строке; её значения сохранены.')
+                elif any(getattr(row,'_already_present',False) for row in entries):
+                    messages.success(request,'Новые позиции добавлены, уже имевшиеся строки сохранены. Перешли к первой выбранной строке.')
+                else:
+                    messages.success(request,'Строка добавлена. Заполните дневные значения в таблице и сохраните изменения.')
                 return redirect(reverse('planning:daily_schedule_detail',args=[pk])+'?focus_entry='+str(entry.pk))
             except ValidationError as exc:form.add_error(None,exc)
         return self.get(request,pk,add_form=form)

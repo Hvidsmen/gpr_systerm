@@ -102,8 +102,9 @@ def add_entry(user,schedule,data):
     if existing:
         if kind=='equipment':
             from .table_resource_crew import add_daily_crew
-            if add_daily_crew(user,schedule,data['equipment']):return existing
-        raise ValidationError('Эта позиция уже есть в СМГ. Измените ее дневные значения.')
+            add_daily_crew(user,schedule,data['equipment'])
+        existing._already_present=True
+        return existing
     if kind=='equipment':
         from .table_resource_crew import shifts
         count=shifts(data.get('shifts_per_day',1))
@@ -121,6 +122,7 @@ def add_entry(user,schedule,data):
     if kind!='work':
         from .preparation import service_changed
         service_changed(user,schedule)
+    entry._already_present=False
     return entry
 
 
@@ -155,10 +157,13 @@ def add_work_branch(user,schedule,selection,*,selected_items=None,branches=None,
             selected=mapped
         key='work:'+str(work.pk)
         entry=schedule.entries.select_for_update().filter(key=key).first()
+        already_present=bool(entry)
         if entry:
             old_ids={item['id'] for item in entry.metadata.get('items',[])}
             wanted=set(selected) if selected else set(work.items.values_list('pk',flat=True))
-            if work.kind!='COMPOSITE' or wanted<=old_ids:result.append(entry);continue
+            if work.kind!='COMPOSITE' or wanted<=old_ids:
+                entry._already_present=True
+                result.append(entry);continue
             selected=sorted(old_ids|wanted)
         metadata=specification(work,selected)
         if entry:
@@ -172,5 +177,7 @@ def add_work_branch(user,schedule,selection,*,selected_items=None,branches=None,
         annotate_entry(entry,work);entry.save(update_fields=['metadata','gpr_work'])
         stored={(row['date'],row.get('item_id')):row for row in entry.rows}
         values=[{'quantity':Decimal(str(stored.get((day.isoformat(),item['id']),{}).get('quantity',0)))} for day,item in service.identities(entry)]
-        result.append(service.save_entry(user,entry,values,entry.revision))
+        entry=service.save_entry(user,entry,values,entry.revision)
+        entry._already_present=already_present
+        result.append(entry)
     return result

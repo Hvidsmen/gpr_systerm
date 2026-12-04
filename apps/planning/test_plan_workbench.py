@@ -59,7 +59,8 @@ class PlanWorkbenchTests(TestCase):
 
     def test_resource_add_reuses_existing_row_without_overwriting_values(self):
         row=ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=3,hours=124,rate=55)
-        self.client.post(self.url,{'action':'add_table_resource','kind':'equipment','equipment':self.equipment.pk,'rate':'99'})
+        response=self.client.post(self.url,{'action':'add_table_resource','kind':'equipment','equipment':self.equipment.pk,'rate':'99'})
+        self.assertIn(f'focus_resource={row.pk}',response.url)
         row.refresh_from_db();self.assertEqual((row.count,row.hours,row.rate),(3,124,55))
         self.assertEqual(self.version.resource_allocations.filter(kind='equipment').count(),1)
 
@@ -89,6 +90,26 @@ class PlanWorkbenchTests(TestCase):
         entry=self.schedule.entries.get(kind='work');self.assertEqual([i['id'] for i in entry.metadata['items']],[self.a.pk])
         self.assertIn(f'focus_entry={entry.pk}',response.url)
         self.assertTrue(all(Decimal(r['quantity'])==0 for r in entry.rows))
+
+    def test_smg_duplicate_work_labor_and_equipment_focus_existing_rows(self):
+        from .daily_schedule_table_forms import AddEntryForm
+        brigade=AddEntryForm(schedule=self.schedule,user=self.planner).fields['brigade'].queryset.first()
+        self.assertIsNotNone(brigade)
+        cases=[
+            ({'kind':'work','selection':'item:'+str(self.a.pk)},'work'),
+            ({'kind':'labor','brigade':brigade.pk},'labor'),
+            ({'kind':'equipment','equipment':self.equipment.pk},'equipment'),
+        ]
+        for payload,kind in cases:
+            with self.subTest(kind=kind):
+                first=self.client.post(self.smg_url,payload)
+                errors=first.context['add_form'].errors if first.status_code==200 else None
+                self.assertEqual(first.status_code,302,errors)
+                entry=self.schedule.entries.get(kind=kind)
+                duplicate=self.client.post(self.smg_url,payload,follow=True)
+                self.assertEqual(duplicate.redirect_chain[0][0],self.smg_url+'?focus_entry='+str(entry.pk))
+                self.assertContains(duplicate,'Позиция уже есть в СМГ')
+                self.assertEqual(self.schedule.entries.filter(kind=kind).count(),1)
 
     def test_smg_row_removal_is_revision_checked_and_preserves_catalogue(self):
         entry=add_entry(self.planner,self.schedule,{'kind':'work','work':self.simple})
