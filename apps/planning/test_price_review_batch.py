@@ -182,6 +182,22 @@ class PriceReviewBatchTests(TestCase):
         self.second.refresh_from_db()
         self.assertEqual(self.second.unit_price,Decimal('777.25'))
 
+    def test_all_zero_prices_can_be_restored_from_unchanged_test_database_rows(self):
+        self.second.price_history.update(price=0)
+        ProjectWork.objects.filter(pk=self.second.pk).update(unit_price=0)
+        row=(self.second.pk,self.second.company_id,self.second.section_id,
+             self.second.complex_object_id,self.second.name,self.second.kind,
+             self.second.unit,Decimal('845.70'))
+
+        migration=import_module('apps.planning.migrations.0067_restore_prices_from_test_database')
+        restored=migration.restore_rows(django_apps,[row])
+
+        self.second.refresh_from_db()
+        self.assertEqual(restored,1)
+        self.assertEqual(self.second.unit_price,Decimal('845.70'))
+        self.assertTrue(self.second.price_history.filter(
+            price=Decimal('845.70'),reason__contains='YDS_PORTAL_TEST').exists())
+
     def test_one_invalid_row_or_missing_basis_saves_nothing(self):
         before=WorkPrice.objects.count()
         payload=self.data([{'work_id':self.simple.pk,'price':'12'},{'work_id':self.second.pk,'price':'-1'}])
