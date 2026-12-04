@@ -20,6 +20,7 @@
 .month-grid-table thead th:first-child,.month-grid-table thead th:nth-child(2),.month-grid-table thead th:nth-child(3){z-index:3}
 .month-grid-sr-head{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .month-grid-name{font-weight:600}.month-grid-name small{display:block;font-size:10px;color:#6a7f92;font-weight:400;margin-top:6px}.month-grid-measure{font-weight:400;color:#55718b}
+.month-grid-delete-work{display:inline-flex!important;align-items:center;white-space:nowrap;visibility:visible!important;opacity:1!important;margin-top:7px}
 .month-grid-table input{width:100%;min-width:0;text-align:right;font-size:12px;height:32px;padding:5px}.month-grid-table input[data-dirty]{background:#fff8df;border-color:#d9bd68}.month-grid-table input:invalid{border-color:#cf3545}
 .month-grid [hidden]{display:none!important}.month-grid-table [data-grid-number]{font-variant-numeric:tabular-nums}
 .month-grid [data-plan-add-dialog] select{width:100%}.month-grid-dialog{width:min(680px,calc(100vw - 24px));max-height:88vh;overflow:auto;padding:24px;border:1px solid #d7e4ed;border-radius:10px;box-shadow:0 20px 60px #19364b33}.month-grid-dialog::backdrop{background:#183e5866}.month-grid-dialog header{display:flex;justify-content:space-between;gap:14px;margin-bottom:18px}

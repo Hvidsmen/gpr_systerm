@@ -34,7 +34,8 @@ class MonthlyGridTests(TestCase):
         self.assertNotContains(page,'Один месяц')
         header=page.content.decode().split('data-grid-header-scroll',1)[1].split('</thead>',1)[0]
         self.assertNotIn(reverse('planning:workspace_edit',args=[self.version.pk]),header)
-        self.assertContains(page,'data-grid-delete-work')
+        self.assertContains(page,'data-grid-delete-work',count=2)
+        self.assertContains(page,'month-grid-delete-work',count=2)
         self.assertContains(page,'Удалить работу из плана?')
         self.assertContains(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])+'?month=2026-01-01'),'Вернуться к плану за весь период')
 
