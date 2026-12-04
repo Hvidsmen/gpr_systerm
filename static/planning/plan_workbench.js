@@ -117,6 +117,13 @@
   if(await flush()){HTMLFormElement.prototype.submit.call(addForm);return;}
   addSubmitting=false;if(submitter){submitter.disabled=false;submitter.textContent=caption;}
  },true);
+ // A resource choice is the add action itself. The button remains available for
+ // keyboard users and for retrying after browser-side validation.
+ const addSubmit=addForm?.querySelector('[data-plan-add-submit]');
+ addForm?.querySelectorAll('[name=brigade],[name=equipment]').forEach(select=>select.addEventListener('change',()=>{
+  if(!select.value||select.closest('[data-add-field]')?.hidden||addSubmitting)return;
+  requestAnimationFrame(()=>{if(select.value&&!addSubmitting)addForm.requestSubmit(addSubmit);});
+ }));
  root.querySelectorAll('[data-plan-close-dialog]').forEach(button=>button.addEventListener('click',()=>button.closest('dialog').close()));
  root.querySelector('[data-plan-excel-help]').addEventListener('click',()=>root.querySelector('[data-plan-excel-dialog]').showModal());
  if(addDialog?.querySelector('.errorlist')&&addDialog.querySelector('[name=kind]').value!=='work'){resourceKind(addDialog.querySelector('[name=kind]').value||'labor');addDialog.showModal();}
