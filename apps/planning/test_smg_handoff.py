@@ -22,6 +22,24 @@ class SmgHandoffTests(TestCase):
         daily.save_entry(self.planner,self.entry,self.values(self.entry,amount),0)
         return estimator_check(self.schedule,self.planner)
 
+    def test_update_applies_legacy_approved_smg_and_closes_apply_task(self):
+        from django.apps import apps as django_apps
+        from importlib import import_module
+        self.prepare()
+        type(self.schedule).objects.filter(pk=self.schedule.pk).update(status='APPROVED')
+        task=WorkTask.objects.create(
+            company=self.company,key=f'smg-apply:{self.schedule.pk}:legacy',
+            kind='SUBMISSION',title='Применить согласованный дневной СМГ',
+            status='OPEN',schedule=self.schedule)
+
+        migration=import_module(
+            'apps.planning.migrations.0068_auto_apply_approved_smg')
+        migration.auto_apply_approved_smg(django_apps,None)
+
+        self.schedule.refresh_from_db();task.refresh_from_db()
+        self.assertEqual(self.schedule.status,'APPLIED')
+        self.assertEqual(task.status,'DONE')
+
     def test_equal_month_totals_still_need_planner_launch_and_department_approval(self):
         self.checked()
         self.assertTrue(requires_approval(self.schedule))
@@ -98,7 +116,7 @@ class SmgHandoffTests(TestCase):
         self.assertTrue(WorkTask.objects.filter(
             schedule_review=review,target_role='CEO',status='OPEN').exists())
         self.schedule=transition(self.approvers['CEO'],self.schedule,'approve')
-        self.assertEqual(self.schedule.status,'APPROVED')
+        self.assertEqual(self.schedule.status,'APPLIED')
 
     def test_admin_can_approve_before_late_estimator_and_smg_prices_arrive_later(self):
         self.prepare()
@@ -123,6 +141,7 @@ class SmgHandoffTests(TestCase):
         self.assertTrue(page.context['smg_admin_price_override'])
         self.schedule=transition(admin,self.schedule,'approve')
         frozen=review.snapshot
+        self.assertEqual(self.schedule.status,'APPLIED')
 
         with patch('django.utils.timezone.localdate',return_value=date(2026,1,1)):
             estimate_review.change(
@@ -133,12 +152,12 @@ class SmgHandoffTests(TestCase):
         estimate_review.finish(estimator,estimate,True)
 
         self.schedule.refresh_from_db();review.refresh_from_db()
-        self.assertEqual(self.schedule.status,'APPROVED')
+        self.assertEqual(self.schedule.status,'APPLIED')
         self.assertNotEqual(review.snapshot,frozen)
         work=next(row['metadata'] for row in review.snapshot if row['kind']=='work')
         self.assertTrue(any(Decimal(row['price'])==Decimal('22.50') for row in work['revenue_prices']))
 
-    def test_deviation_requires_six_parallel_stages_then_ceo_then_application(self):
+    def test_deviation_is_applied_immediately_after_final_approval(self):
         self.checked(120)
         with self.assertRaises(PermissionDenied):daily.activate(self.planner,self.schedule)
         launch=WorkTask.objects.get(kind='SUBMISSION')
@@ -155,12 +174,10 @@ class SmgHandoffTests(TestCase):
             task=WorkTask.objects.get(schedule=self.schedule,kind='APPROVAL',target_role=role,status='OPEN')
             self.client.force_login(self.approvers[role])
             self.assertEqual(self.client.post(reverse('planning:task_detail',args=[task.pk]),{'action':'approve'}).status_code,302)
-        self.schedule.refresh_from_db();self.assertEqual(self.schedule.status,'APPROVED')
-        self.assertEqual(self.schedule.approval_reviews.get().snapshot,frozen)
-        apply_task=WorkTask.objects.get(schedule=self.schedule,kind='SUBMISSION',status='OPEN')
-        self.client.force_login(apply_task.assigned_to)
-        self.client.post(reverse('planning:task_detail',args=[apply_task.pk]),{'action':'launch'})
         self.schedule.refresh_from_db();self.assertEqual(self.schedule.status,'APPLIED')
+        self.assertEqual(self.schedule.approval_reviews.get().snapshot,frozen)
+        self.assertFalse(WorkTask.objects.filter(
+            schedule=self.schedule,kind='SUBMISSION',status='OPEN').exists())
         self.source.refresh_from_db();self.assertEqual(self.source.snapshot,self.original)
 
     def test_existing_checked_schedule_keeps_planner_task_when_estimate_becomes_stale(self):

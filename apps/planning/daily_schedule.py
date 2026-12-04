@@ -210,7 +210,7 @@ def save_entry(user,entry,values,revision,*,sync_crew=True,access_action='edit')
 
 @transaction.atomic
 def activate(user,schedule):
-    require_roles(user,{'ADMIN','MANAGER','SITE_CHIEF'})
+    require_roles(user,{'ADMIN','CEO','MANAGER','SITE_CHIEF'})
     if schedule.status=='DRAFT':
         from .preparation import require_submission
         require_submission(user,schedule)
@@ -219,12 +219,17 @@ def activate(user,schedule):
     schedule=DailySchedule.objects.select_for_update().select_related('source').defer('source__snapshot').get(pk=schedule.pk,company=user.company)
     from .preparation import record
     from core.permissions import role_code
+    from .daily_schedule_approval import current,requires_approval
+    review=current(schedule)
+    role=role_code(user)
+    final_approver=(role in {'ADMIN','CEO'} and schedule.status=='APPROVED'
+        and review is not None
+        and review.decisions.filter(section='CEO',action='APPROVE',actor=user).exists())
     preparation=record(schedule)
     from .preparation import resource_editor_allowed
-    if preparation and not resource_editor_allowed(user,schedule,preparation):raise PermissionDenied('Применить СМГ может назначенный руководитель проекта или начальник участка.')
+    if preparation and not final_approver and not resource_editor_allowed(user,schedule,preparation):raise PermissionDenied('Применить СМГ может назначенный руководитель проекта или начальник участка.')
     from core.permissions import require_planning_object
     require_planning_object(user,schedule.construction_object_id)
-    from .daily_schedule_approval import current,requires_approval
     if schedule.status=='APPLIED':return schedule
     if schedule.status not in {'DRAFT','APPROVED'}:raise ValidationError('СМГ зафиксирован или находится на согласовании.')
     needs_approval=requires_approval(schedule)
@@ -234,7 +239,17 @@ def activate(user,schedule):
     if needs_approval and (not review or not review.decisions.filter(section='CEO',action='APPROVE').exists() or review.fingerprint!=signature(schedule)):raise ValidationError('Нет действующего утверждения дневного СМГ.')
     # The GPR reference is optional and never controls the SMG lifecycle.
     from .estimate_review import require_approved
-    require_approved(schedule)
+    try:
+        require_approved(schedule)
+    except ValidationError:
+        # An administrator may deliberately approve and apply the operational
+        # plan before prices are final.  Keep the estimator task open so its
+        # later completion can reprice the already applied schedule.
+        estimate=schedule.estimate_reviews.order_by('-pk').first()
+        admin_override=(role=='ADMIN' and schedule.status=='APPROVED'
+            and estimate is not None and estimate.status=='OPEN' and review is not None
+            and review.decisions.filter(section='CEO',action='APPROVE',actor_role='ADMIN').exists())
+        if not admin_override:raise
     if not ALLOW_MONTH_CHANGES and any(differences(e,e.rows) for e in schedule.entries.select_related('schedule')):raise ValidationError('Месячные итоги СМГ должны совпадать с ГПР.')
     from .smg_variants import require_available
     require_available(schedule)

@@ -115,7 +115,7 @@ class SboApprovalTests(TestCase):
         self.assertEqual(self.client.post(reverse('planning:task_detail', args=[task.pk]), {'action': 'approve'}).status_code, 302)
         self.assertTrue(review.decisions.filter(section='SBO', actor=self.sbo, action='APPROVE').exists())
         schedule = smg_transition(self.approvers['CEO'], schedule, 'approve')
-        self.assertEqual(schedule.status, 'APPROVED')
+        self.assertEqual(schedule.status, 'APPLIED')
 
     def test_smg_sbo_can_approve_before_other_services_and_return(self):
         schedule = self.smg()

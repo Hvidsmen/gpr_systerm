@@ -129,7 +129,7 @@ def transfer_established_price(user,work,obj):
 
 
 def editable(obj,task=None):
-    admin_approved_pending=obj.status=='APPROVED' and task is not None and task.status=='OPEN'
+    admin_approved_pending=obj.status in {'APPROVED','APPLIED'} and task is not None and task.status=='OPEN'
     if obj.status not in {'DRAFT','REJECTED','SUBMITTED'} and not admin_approved_pending:
         raise ValidationError('Проверка доступна для черновика, плана на доработке или на согласовании.')
 
@@ -211,7 +211,7 @@ def lock_task(user,task,*,editing=False,price_only=False):
     editable(target(task),task)
     if task.status!='OPEN':raise ValidationError('Для дальнейших исправлений планировщик должен повторно назначить проверку.')
     obj=target(task)
-    if obj.status=='APPROVED' and editing and not price_only:
+    if obj.status in {'APPROVED','APPLIED'} and editing and not price_only:
         raise ValidationError('После досрочного утверждения администратором сметчик может изменять только цены.')
     if isinstance(obj,DailySchedule):DailySchedule.objects.select_for_update().get(pk=obj.pk)
     else:GlobalPlanVersion.objects.select_for_update().only('pk').get(pk=obj.pk)
@@ -471,8 +471,9 @@ def reprice_schedule(schedule):
 
 
 def refresh_submitted_prices(obj):
-    """Install the estimator's final prices without reopening resource decisions."""
-    if obj.status not in {'SUBMITTED','APPROVED'}:return
+    """Install final prices without reopening or rolling back a fixed plan."""
+    allowed={'SUBMITTED','APPROVED','APPLIED'} if isinstance(obj,DailySchedule) else {'SUBMITTED','APPROVED'}
+    if obj.status not in allowed:return
     if isinstance(obj,DailySchedule):
         from .daily_schedule_approval import current
         from .models import DailyScheduleReview

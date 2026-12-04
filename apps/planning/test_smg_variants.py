@@ -194,7 +194,7 @@ class SMGVariantTests(TestCase):
         from .smg_variants import cancel_approval
         cancel_approval(self.approvers['CEO'],first,'Выбран другой вариант',first.updated_at.isoformat())
         second=transition(self.approvers['CEO'],second,'approve')
-        self.assertEqual(second.status,'APPROVED')
+        self.assertEqual(second.status,'APPLIED')
         self.assertEqual(activate(second.preparation.manager,second).status,'APPLIED')
 
     def test_cancellation_roles_reason_version_and_confirmation_page(self):

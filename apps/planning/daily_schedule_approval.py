@@ -23,7 +23,6 @@ def requires_approval(schedule):
 
 
 def next_action(schedule):
-    if schedule.status=='APPROVED':return 'Применить согласованный дневной СМГ'
     return 'Отправить дневной СМГ на согласование' if requires_approval(schedule) else 'Сохранить СМГ как оперативный план'
 
 
@@ -69,16 +68,10 @@ def sync(schedule):
         if not review or task.schedule_review_id!=review.pk or schedule.status not in {'SUBMITTED','APPROVED','APPLIED'}:state(task,'SUPERSEDED',text='Раунд согласования СМГ завершен или заменен.')
     if not review:return
     decisions={d.section:d for d in review.decisions.filter(action='APPROVE')}
-    if schedule.status in {'APPROVED','APPLIED'}:
+    if schedule.status=='APPLIED':
         for task in WorkTask.objects.filter(schedule_review=review,kind='APPROVAL',status__in=ACTIVE):state(task,'DONE')
         key=f'smg-apply:{schedule.pk}:{review.number}'
-        if schedule.status=='APPROVED':
-            from .preparation import record
-            preparation=record(schedule)
-            assigned=preparation.manager if preparation else planner(schedule,latest) if latest else schedule.created_by
-            ensure(schedule.company,key,kind='SUBMISSION',title='Применить согласованный дневной СМГ',assigned_to=assigned,created_by=review.submitted_by,schedule=schedule,schedule_review=review,construction_object_id=schedule.construction_object_id,due_date=timezone.localdate()+timedelta(days=1))
-        else:
-            for task in WorkTask.objects.filter(company=schedule.company,key=key,status__in=ACTIVE):state(task,'DONE')
+        for task in WorkTask.objects.filter(company=schedule.company,key=key,status__in=ACTIVE):state(task,'DONE')
         return
     if schedule.status!='SUBMITTED':return
     checked=estimate_review.check_valid(schedule,latest)
@@ -162,6 +155,11 @@ def transition(user,schedule,action,comment=''):
                 schedule.status='APPROVED'
         DailyScheduleDecision.objects.create(company=user.company,review=review,section=section,action='REJECT' if action=='reject' else 'APPROVE',actor=user,actor_name=user.get_full_name() or user.username,actor_role=role,comment=comment)
     schedule.save(update_fields=['status','approval_round','updated_at'])
+    if action=='approve':
+        # Final approval is the lifecycle boundary: the approved SMG becomes
+        # the operational plan immediately, without a separate apply task.
+        from .daily_schedule import activate
+        return activate(user,schedule)
     sync(schedule)
     if action=='submit':
         from .preparation import submitted

@@ -17,11 +17,11 @@ def editor_context(user,schedule,approval):
     if returned:status='REJECTED'
     path=path_context(SimpleNamespace(status=status,approval_round=schedule.approval_round),{'resource_preparation':record,'resources_ready':resources,'estimator_approved':approval['smg_checked'],'approval_ready':all(item['done'] for item in approval['smg_actions'])},user,schedule)
     state='done' if schedule.status in {'APPLIED','ARCHIVED'} else 'current' if schedule.status=='APPROVED' else 'pending'
-    path['gpr_path'].append({'key':'operational','label':'Оперативный план','state':state,'state_label':{'done':'Применён','current':'Нужно применить','pending':'Предстоит'}[state]})
+    path['gpr_path'].append({'key':'operational','label':'Оперативный план','state':state,'state_label':{'done':'Применён','current':'Применяется автоматически','pending':'Предстоит'}[state]})
     if schedule.status=='APPLIED' and role=='ADMIN':instruction='СМГ применён. Для исправлений верните эту редакцию в доработку с указанием причины либо создайте новую редакцию.'
     elif schedule.status in {'APPLIED','ARCHIVED'}:instruction='Эта редакция зафиксирована. Для уточнений создайте новую редакцию; сохранённые закрытые дни останутся в истории.'
-    elif schedule.status=='APPROVED' and not approval['smg_checked']:instruction='СМГ досрочно утверждён администратором. Сметчик продолжает проверку; после её завершения стоимость обновится автоматически и СМГ можно будет применить.'
-    elif schedule.status=='APPROVED':instruction='СМГ утверждён. Руководитель проекта применяет его к оперативному плану.'
+    elif schedule.status=='APPROVED' and not approval['smg_checked']:instruction='СМГ досрочно утверждён администратором и автоматически переводится в оперативный план. Сметчик продолжает проверку; после её завершения стоимость обновится автоматически.'
+    elif schedule.status=='APPROVED':instruction='СМГ утверждён и автоматически переводится в оперативный план.'
     elif schedule.status=='SUBMITTED':
         sections=[item['label'] for item in approval['smg_actions'] if item['allowed']]
         if approval['smg_final_allowed']:instruction='Проверьте согласованный СМГ и утвердите его либо верните на доработку с причиной.'
