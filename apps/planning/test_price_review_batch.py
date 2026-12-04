@@ -2,7 +2,9 @@ from calendar import monthrange
 from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal
+from importlib import import_module
 import json
+from django.apps import apps as django_apps
 from django.core.exceptions import PermissionDenied,ValidationError
 from django.test import TestCase
 from django.urls import reverse
@@ -67,7 +69,7 @@ class PriceReviewBatchTests(TestCase):
         self.assertEqual(row['price'],'3269.35')
         self.assertEqual(row['history'][-1]['reason'],'Цена изменена в справочнике')
         page=self.client.get(self.url)
-        self.assertContains(page,'Цена на '+self.day.strftime('%d.%m.%Y'))
+        self.assertContains(page,'Цена для плана')
 
     def test_previously_set_catalogue_price_replaces_stale_initial_zero_in_review(self):
         self.simple.price_history.update(price=0)
@@ -87,7 +89,7 @@ class PriceReviewBatchTests(TestCase):
 
     def test_price_from_current_revision_is_shown_and_copied_to_planned_revision(self):
         self.simple.price_history.update(price=0)
-        ProjectWork.objects.filter(pk=self.simple.pk).update(unit_price=0,is_legacy_structure=True)
+        ProjectWork.objects.filter(pk=self.simple.pk).update(unit_price=0,is_legacy_structure=False)
         current=ProjectWork.objects.create(
             company=self.company,section=self.simple.section,name=self.simple.name,
             unit=self.simple.unit,unit_price=Decimal('3269.35'),load_profile=self.simple.load_profile)
@@ -103,6 +105,49 @@ class PriceReviewBatchTests(TestCase):
         self.assertEqual(current.unit_price,Decimal('3269.35'))
         self.assertTrue(self.simple.price_history.filter(
             price=Decimal('3269.35'),reason__contains=f'№{current.pk}').exists())
+
+    def test_visible_catalogue_price_is_used_even_when_its_history_starts_later(self):
+        later=self.day+timedelta(days=3)
+        self.simple.price_history.update(price=0)
+        WorkPrice.objects.create(company=self.company,work=self.simple,
+            price=Decimal('3269.35'),effective_from=later,created_by=self.planner,
+            reason='Установленная цена справочника')
+        ProjectWork.objects.filter(pk=self.simple.pk).update(unit_price=Decimal('3269.35'))
+        self.simple.refresh_from_db()
+
+        response=self.client.get(self.url)
+        self.assertContains(response,'value="3269.35"')
+        self.assertContains(response,'Цена для плана')
+
+    def test_mass_price_recovery_uses_saved_plan_snapshot_and_repairs_history(self):
+        self.simple.price_history.update(price=0)
+        ProjectWork.objects.filter(pk=self.simple.pk).update(unit_price=0)
+        type(self.version).objects.filter(pk=self.version.pk).update(snapshot={'works':[{
+            'id':self.simple.pk,'unit_price':'3269.35','revenue_prices':[],
+        }]})
+
+        migration=import_module('apps.planning.migrations.0065_restore_catalogue_prices')
+        migration.restore_prices(django_apps,None)
+
+        self.simple.refresh_from_db()
+        self.assertEqual(self.simple.unit_price,Decimal('3269.35'))
+        self.assertTrue(self.simple.price_history.filter(
+            price=Decimal('3269.35'),reason__contains='Восстановление цены').exists())
+
+    def test_mass_price_recovery_respects_a_later_explicit_zero(self):
+        self.simple.price_history.update(price=0)
+        WorkPrice.objects.create(company=self.company,work=self.simple,price=0,
+            effective_from=timezone.localdate(),created_by=self.planner,reason='Цена явно снята')
+        ProjectWork.objects.filter(pk=self.simple.pk).update(unit_price=0)
+        type(self.version).objects.filter(pk=self.version.pk).update(snapshot={'works':[{
+            'id':self.simple.pk,'unit_price':'3269.35','revenue_prices':[],
+        }]})
+
+        migration=import_module('apps.planning.migrations.0065_restore_catalogue_prices')
+        migration.restore_prices(django_apps,None)
+
+        self.simple.refresh_from_db()
+        self.assertEqual(self.simple.unit_price,0)
 
     def test_one_invalid_row_or_missing_basis_saves_nothing(self):
         before=WorkPrice.objects.count()

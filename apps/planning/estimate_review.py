@@ -56,6 +56,20 @@ def _dated_price(work,start):
     return rate_on(history,start,work.unit_price),effective,history,False
 
 
+def _catalogue_price(work,start):
+    """The visible catalogue price is the value handed to the estimator."""
+    amount,effective,history,stale=_dated_price(work,start)
+    if not amount and work.unit_price:
+        # A price entered after the first day of the planning period is still
+        # the established catalogue price that must be checked for this plan.
+        return Decimal(work.unit_price),start,history,True
+    return amount,effective,history,stale
+
+
+def _same_work_name(left,right):
+    return ' '.join((left or '').split()).casefold()==' '.join((right or '').split()).casefold()
+
+
 def price_for_review(work,start):
     """Resolve the price checked by the estimator without changing data on GET.
 
@@ -64,21 +78,31 @@ def price_for_review(work,start):
     work.  The price is copied to the planned revision only when the estimator
     confirms it.
     """
-    amount,effective,history,stale=_dated_price(work,start)
-    if amount or stale or not work.is_legacy_structure:
+    amount,effective,history,stale=_catalogue_price(work,start)
+    if amount or stale:
         return amount,work,effective,history,stale
-    current=list(ProjectWork.objects.filter(
+    candidates=list(ProjectWork.objects.filter(
         company_id=work.company_id,section_id=work.section_id,
-        complex_object_id=work.complex_object_id,name=work.name,kind=work.kind,
-        unit=work.unit,is_legacy_structure=False,is_archived=False,
+        complex_object_id=work.complex_object_id,kind=work.kind,unit=work.unit,
         merged_source__isnull=True,
-    ).exclude(pk=work.pk).prefetch_related('price_history')[:2])
-    if len(current)!=1:
+    ).exclude(pk=work.pk).prefetch_related('price_history').order_by(
+        'is_archived','is_legacy_structure','-updated_at','-pk'))
+    candidates=[candidate for candidate in candidates if _same_work_name(candidate.name,work.name)]
+    priced=[]
+    for candidate in candidates:
+        candidate_amount,candidate_effective,candidate_history,candidate_stale=_catalogue_price(candidate,start)
+        if candidate_amount:
+            priced.append((candidate_amount,candidate,candidate_effective,candidate_history,candidate_stale))
+    if not priced:
         return amount,work,effective,history,False
-    source=current[0]
-    source_amount,source_effective,source_history,source_stale=_dated_price(source,start)
-    if not source_amount:
+    # Prefer current visible revisions.  If several exact duplicates remain,
+    # copy only when they agree; a conflicting price must be resolved by a
+    # person rather than selected silently.
+    active=[row for row in priced if not row[1].is_archived and not row[1].is_legacy_structure]
+    choices=active or priced
+    if len({row[0] for row in choices})!=1:
         return amount,work,effective,history,False
+    source_amount,source,source_effective,source_history,_source_stale=choices[0]
     return source_amount,source,source_effective,source_history,True
 
 
@@ -96,8 +120,10 @@ def transfer_established_price(user,work,obj):
             'Восстановлено из ранее установленной цены справочника'
         ),
     )
-    from apps.works.prices import price_on
-    ProjectWork.objects.filter(pk=work.pk).update(unit_price=price_on(work))
+    # Keep the catalogue value visible immediately.  This cached field is what
+    # the catalogue tree shows; recalculating it for today's date could turn a
+    # transferred plan price back into zero when the plan starts later.
+    ProjectWork.objects.filter(pk=work.pk).update(unit_price=amount)
     work.refresh_from_db()
     return amount
 
