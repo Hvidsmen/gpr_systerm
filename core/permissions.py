@@ -367,6 +367,11 @@ def check_route(user, match, method):
         require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
     if namespace == 'planning' and name=='daily_schedule_detail':
         require_roles(user,READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
+    if namespace == 'planning' and name=='daily_schedule_apply':
+        # This endpoint also receives department approval decisions.  The
+        # view/service performs the object, assignee and action checks; the
+        # route guard must not reject an appointed approver beforehand.
+        require_roles(user,PLAN_ROLES | GLOBAL_APPROVAL_ROLES | {'ESTIMATOR'});return
     if namespace == 'planning' and name=='smg_cancel_approval':
         require_roles(user,{'ADMIN','CEO'});return
     if namespace == 'planning' and name=='smg_compare':

@@ -39,6 +39,29 @@ class SmgHandoffTests(TestCase):
         for role,action in [('MANAGER','approve_project'),('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'),('CEO','approve')]:self.schedule=transition(self.approvers[role],self.schedule,action)
         self.assertEqual(daily.activate(self.schedule.preparation.manager,self.schedule).status,'APPLIED')
 
+    def test_assigned_site_chief_can_approve_from_plan_page(self):
+        self.checked()
+        from apps.accounts.models import ApprovalAssignment,Role,User
+        site_chief=User.objects.create_user(
+            username='smg-site-chief-http',company=self.company,
+            role=Role.objects.get(code='SITE_CHIEF'))
+        ApprovalAssignment.objects.filter(
+            company=self.company,process='SMG',stage_code='PROJECT').delete()
+        ApprovalAssignment.objects.create(
+            company=self.company,process='SMG',stage_code='PROJECT',user=site_chief)
+        self.schedule=transition(self.planner,self.schedule,'submit')
+
+        self.client.force_login(site_chief)
+        detail=reverse('planning:daily_schedule_detail',args=[self.schedule.pk])
+        self.assertContains(self.client.get(detail),'Согласовать: Руководитель проекта / начальник участка')
+        response=self.client.post(
+            reverse('planning:daily_schedule_apply',args=[self.schedule.pk]),
+            {'action':'approve_project'},follow=True)
+
+        self.assertEqual(response.status_code,200)
+        decision=self.schedule.approval_reviews.get().decisions.get(section='PROJECT')
+        self.assertEqual(decision.actor,site_chief)
+
     def test_services_can_approve_before_late_estimator_prices_and_ceo_waits(self):
         self.prepare()
         daily.save_entry(self.planner,self.entry,self.values(self.entry,120),0)
