@@ -13,7 +13,7 @@ from apps.projects.models import ConstructionObject,Project
 from .approval_assignments import assignee,authorized,disable,replace
 from .approval_mail import queue_task,send_notice
 from .invitation_models import CompanyMailSettings
-from .models import ApprovalAssignment,ApprovalAssignmentChange,ApprovalNotice,ApprovalObserver,Company,Role,User
+from .models import AccessGroup,ApprovalAssignment,ApprovalAssignmentChange,ApprovalNotice,ApprovalObserver,Company,Role,User
 
 
 @override_settings(STORAGES={
@@ -65,6 +65,32 @@ class ApprovalAssignmentTests(TestCase):
         self.assertContains(response,'При замене согласующего укажите причину.')
         self.assertEqual(ApprovalAssignment.objects.get(process='GPR',stage_code='HR').user,self.first)
         self.assertEqual(ApprovalAssignment.objects.get(process='SMG',stage_code='HR').user,self.first)
+
+    def test_sbo_approval_choices_include_primary_and_additional_access_groups(self):
+        sbo_role=Role.objects.get(code='SBO_HEAD')
+        commandant_role=Role.objects.get(code='COMMANDANT')
+        primary=User.objects.create_user(username='approval-sbo-primary',company=self.company,
+            role=sbo_role,first_name='Основной',last_name='Сотрудник')
+        group=AccessGroup.objects.create(company=self.company,name='СБО согласование',role=sbo_role)
+        secondary=User.objects.create_user(username='approval-sbo-secondary',company=self.company,
+            role=commandant_role,first_name='Любовь',last_name='Ровкова')
+        secondary.access_groups.add(group)
+
+        self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
+        page=self.client.get(url)
+        plan=next(process for process in page.context['processes'] if process['code']=='PLAN')
+        stage=next(row for row in plan['stages'] if row['code']=='SBO')
+        choice_ids=set(stage['choices'].values_list('pk',flat=True))
+        self.assertTrue({self.admin.pk,primary.pk,secondary.pk}<=choice_ids)
+        self.assertContains(page,secondary.full_name)
+
+        response=self.client.post(url,{'action':'add_assignment','process':'PLAN','stage_code':'SBO',
+            'construction_object':'','camp':'','user':secondary.pk})
+        self.assertRedirects(response,url)
+        rows=ApprovalAssignment.objects.filter(company=self.company,stage_code='SBO',user=secondary)
+        self.assertEqual(set(rows.values_list('process',flat=True)),{'GPR','SMG'})
+        self.assertEqual(assignee(self.company,'GPR','SBO','SBO_HEAD'),secondary)
+        self.assertTrue(authorized(secondary,'GPR','SBO','SBO_HEAD'))
 
     def test_combined_plan_matrix_changes_and_deletes_both_processes(self):
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')

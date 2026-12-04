@@ -3,8 +3,9 @@ from collections import OrderedDict
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 
-from core.permissions import role_code
+from core.permissions import role_codes
 from core.plan_approval import SECTION_ROLES
 from .models import ApprovalAssignment, ApprovalAssignmentChange, User
 
@@ -50,6 +51,16 @@ def accepted_roles(process, stage_code, expected_role=None):
     return {expected_role}
 
 
+def eligible_users(company,roles,*,include_admin=False):
+    """Active company users whose primary or additional access group has a route role."""
+    roles=set(roles)
+    if include_admin:roles.add('ADMIN')
+    query=Q(role__code__in=roles)|Q(access_group__role__code__in=roles)|Q(access_groups__role__code__in=roles)
+    if include_admin:query|=Q(is_superuser=True)
+    return User.objects.filter(company=company,is_active=True,archived_at__isnull=True).filter(
+        query).select_related('role').distinct().order_by('last_name','first_name','username','pk')
+
+
 def _object_path(company, construction_object):
     """Return the selected object followed by its parents, most specific first."""
     if not construction_object:return []
@@ -89,19 +100,21 @@ def assignee(company, process, stage_code, expected_role=None, *, construction_o
     row=assignment(company,process,stage_code,construction_object=construction_object,camp=camp)
     allowed = accepted_roles(process, stage_code, expected_role)
     if row:
-        valid=row.user.is_active and row.user.company_id==company.pk and row.user.archived_at is None and role_code(row.user) in allowed|{'ADMIN'}
+        valid=(row.user.is_active and row.user.company_id==company.pk and row.user.archived_at is None
+            and not role_codes(row.user).isdisjoint(allowed|{'ADMIN'}))
         return row.user if valid else None
-    people=list(User.objects.filter(company=company,is_active=True,archived_at__isnull=True,role__code__in=allowed).order_by('pk')[:2])
+    people=list(eligible_users(company,allowed)[:2])
     return people[0] if len(people)==1 else None
 
 
 def authorized(user, process, stage_code, expected_role=None, *, construction_object=None, camp=None):
-    if role_code(user)=='ADMIN':return True
+    codes=role_codes(user)
+    if 'ADMIN' in codes:return True
     expected_role=expected_role or stage(process,stage_code)[1]
     row=assignment(user.company,process,stage_code,construction_object=construction_object,camp=camp)
     allowed = accepted_roles(process, stage_code, expected_role)
-    if row:return row.user_id==user.pk and row.user.is_active and role_code(user) in allowed
-    return role_code(user) in allowed
+    if row:return row.user_id==user.pk and row.user.is_active and not codes.isdisjoint(allowed)
+    return not codes.isdisjoint(allowed)
 
 
 def _replace_one(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None):
@@ -111,7 +124,7 @@ def _replace_one(*, company, process, stage_code, user, actor, reason='', constr
     if user.company_id!=company.pk or not user.is_active or user.archived_at is not None:
         raise ValidationError('Выберите активного пользователя своей компании.')
     allowed = accepted_roles(process, stage_code, expected_role)
-    if role_code(user) not in allowed|{'ADMIN'}:
+    if role_codes(user).isdisjoint(allowed|{'ADMIN'}):
         raise ValidationError(f'Для этапа «{label}» нужен пользователь с допустимой ролью или администратор.')
     if construction_object and construction_object.company_id!=company.pk:raise ValidationError('Строительный объект другой компании.')
     if camp and camp.company_id!=company.pk:raise ValidationError('Местонахождение другой компании.')

@@ -5,7 +5,7 @@ from django.db import transaction
 from django.shortcuts import redirect, render
 
 from core.permissions import require_roles
-from .approval_assignments import PROCESS_STAGES, accepted_roles, disable, replace, sync_active
+from .approval_assignments import PROCESS_STAGES, accepted_roles, disable, eligible_users, replace, sync_active
 from .models import ApprovalAssignment, ApprovalAssignmentChange, ApprovalNotice, ApprovalObserver, Role, User
 
 
@@ -315,8 +315,7 @@ def settings_view(request):
         stage_rows=[]
         for code,(label,role) in stages.items():
             role_process='GPR' if process=='PLAN' else process
-            choices=User.objects.filter(company=request.user.company,is_active=True,archived_at__isnull=True,
-                role__code__in=accepted_roles(role_process,code,role)|{'ADMIN'}).select_related('role').order_by('last_name','first_name','username')
+            choices=eligible_users(request.user.company,accepted_roles(role_process,code,role),include_admin=True)
             rules=assignments.get((process,code),[])
             accepted=accepted_roles(role_process,code,role)
             role_label=' / '.join(role_names.get(item,item) for item in sorted(accepted))

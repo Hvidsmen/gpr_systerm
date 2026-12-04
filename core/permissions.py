@@ -82,6 +82,8 @@ def role_codes(user):
     if user.is_superuser:
         return {'ADMIN'}
     codes = {user.role.code} if user.role_id else set()
+    if user.access_group_id:
+        codes.add(user.access_group.role.code)
     if user.pk:
         cached = getattr(getattr(user, '_prefetched_objects_cache', {}), 'get', lambda *_: None)('access_groups')
         if cached is not None:
