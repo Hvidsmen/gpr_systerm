@@ -22,7 +22,8 @@ def choices(company, kind):
         from apps.resources.position_catalog import planning_brigades
         return planning_brigades(company).order_by('name','pk')
     from apps.resources.models import EquipmentType
-    return EquipmentType.objects.filter(company=company,is_active=True,parent__isnull=True).exclude(catalogue_review__status__in=['PENDING','REJECTED','REPLACED']).order_by('name','pk')
+    from apps.resources.equipment_levels import gpr_types
+    return gpr_types(EquipmentType.objects.filter(company=company)).order_by('name','pk')
 
 
 

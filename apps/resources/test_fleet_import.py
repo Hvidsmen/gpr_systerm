@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from openpyxl import Workbook
 from apps.accounts.models import Company,Role,User
-from .models import Equipment,EquipmentType,Brigade,EquipmentCrewPosition
+from .models import Equipment,EquipmentType,Brigade,EquipmentCrewPosition,CatalogueReviewRequest
 from .fleet_import import HEADERS,read_rows,inspect,apply,fingerprint
 from .equipment_levels import gpr_types,smg_types
 
@@ -119,4 +119,27 @@ class EquipmentPlanningLevelsTests(TestCase):
         field=AddEntryForm(schedule=schedule).fields['equipment']
         self.assertNotIn(variant,field.queryset)
         self.assertIn(self.equipment,field.queryset)
+
+    def test_active_roots_are_not_hidden_by_an_old_catalogue_review_status(self):
+        from apps.planning.daily_schedule_table_forms import AddEntryForm
+        from apps.planning.models import DailySchedule
+        from apps.planning.resource_replacement import choices
+        from datetime import date
+
+        roots=[]
+        for status in ['PENDING','REJECTED','REPLACED']:
+            root=EquipmentType.objects.create(company=self.company,name=f'АЦПТ {status}',is_active=True)
+            CatalogueReviewRequest.objects.create(company=self.company,kind='equipment',equipment_type=root,
+                status=status,created_by=self.planner,origin_label='Старое решение справочника')
+            roots.append(root)
+        inactive=EquipmentType.objects.create(company=self.company,name='Неактивная АЦПТ',is_active=False)
+        schedule=DailySchedule.objects.create(company=self.company,construction_object=self.obj,
+            month=date(2026,1,1),revision=1,created_by=self.planner)
+
+        form_ids=set(AddEntryForm(schedule=schedule,user=self.planner).fields['equipment'].queryset.values_list('pk',flat=True))
+        replacement_ids=set(choices(self.company,'equipment').values_list('pk',flat=True))
+        self.assertTrue({row.pk for row in roots} <= form_ids)
+        self.assertTrue({row.pk for row in roots} <= replacement_ids)
+        self.assertNotIn(inactive.pk,form_ids)
+        self.assertNotIn(inactive.pk,replacement_ids)
 

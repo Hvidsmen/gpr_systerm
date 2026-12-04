@@ -8,6 +8,7 @@ from django.shortcuts import render, redirect
 from django.urls import reverse
 from django.views import View
 from apps.production.forms import CompanyFormMixin
+from apps.resources.equipment_levels import gpr_types
 from apps.resources.models import EquipmentType
 from apps.works.models import ProjectWork
 from .models import GlobalPlanVersion, ResourceMonthAllocation, WorkMonthAllocation
@@ -38,7 +39,7 @@ class BulkAddForm(CompanyFormMixin, forms.Form):
             querysets = {
                 'works': lambda: ProjectWork.objects.filter(merged_source__isnull=True,company=self.company, section__construction_object=version.construction_object),
                 'labor': lambda: planning_brigades(self.company),
-                'equipment': lambda: EquipmentType.objects.filter(company=self.company, is_active=True,parent__isnull=True).exclude(catalogue_review__status__in=['PENDING','REJECTED','REPLACED']),
+                'equipment': lambda: gpr_types(EquipmentType.objects.filter(company=self.company)),
             }
             self.fields['items'] = forms.ModelMultipleChoiceField(label=TITLES[kind],
                 queryset=querysets[kind]().order_by('name'), widget=forms.CheckboxSelectMultiple())
