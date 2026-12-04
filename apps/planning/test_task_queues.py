@@ -81,13 +81,13 @@ class TaskQueueTests(TestCase):
         with self.assertRaises(Http404): service.take(self.other, task)
         self.assertNotIn(task.pk, self.ids(self.page(self.other)))
 
-    def test_take_post_does_not_happen_on_view_and_respects_rights(self):
+    def test_task_card_has_no_separate_take_button_and_respects_rights(self):
         task = self.task('post')
         url = reverse('planning:task_detail', args=[task.pk])
         self.client.force_login(self.worker)
-        self.assertContains(self.client.get(url), 'Взять в работу')
+        self.assertNotContains(self.client.get(url), 'Взять в работу')
         task.refresh_from_db(); self.assertIsNone(task.started_at)
-        self.assertEqual(self.client.post(url, {'action': 'take'}).status_code, 302)
+        service.take(self.worker,task)
         self.assertContains(self.client.get(url), 'В работе')
         self.client.force_login(self.author)
         self.assertEqual(self.client.post(url, {'action': 'take'}).status_code, 403)

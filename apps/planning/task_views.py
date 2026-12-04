@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.views import View
 from django.db import transaction
 from django.utils import timezone
-from core.permissions import role_code,ROLES,ASSIGNABLE_ROLES,require_roles,scope_queryset,DISPATCHER_ROLES
+from core.permissions import role_code,role_codes,ROLES,ASSIGNABLE_ROLES,require_roles,scope_queryset,DISPATCHER_ROLES
 from apps.accounts.models import User
 from apps.projects.models import ConstructionObject
 from .models import WorkTask,EstimateReviewTask
@@ -174,6 +174,15 @@ class TaskDetail(View):
         action=request.POST.get('action');text=request.POST.get('text','')[:8000]
         try:
             if action=='take':service.take(request.user,task)
+            elif action=='open':
+                target=link(task)
+                if not target:raise ValidationError('У задания нет связанного раздела для открытия.')
+                own_assignment=task.assigned_to_id==request.user.pk
+                available_role=not task.assigned_to_id and task.target_role in role_codes(request.user)
+                unclaimed_estimate=task.kind=='ESTIMATE' and not task.estimate_id
+                if task.status=='OPEN' and not task.started_at and not unclaimed_estimate and (own_assignment or available_role):
+                    service.take(request.user,task)
+                return redirect(target)
             elif action=='resend_email':
                 from .task_mail import resend
                 resend(request.user,task)

@@ -83,6 +83,12 @@ class EstimateReviewTests(TestCase):
 
     def test_ui_and_estimator_cannot_change_planning_or_assign_self(self):
         self.prepare();self.client.force_login(self.estimator)
+        inbox=self.task.work_tasks.get(kind='ESTIMATE')
+        task_url=reverse('planning:task_detail',args=[inbox.pk])
+        self.assertNotContains(self.client.get(task_url),'Взять в работу')
+        self.assertRedirects(self.client.post(task_url,{'action':'open'}),
+            reverse('planning:estimate_review_detail',args=[self.task.pk]))
+        inbox.refresh_from_db();self.assertIsNotNone(inbox.started_at)
         self.assertContains(self.client.get(reverse('planning:estimate_review_detail',args=[self.task.pk])),'Цена проверена')
         self.assertEqual(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])).status_code,200)
         self.assertEqual(self.client.post(reverse('planning:workspace_edit',args=[self.version.pk]),{}).status_code,403)

@@ -47,8 +47,8 @@ class CatalogueTaskTests(TestCase):
         url=reverse('planning:task_detail',args=[labor.work_task.pk])
         detail=self.client.get(url)
         self.assertContains(detail,'Открыть заявку справочника')
-        self.assertContains(detail,reverse('resources:catalogue_review_detail',args=[labor.pk]))
-        self.assertEqual(self.client.post(url,{'action':'take'}).status_code,302)
+        self.assertRedirects(self.client.post(url,{'action':'open'}),
+            reverse('resources:catalogue_review_detail',args=[labor.pk]))
         labor.work_task.refresh_from_db();self.assertIsNotNone(labor.work_task.started_at)
         self.assertEqual(self.client.post(url,{'action':'comment','text':'Проверяю штатное расписание'}).status_code,302)
         self.assertTrue(labor.work_task.events.filter(text='Проверяю штатное расписание').exists())
