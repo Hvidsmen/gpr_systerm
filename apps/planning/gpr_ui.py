@@ -25,6 +25,7 @@ def path_context(version, context, user=None, service_owner=None):
         from .preparation import service_role
         role=service_role(user,service_owner or version) or role
     if version.status=='COMPLETED':instruction='План завершён. Данные и решения доступны для просмотра.'
+    elif approved and not prices:instruction='План досрочно утверждён администратором. Сметчик продолжает проверку; после её завершения стоимость обновится автоматически, а статус плана не изменится.'
     elif approved:instruction='План утверждён. Используйте его как основание для СМГ; история согласования сохранена.'
     elif locked:
         parts=[s['label'] for s in context.get('approval_sections',[]) if s.get('can_approve')]
@@ -39,7 +40,7 @@ def path_context(version, context, user=None, service_owner=None):
     elif role=='SBO_HEAD':instruction='Проверьте и скорректируйте должности назначенных вам групп. Остальные разделы доступны для просмотра.'
     elif role=='RMM_SERVICE':instruction='Проверьте и скорректируйте должности назначенных вам групп и подтвердите готовность раздела.'
     elif role=='ESTIMATOR':instruction='Проверьте цены работ в назначенном задании сметчика. Названия, состав и объёмы доступны для просмотра. Завершите проверку; ресурсы подтверждает руководитель.'
-    elif role=='ADMIN':instruction='Сформируйте план совместно с участниками. После подтверждения ресурсов можно запустить согласование служб; сметчик должен завершить цены до окончательного утверждения.'
+    elif role=='ADMIN':instruction='Сформируйте план совместно с участниками. После согласования всех профильных служб администратор может утвердить план до завершения проверки цен; сметчик продолжит проверку параллельно.'
     else:instruction='Просмотрите работы и ресурсы. Дождитесь назначения задания или передачи плана на ваш этап согласования.'
     return {'gpr_instruction':instruction,'gpr_path':steps,'gpr_returned':version.status=='REJECTED' and bool(version.approval_round)}
 

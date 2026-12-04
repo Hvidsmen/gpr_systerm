@@ -20,6 +20,7 @@ def editor_context(user,schedule,approval):
     path['gpr_path'].append({'key':'operational','label':'Оперативный план','state':state,'state_label':{'done':'Применён','current':'Нужно применить','pending':'Предстоит'}[state]})
     if schedule.status=='APPLIED' and role=='ADMIN':instruction='СМГ применён. Для исправлений верните эту редакцию в доработку с указанием причины либо создайте новую редакцию.'
     elif schedule.status in {'APPLIED','ARCHIVED'}:instruction='Эта редакция зафиксирована. Для уточнений создайте новую редакцию; сохранённые закрытые дни останутся в истории.'
+    elif schedule.status=='APPROVED' and not approval['smg_checked']:instruction='СМГ досрочно утверждён администратором. Сметчик продолжает проверку; после её завершения стоимость обновится автоматически и СМГ можно будет применить.'
     elif schedule.status=='APPROVED':instruction='СМГ утверждён. Руководитель проекта применяет его к оперативному плану.'
     elif schedule.status=='SUBMITTED':
         sections=[item['label'] for item in approval['smg_actions'] if item['allowed']]

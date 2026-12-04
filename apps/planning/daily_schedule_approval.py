@@ -142,7 +142,8 @@ def transition(user,schedule,action,comment=''):
                 from .preparation import project_approver_allowed
                 allowed=allowed or project_approver_allowed(user,schedule)
             if not allowed:raise PermissionDenied('На этом этапе назначен другой согласующий.')
-        if schedule.status!='SUBMITTED' or not review:raise ValidationError('СМГ не находится на согласовании.')
+        late_estimator_reject=schedule.status=='APPROVED' and action=='reject' and role in {'ESTIMATOR','ADMIN'}
+        if (schedule.status!='SUBMITTED' and not late_estimator_reject) or not review:raise ValidationError('СМГ не находится на согласовании.')
         approved=set(review.decisions.filter(action='APPROVE').values_list('section',flat=True))
         if role=='CEO' and not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу СБО.')
         if action=='reject':
@@ -155,7 +156,7 @@ def transition(user,schedule,action,comment=''):
             if section in approved:raise ValidationError('Раздел уже согласован.')
             if action=='approve':
                 if not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу СБО.')
-                estimate_review.require_approved(schedule)
+                if role!='ADMIN':estimate_review.require_approved(schedule)
                 from .smg_variants import require_available
                 require_available(schedule)
                 schedule.status='APPROVED'

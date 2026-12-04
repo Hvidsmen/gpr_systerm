@@ -1,5 +1,7 @@
+import json
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 from django.core.exceptions import PermissionDenied,ValidationError
@@ -57,6 +59,40 @@ class PreparationTests(TestCase):
         approved=GlobalPlanService.transition(submitted,self.approvers['CEO'],'approve')
         self.assertEqual(approved.status,'APPROVED')
         self.assertTrue(WorkTask.objects.filter(key=f'prepare-resources:{record.pk}',status='DONE').exists())
+
+    def test_only_admin_can_approve_before_estimator_and_prices_arrive_later(self):
+        self.handoff();preparation.ready(self.manager,self.version)
+        submitted=GlobalPlanService.transition(self.version,self.planner,'submit')
+        submitted=departments(submitted,self.approvers)
+        admin=User.objects.create_user(username='early-approval-admin',company=self.company,role=Role.objects.get(code='ADMIN'))
+        review=submitted.review_rounds.get(number=submitted.approval_round)
+        task=submitted.estimate_reviews.get()
+
+        from .approval_workflow import panel
+        self.assertFalse(panel(submitted,self.approvers['CEO'])['can_final_approve'])
+        self.assertTrue(panel(submitted,admin)['admin_price_override'])
+        with self.assertRaises(ValidationError):
+            GlobalPlanService.transition(submitted,self.approvers['CEO'],'approve')
+
+        approved=GlobalPlanService.transition(submitted,admin,'approve')
+        frozen=json.dumps(approved.snapshot,sort_keys=True,default=str)
+        with self.assertRaisesMessage(ValidationError,'получите подтверждение цен'):
+            GlobalPlanService.transition(approved,admin,'complete')
+        task.work_tasks.get(kind='ESTIMATE').refresh_from_db()
+        self.assertEqual(task.work_tasks.get(kind='ESTIMATE').status,'OPEN')
+        self.client.force_login(self.estimator)
+        self.assertTrue(self.client.get(reverse('planning:estimate_review_detail',args=[task.pk])).context['can_review'])
+        with patch('django.utils.timezone.localdate',return_value=JAN):
+            estimate_review.change(self.estimator,task,self.simple.pk,price=Decimal('321.00'),effective_from=JAN,reason='Финальная цена')
+        for work_id in estimate_review.work_ids(approved):estimate_review.review_work(self.estimator,task,work_id,True)
+        estimate_review.finish(self.estimator,task,True)
+
+        approved.refresh_from_db();review.refresh_from_db();task.refresh_from_db()
+        self.assertEqual(approved.status,'APPROVED')
+        self.assertNotEqual(json.dumps(approved.snapshot,sort_keys=True,default=str),frozen)
+        self.assertIn('321.00',json.dumps(approved.snapshot,default=str))
+        self.assertTrue(review.decisions.filter(section='ESTIMATE',action='APPROVE').exists())
+        self.assertTrue(estimate_review.check_valid(approved,task))
 
     def test_admin_confirmation_closes_assigned_manager_resource_task(self):
         record=self.handoff()

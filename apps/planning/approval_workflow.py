@@ -20,6 +20,10 @@ def ready(review):
     return REQUIRED_SECTIONS | {'ESTIMATE'} <= approved_sections(review)
 
 
+def departments_ready(review):
+    return REQUIRED_SECTIONS <= approved_sections(review)
+
+
 def baseline_snapshot(version):
     from apps.resources.brigade_merge import normalize_resource_snapshot
     snapshot = version.baseline_review.snapshot if version.baseline_review_id else version.workspace.baseline_version.snapshot
@@ -85,10 +89,12 @@ def transition(version, user, action, comment=''):
         if section in approved_sections(review):
             raise ValidationError('Раздел уже согласован в этом раунде.')
     elif action == 'approve':
-        if version.status != 'SUBMITTED' or not ready(review):
-            raise ValidationError('Требуются согласования сметчика и всех профильных служб, включая Службу СБО.')
-        from .estimate_review import require_approved
-        require_approved(version)
+        admin_override=role=='ADMIN' and departments_ready(review)
+        if version.status != 'SUBMITTED' or not (ready(review) or admin_override):
+            raise ValidationError('Требуются согласования всех профильных служб, включая Службу СБО. Без проверки цен досрочно утвердить план может только администратор.')
+        if not admin_override or 'ESTIMATE' in approved_sections(review):
+            from .estimate_review import require_approved
+            require_approved(version)
         version.status = 'APPROVED'
         version.approved_by = user
         version.approved_at = timezone.now()
@@ -107,6 +113,8 @@ def transition(version, user, action, comment=''):
     elif action == 'complete':
         if version.status != 'APPROVED':
             raise ValidationError('Завершить можно только полностью согласованный план.')
+        from .estimate_review import require_approved
+        require_approved(version)
         event = 'COMPLETE'
         version.status = 'COMPLETED'
     else:
@@ -148,9 +156,12 @@ def panel(version, user):
     from apps.accounts.approval_assignments import authorized
     from apps.accounts.approval_assignments import route_preview
     route=route_preview(version.company,'GPR',construction_object=version.construction_object)
-    return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'estimator_ready':bool(estimator_decision),
+    profile_ready=departments_ready(review)
+    admin_price_override=submitted and role=='ADMIN' and profile_ready and not estimator_decision
+    return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),
             'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),
-            'can_final_approve': submitted and authorized(user,'GPR','CEO','CEO',construction_object=version.construction_object) and ready(review),
+            'can_final_approve': submitted and (authorized(user,'GPR','CEO','CEO',construction_object=version.construction_object) and ready(review) or admin_price_override),
+            'admin_price_override':admin_price_override,
             'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
-            'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'},
+            'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'} and bool(estimator_decision),
             'review_history': version.review_rounds.prefetch_related('decisions').order_by('-number')}

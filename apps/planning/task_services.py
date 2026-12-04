@@ -135,7 +135,7 @@ def estimate_task(estimate,*,restart_closed=False):
     if task.assigned_to_id!=estimate.assigned_to_id:
         task.assigned_to_id=estimate.assigned_to_id;task.save(update_fields=['assigned_to']);event(task,None,'Переназначено')
     desired='OPEN' if estimate.status=='OPEN' else 'DONE'
-    if obj.status in {'APPROVED','COMPLETED','APPLIED','ARCHIVED'} and estimate.status=='OPEN':desired='SUPERSEDED'
+    if obj.status in {'COMPLETED','APPLIED','ARCHIVED'} and estimate.status=='OPEN':desired='SUPERSEDED'
     if desired=='OPEN' and task.status=='DONE':state(task,'OPEN',text='Повторная проверка')
     elif desired!='OPEN':state(task,desired,text=estimate.comment)
     return task
@@ -154,6 +154,7 @@ def sync_version(version):
         mapping={**ROLE_SECTIONS,'CEO':'CEO','ESTIMATOR':'ESTIMATE'}
         for task in WorkTask.objects.filter(review=review,status__in=ACTIVE).exclude(kind='REMARK'):
             decision=decisions.get(mapping.get(task.target_role))
+            if version.status=='APPROVED' and task.kind=='ESTIMATE' and task.estimate_id and not decision and task.estimate.status=='OPEN':continue
             state(task,'DONE' if decision else 'SUPERSEDED',decision.actor if decision else None,'План уже утвержден.')
         return
     for section,label,role,_ in DEPARTMENTS:

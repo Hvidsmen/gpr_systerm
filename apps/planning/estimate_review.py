@@ -128,8 +128,9 @@ def transfer_established_price(user,work,obj):
     return amount
 
 
-def editable(obj):
-    if obj.status not in {'DRAFT','REJECTED','SUBMITTED'}:
+def editable(obj,task=None):
+    admin_approved_pending=obj.status=='APPROVED' and task is not None and task.status=='OPEN'
+    if obj.status not in {'DRAFT','REJECTED','SUBMITTED'} and not admin_approved_pending:
         raise ValidationError('Проверка доступна для черновика, плана на доработке или на согласовании.')
 
 
@@ -207,9 +208,11 @@ def lock_task(user,task,*,editing=False,price_only=False):
     require_roles(user,{'ESTIMATOR','ADMIN'})
     task=EstimateReviewTask.objects.select_for_update().select_related('version','schedule__source').defer('version__snapshot','schedule__source__snapshot').get(pk=task.pk,company=user.company)
     if role_code(user)!='ADMIN' and task.assigned_to_id!=user.pk:raise PermissionDenied('Задание назначено другому сметчику.')
-    editable(target(task))
+    editable(target(task),task)
     if task.status!='OPEN':raise ValidationError('Для дальнейших исправлений планировщик должен повторно назначить проверку.')
     obj=target(task)
+    if obj.status=='APPROVED' and editing and not price_only:
+        raise ValidationError('После досрочного утверждения администратором сметчик может изменять только цены.')
     if isinstance(obj,DailySchedule):DailySchedule.objects.select_for_update().get(pk=obj.pk)
     else:GlobalPlanVersion.objects.select_for_update().only('pk').get(pk=obj.pk)
     if editing and obj.status=='SUBMITTED' and not price_only:
@@ -225,7 +228,7 @@ def return_to_draft(task,user,comment):
             updated=transition(user,obj,'reject',comment)
             obj.status=updated.status
         return
-    if obj.status!='SUBMITTED':return
+    if obj.status not in {'SUBMITTED','APPROVED'}:return
     from .approval_workflow import current_review
     from .approval_context import authorized_transition
     from .models import GlobalPlanDecision
@@ -274,7 +277,7 @@ def change(user,task,work_id,*,name=None,price=None,effective_from=None,reason='
         for field,value in item_data.items():setattr(item,field,value)
         item.full_clean();item.save();changes['item']={'id':item.pk,'name':item.name}
     obj=target(task)
-    if isinstance(obj,GlobalPlanVersion) and not (obj.status=='SUBMITTED' and price_only):
+    if isinstance(obj,GlobalPlanVersion) and not (obj.status in {'SUBMITTED','APPROVED'} and price_only):
         obj.snapshot={};obj.save(update_fields=['snapshot'])
     task.decisions.pop(str(work.pk),None);task.save(update_fields=['decisions','updated_at'])
     event(task,user,'CHANGE',{'work':work.pk,**changes})
@@ -469,7 +472,7 @@ def reprice_schedule(schedule):
 
 def refresh_submitted_prices(obj):
     """Install the estimator's final prices without reopening resource decisions."""
-    if obj.status!='SUBMITTED':return
+    if obj.status not in {'SUBMITTED','APPROVED'}:return
     if isinstance(obj,DailySchedule):
         from .daily_schedule_approval import current
         from .models import DailyScheduleReview
@@ -510,7 +513,7 @@ def finish(user,task,approve,comment=''):
             for work in works:task.decisions[str(work.pk)]['signature']=decision_signature(work,obj)
         refresh_submitted_prices(obj)
         task.status='APPROVED';task.fingerprint='works-v1:'+signature(obj,works_only=True);task.approved_at=timezone.now()
-        if not isinstance(obj,DailySchedule) and obj.status=='SUBMITTED':
+        if not isinstance(obj,DailySchedule) and obj.status in {'SUBMITTED','APPROVED'}:
             from .approval_workflow import current_review
             from .models import GlobalPlanDecision
             review=current_review(obj)

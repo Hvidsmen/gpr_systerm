@@ -77,6 +77,44 @@ class SmgHandoffTests(TestCase):
         self.schedule=transition(self.approvers['CEO'],self.schedule,'approve')
         self.assertEqual(self.schedule.status,'APPROVED')
 
+    def test_admin_can_approve_before_late_estimator_and_smg_prices_arrive_later(self):
+        self.prepare()
+        daily.save_entry(self.planner,self.entry,self.values(self.entry,120),0)
+        from apps.accounts.models import User,Role
+        from . import preparation,estimate_review
+        estimator=User.objects.create_user(
+            username='admin-override-smg-estimator',company=self.company,role=Role.objects.get(code='ESTIMATOR'))
+        admin=User.objects.create_user(
+            username='admin-override-smg',company=self.company,role=Role.objects.get(code='ADMIN'))
+        preparation.handoff(self.planner,self.schedule,self.manager,estimator)
+        preparation.ready(self.manager,self.schedule)
+        estimate=self.schedule.estimate_reviews.get()
+        self.schedule=transition(self.planner,self.schedule,'submit')
+        review=self.schedule.approval_reviews.get()
+        for _section,_label,role,action in DEPARTMENTS:
+            self.schedule=transition(self.approvers[role],self.schedule,action)
+        with self.assertRaises(ValidationError):
+            transition(self.approvers['CEO'],self.schedule,'approve')
+        self.client.force_login(admin)
+        page=self.client.get(reverse('planning:daily_schedule_detail',args=[self.schedule.pk]))
+        self.assertTrue(page.context['smg_admin_price_override'])
+        self.schedule=transition(admin,self.schedule,'approve')
+        frozen=review.snapshot
+
+        with patch('django.utils.timezone.localdate',return_value=date(2026,1,1)):
+            estimate_review.change(
+                estimator,estimate,self.simple.pk,price=Decimal('22.50'),
+                effective_from=date(2026,1,1),reason='Финальная цена СМГ после утверждения')
+        for work_id in estimate_review.work_ids(self.schedule):
+            estimate_review.review_work(estimator,estimate,work_id,True)
+        estimate_review.finish(estimator,estimate,True)
+
+        self.schedule.refresh_from_db();review.refresh_from_db()
+        self.assertEqual(self.schedule.status,'APPROVED')
+        self.assertNotEqual(review.snapshot,frozen)
+        work=next(row['metadata'] for row in review.snapshot if row['kind']=='work')
+        self.assertTrue(any(Decimal(row['price'])==Decimal('22.50') for row in work['revenue_prices']))
+
     def test_deviation_requires_six_parallel_stages_then_ceo_then_application(self):
         self.checked(120)
         with self.assertRaises(PermissionDenied):daily.activate(self.planner,self.schedule)
