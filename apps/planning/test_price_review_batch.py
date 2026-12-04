@@ -57,6 +57,18 @@ class PriceReviewBatchTests(TestCase):
         result=self.client.post(self.url,{'action':'approve'},HTTP_X_REQUESTED_WITH='XMLHttpRequest').json()
         self.assertEqual(result['review']['task_status'],'APPROVED');self.assertFalse(result['review']['can_review'])
 
+    def test_open_review_can_refresh_a_price_changed_in_another_tab(self):
+        from apps.works.prices import change_price
+        change_price(self.planner,self.simple.pk,Decimal('3269.35'),self.day,'Цена изменена в справочнике')
+
+        response=self.client.get(self.url,{'live':'1'},HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,200)
+        row=next(row for row in response.json()['review']['rows'] if row['id']==self.simple.pk)
+        self.assertEqual(row['price'],'3269.35')
+        self.assertEqual(row['history'][-1]['reason'],'Цена изменена в справочнике')
+        page=self.client.get(self.url)
+        self.assertContains(page,'Цена на '+self.day.strftime('%d.%m.%Y'))
+
     def test_one_invalid_row_or_missing_basis_saves_nothing(self):
         before=WorkPrice.objects.count()
         payload=self.data([{'work_id':self.simple.pk,'price':'12'},{'work_id':self.second.pk,'price':'-1'}])

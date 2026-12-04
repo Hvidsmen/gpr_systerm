@@ -100,7 +100,10 @@ def live_state(user,task):
 
 
 class ReviewDetail(View):
-    def get(self,request,pk):return self.show(request,get_object_or_404(tasks(request.user),pk=pk))
+    def get(self,request,pk):
+        task=get_object_or_404(tasks(request.user),pk=pk)
+        if request.GET.get('live')=='1':return JsonResponse({'ok':True,'review':live_state(request.user,task)})
+        return self.show(request,task)
 
     def show(self,request,task):
         obj=service.target(task);works,start,end=review_rows(task,obj)

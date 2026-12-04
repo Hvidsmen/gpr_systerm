@@ -5,7 +5,7 @@
  const search=root.querySelector('#review-search'),status=root.querySelector('#review-status'),section=root.querySelector('#review-section'),kind=root.querySelector('#review-kind');
  const all=root.querySelector('#review-select-all'),boxes=cards.map(card=>card.querySelector('.review-select')).filter(Boolean);
  const prices=[...root.querySelectorAll('[data-review-price-input]')],batch=root.querySelector('#review-prices'),live=root.querySelector('[data-review-live]');
- const byId=new Map(cards.map(card=>[card.dataset.workId,card]));let busy=false,editable=Boolean(batch);
+ const byId=new Map(cards.map(card=>[card.dataset.workId,card]));let busy=false,refreshing=false,editable=Boolean(batch);
  const changed=()=>prices.filter(input=>input.value===''||Number(input.value)!==Number(input.dataset.original));
  function message(text,error=false){if(live){live.textContent=text;live.classList.toggle('is-error',error);}}
  function rowStatus(card){return card.querySelector('[data-review-price-input]')?.classList.contains('is-dirty')?'pending':card.dataset.status;}
@@ -109,6 +109,17 @@
   }catch(error){message(error.message||'Ошибка соединения. Введённые цены остаются на экране.',true);}
   finally{busy=false;prices.forEach(input=>input.disabled=!editable);counts();}
  });
+ async function refresh(){
+  if(document.hidden||busy||refreshing||changed().length)return;
+  refreshing=true;
+  try{
+   const response=await fetch(location.pathname+'?live=1',{headers:{'X-Requested-With':'XMLHttpRequest'}});
+   const result=await response.json();if(response.ok&&result.ok)updateState(result.review);
+  }catch(error){/* Keep the last confirmed screen state while the connection is unavailable. */}
+  finally{refreshing=false;}
+ }
+ window.addEventListener('focus',refresh);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
  window.addEventListener('beforeunload',event=>{if(changed().length||busy){event.preventDefault();event.returnValue='';}});
  filter();markPrices();
 })();
