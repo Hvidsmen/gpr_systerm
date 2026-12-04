@@ -56,6 +56,14 @@ class ApprovalAssignmentTests(TestCase):
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
         page=self.client.get(url)
         self.assertContains(page,'Матрицы планирования и согласования')
+        for target,label in [
+            ('formation-matrix','Матрица формирования и корректировки ГПР/СМГ'),
+            ('approval-movement','Заявки на заезд и выезд'),
+            ('approval-plan','ГПР и СМГ'),
+        ]:
+            self.assertContains(page,f'href="#{target}"')
+            self.assertContains(page,f'id="{target}"')
+            self.assertContains(page,label)
         self.assertEqual([process['code'] for process in page.context['processes']],['MOVEMENT','PLAN'])
         self.assertEqual(page.context['processes'][1]['label'],'ГПР и СМГ')
         response=self.client.post(url,{'process':'GPR','stage_code':'HR','user':self.first.pk})
