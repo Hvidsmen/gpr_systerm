@@ -5,7 +5,7 @@ from django.db import transaction
 from django.shortcuts import redirect, render
 
 from core.permissions import require_roles
-from .approval_assignments import PROCESS_STAGES, accepted_roles, disable, eligible_users, replace, sync_active
+from .approval_assignments import PROCESS_STAGES, accepted_roles, add, disable, eligible_users, replace, replace_user, sync_active
 from .models import ApprovalAssignment, ApprovalAssignmentChange, ApprovalNotice, ApprovalObserver, Role, User
 
 
@@ -280,11 +280,19 @@ def settings_view(request):
             processes=_approval_processes(process)
             if request.POST.get('action')=='add_assignment' and ApprovalAssignment.objects.filter(
                     company=request.user.company,process__in=processes,stage_code=stage_code,
-                    construction_object=construction_object,camp=camp,is_active=True).exists():
-                raise ValidationError('Такое условие уже есть. Используйте кнопку «Изменить» рядом с ним.')
-            replace(company=request.user.company,process=processes[0],stage_code=stage_code,user=user,
-                actor=request.user,reason=request.POST.get('reason',''),
-                construction_object=construction_object,camp=camp)
+                    construction_object=construction_object,camp=camp,user=user,is_active=True).exists():
+                raise ValidationError('Этот согласующий уже назначен для выбранного условия.')
+            if request.POST.get('action')=='add_assignment':
+                add(company=request.user.company,process=processes[0],stage_code=stage_code,user=user,
+                    actor=request.user,construction_object=construction_object,camp=camp)
+            elif request.POST.get('action')=='save_assignment':
+                replace_user(company=request.user.company,process=processes[0],stage_code=stage_code,
+                    previous_user=current.user,user=user,actor=request.user,reason=request.POST.get('reason',''),
+                    construction_object=construction_object,camp=camp)
+            else:
+                replace(company=request.user.company,process=processes[0],stage_code=stage_code,user=user,
+                    actor=request.user,reason=request.POST.get('reason',''),
+                    construction_object=construction_object,camp=camp)
             sync_active(request.user.company,processes[0])
             messages.success(request,'Условие согласования сохранено. Открытые задания переназначены; завершённые решения не изменены.')
             return redirect('accounts:approval_settings')
@@ -299,10 +307,10 @@ def settings_view(request):
         'user__role','construction_object','camp').order_by('process','pk')
     for row in active_assignments:
         if row.process in PLAN_APPROVAL_PROCESSES:
-            key=(row.stage_code,row.construction_object_id,row.camp_id)
+            key=(row.stage_code,row.construction_object_id,row.camp_id,row.user_id)
             plan_assignments.setdefault(key,[]).append(row)
         else:assignments.setdefault((row.process,row.stage_code),[]).append(row)
-    for (stage_code,object_id,camp_id),rules in plan_assignments.items():
+    for (stage_code,object_id,camp_id,user_id),rules in plan_assignments.items():
         representative=next((row for row in rules if row.process=='GPR'),rules[0])
         representative.paired_assignment_ids=','.join(str(row.pk) for row in rules)
         representative.assignment_conflict=len({row.user_id for row in rules})>1

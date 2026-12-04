@@ -135,12 +135,12 @@ def sync_approval_task(row,user=None):
         roles=set()
         for item in pending_rows:roles|=active_route_roles(item)
         target=next(iter(roles)) if len(roles)==1 else 'MOVEMENT_PARALLEL'
-        from apps.accounts.approval_assignments import assignee
+        from apps.accounts.approval_assignments import assignees
         stage_owners={}
         for item in pending_rows:
             for stage in active_route_roles(item):
-                owner=assignee(row.company,'MOVEMENT',stage,stage,**movement_scope(item))
-                if owner:stage_owners[(stage,owner.pk)]=owner
+                for owner in assignees(row.company,'MOVEMENT',stage,stage,**movement_scope(item)):
+                    stage_owners[(stage,owner.pk)]=owner
         owners={owner.pk:owner for owner in stage_owners.values()}
         owner=next(iter(owners.values())) if target!='MOVEMENT_PARALLEL' and len(owners)==1 else None
         if task.target_role!=target or task.assigned_to_id!=(owner.pk if owner else None):

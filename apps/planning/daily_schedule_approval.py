@@ -83,16 +83,26 @@ def sync(schedule):
     roles=list(SECTIONS)
     if REQUIRED_SECTIONS<=decisions.keys():roles.append(('CEO','Утверждение СМГ','CEO'))
     for section,label,role in roles:
-        from apps.accounts.approval_assignments import assignee
-        owner=assignee(schedule.company,'SMG',section,role,construction_object=schedule.construction_object)
-        task=ensure(schedule.company,f'smg-approval:{review.pk}:{section}',kind='APPROVAL',title=f'Согласовать дневной СМГ: {label}',assigned_to=owner,target_role=role,created_by=review.submitted_by,schedule=schedule,schedule_review=review,construction_object_id=schedule.construction_object_id,due_date=timezone.localdate()+timedelta(days=2))
-        if task.status=='SUPERSEDED' and section not in decisions:state(task,'OPEN')
-        if task.status=='OPEN' and task.assigned_to_id!=(owner.pk if owner else None):
-            task.assigned_to=owner;task.save(update_fields=['assigned_to'])
-        if section in decisions:state(task,'DONE',decisions[section].actor)
-        if task.status=='OPEN' and owner:
-            from apps.accounts.approval_mail import queue_task
-            queue_task(task,'SMG',section,owner)
+        from apps.accounts.approval_assignments import assignees
+        owners=assignees(schedule.company,'SMG',section,role,construction_object=schedule.construction_object)
+        base_key=f'smg-approval:{review.pk}:{section}';active_ids=[]
+        for index,owner in enumerate(owners):
+            key=base_key if index==0 else f'{base_key}:user:{owner.pk}'
+            task=ensure(schedule.company,key,kind='APPROVAL',title=f'Согласовать дневной СМГ: {label}',
+                assigned_to=owner,target_role=role,created_by=review.submitted_by,schedule=schedule,
+                schedule_review=review,construction_object_id=schedule.construction_object_id,
+                due_date=timezone.localdate()+timedelta(days=2))
+            active_ids.append(task.pk)
+            if task.status=='SUPERSEDED' and section not in decisions:state(task,'OPEN')
+            if task.status=='OPEN' and task.assigned_to_id!=owner.pk:
+                task.assigned_to=owner;task.save(update_fields=['assigned_to'])
+            if section in decisions:state(task,'DONE',decisions[section].actor)
+            if task.status=='OPEN':
+                from apps.accounts.approval_mail import queue_task
+                queue_task(task,'SMG',section,owner)
+        for stale in WorkTask.objects.filter(company=schedule.company,schedule_review=review,kind='APPROVAL',
+                key__startswith=base_key,status__in=ACTIVE).exclude(pk__in=active_ids):
+            state(stale,'SUPERSEDED',text='Согласующий этапа больше не назначен.')
 
 
 @transaction.atomic

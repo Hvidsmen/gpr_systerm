@@ -157,10 +157,10 @@ class ApprovalAssignment(BaseTimestampedModel):
     class Meta:
         ordering = ['process', 'stage_code', 'construction_object_id', 'camp_id']
         constraints = [
-            models.UniqueConstraint(fields=['company','process','stage_code'], condition=models.Q(construction_object__isnull=True,camp__isnull=True), name='unique_global_approval_assignment'),
-            models.UniqueConstraint(fields=['company','process','stage_code','construction_object'], condition=models.Q(construction_object__isnull=False,camp__isnull=True), name='unique_object_approval_assignment'),
-            models.UniqueConstraint(fields=['company','process','stage_code','camp'], condition=models.Q(construction_object__isnull=True,camp__isnull=False), name='unique_camp_approval_assignment'),
-            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','camp'], condition=models.Q(construction_object__isnull=False,camp__isnull=False), name='unique_object_camp_approval_assignment'),
+            models.UniqueConstraint(fields=['company','process','stage_code','user'], condition=models.Q(construction_object__isnull=True,camp__isnull=True), name='unique_global_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','user'], condition=models.Q(construction_object__isnull=False,camp__isnull=True), name='unique_object_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','camp','user'], condition=models.Q(construction_object__isnull=True,camp__isnull=False), name='unique_camp_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','camp','user'], condition=models.Q(construction_object__isnull=False,camp__isnull=False), name='unique_object_camp_approval_assignee'),
         ]
 
     def __str__(self):

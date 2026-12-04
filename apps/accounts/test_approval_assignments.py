@@ -10,7 +10,7 @@ from django.utils import timezone
 from apps.planning.models import PlanFormationRule,WorkTask
 from apps.personnel.models import Camp
 from apps.projects.models import ConstructionObject,Project
-from .approval_assignments import assignee,authorized,disable,replace
+from .approval_assignments import add,assignee,assignees,authorized,disable,replace
 from .approval_mail import queue_task,send_notice
 from .invitation_models import CompanyMailSettings
 from .models import AccessGroup,ApprovalAssignment,ApprovalAssignmentChange,ApprovalNotice,ApprovalObserver,Company,Role,User
@@ -107,6 +107,27 @@ class ApprovalAssignmentTests(TestCase):
             'reason':'Условие больше не применяется'})
         self.assertRedirects(response,url)
         self.assertFalse(rows.filter(is_active=True).exists())
+
+    def test_same_condition_accepts_multiple_approvers_and_deletes_only_selected_one(self):
+        self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
+        for person in (self.first,self.second):
+            response=self.client.post(url,{'action':'add_assignment','process':'PLAN','stage_code':'HR',
+                'user':person.pk,'construction_object':'','camp':''})
+            self.assertRedirects(response,url)
+        rows=ApprovalAssignment.objects.filter(company=self.company,stage_code='HR',is_active=True)
+        self.assertEqual(rows.count(),4)
+        self.assertEqual(set(assignees(self.company,'GPR','HR','HR_HEAD')),{self.first,self.second})
+        self.assertTrue(authorized(self.first,'GPR','HR','HR_HEAD'))
+        self.assertTrue(authorized(self.second,'GPR','HR','HR_HEAD'))
+        page=self.client.get(url)
+        plan=next(process for process in page.context['processes'] if process['code']=='PLAN')
+        stage=next(row for row in plan['stages'] if row['code']=='HR')
+        self.assertEqual({row.user_id for row in stage['assignments']},{self.first.pk,self.second.pk})
+        first_gpr=rows.get(process='GPR',user=self.first)
+        response=self.client.post(url,{'action':'delete_assignment','assignment_id':first_gpr.pk,
+            'reason':'Оставить второго согласующего'})
+        self.assertRedirects(response,url)
+        self.assertEqual(set(rows.filter(is_active=True).values_list('user_id',flat=True)),{self.second.pk})
 
     def test_existing_different_plan_assignments_are_unified_by_migration(self):
         from django.apps import apps

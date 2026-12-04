@@ -161,16 +161,26 @@ def sync_version(version):
             state(task,'SUPERSEDED',text='Сначала требуется проверка сметчика.')
     else:
         for section,label,role,_ in DEPARTMENTS:
-            from apps.accounts.approval_assignments import assignee
-            owner=assignee(version.company,'GPR',section,role,construction_object=version.construction_object)
-            task=ensure(version.company,f'approval:{review.pk}:{section}',kind='APPROVAL',title=f'Согласовать план: {label}',target_role=role,assigned_to=owner,created_by=review.submitted_by,version=version,review=review,construction_object_id=version.construction_object_id,due_date=timezone.localdate()+timedelta(days=2),description=f'Раунд {review.number}. Раздел: {label}.')
-            if task.status=='OPEN' and task.assigned_to_id!=(owner.pk if owner else None):
-                task.assigned_to=owner;task.save(update_fields=['assigned_to']);event(task,None,'Переназначено','Изменился согласующий этапа.')
-            if task.status=='SUPERSEDED' and section not in decisions:state(task,'OPEN',text='Проверка сметчика завершена.')
-            if section in decisions:state(task,'DONE',decisions[section].actor,decisions[section].comment)
-            if task.status=='OPEN' and owner:
-                from apps.accounts.approval_mail import queue_task
-                queue_task(task,'GPR',section,owner)
+            from apps.accounts.approval_assignments import assignees
+            owners=assignees(version.company,'GPR',section,role,construction_object=version.construction_object)
+            base_key=f'approval:{review.pk}:{section}';active_ids=[]
+            for index,owner in enumerate(owners):
+                key=base_key if index==0 else f'{base_key}:user:{owner.pk}'
+                task=ensure(version.company,key,kind='APPROVAL',title=f'Согласовать план: {label}',target_role=role,
+                    assigned_to=owner,created_by=review.submitted_by,version=version,review=review,
+                    construction_object_id=version.construction_object_id,due_date=timezone.localdate()+timedelta(days=2),
+                    description=f'Раунд {review.number}. Раздел: {label}.')
+                active_ids.append(task.pk)
+                if task.status=='OPEN' and task.assigned_to_id!=owner.pk:
+                    task.assigned_to=owner;task.save(update_fields=['assigned_to']);event(task,None,'Переназначено','Изменился согласующий этапа.')
+                if task.status=='SUPERSEDED' and section not in decisions:state(task,'OPEN',text='Проверка сметчика завершена.')
+                if section in decisions:state(task,'DONE',decisions[section].actor,decisions[section].comment)
+                if task.status=='OPEN':
+                    from apps.accounts.approval_mail import queue_task
+                    queue_task(task,'GPR',section,owner)
+            for stale in WorkTask.objects.filter(company=version.company,review=review,kind='APPROVAL',
+                    key__startswith=base_key,status__in=ACTIVE).exclude(pk__in=active_ids):
+                state(stale,'SUPERSEDED',text='Согласующий этапа больше не назначен.')
     latest=version.estimate_reviews.order_by('-pk').first()
     if latest:
         task=estimate_task(latest)
@@ -183,16 +193,25 @@ def sync_version(version):
     if not ready(review):
         for old in WorkTask.objects.filter(review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text='Требуются согласования всех служб, включая Службу СБО.')
     if ready(review):
-        from apps.accounts.approval_assignments import assignee
-        owner=assignee(version.company,'GPR','CEO','CEO',construction_object=version.construction_object)
-        task=ensure(version.company,f'approval:{review.pk}:CEO',kind='APPROVAL',title='Утвердить план',target_role='CEO',assigned_to=owner,created_by=review.submitted_by,version=version,review=review,construction_object_id=version.construction_object_id,due_date=timezone.localdate()+timedelta(days=2))
-        if task.status=='OPEN' and task.assigned_to_id!=(owner.pk if owner else None):
-            task.assigned_to=owner;task.save(update_fields=['assigned_to']);event(task,None,'Переназначено','Изменился согласующий этапа.')
-        if task.status=='SUPERSEDED' and 'CEO' not in decisions:state(task,'OPEN',text='Все службы согласовали.')
-        if 'CEO' in decisions:state(task,'DONE',decisions['CEO'].actor,decisions['CEO'].comment)
-        if task.status=='OPEN' and owner:
-            from apps.accounts.approval_mail import queue_task
-            queue_task(task,'GPR','CEO',owner)
+        from apps.accounts.approval_assignments import assignees
+        owners=assignees(version.company,'GPR','CEO','CEO',construction_object=version.construction_object)
+        base_key=f'approval:{review.pk}:CEO';active_ids=[]
+        for index,owner in enumerate(owners):
+            key=base_key if index==0 else f'{base_key}:user:{owner.pk}'
+            task=ensure(version.company,key,kind='APPROVAL',title='Утвердить план',target_role='CEO',
+                assigned_to=owner,created_by=review.submitted_by,version=version,review=review,
+                construction_object_id=version.construction_object_id,due_date=timezone.localdate()+timedelta(days=2))
+            active_ids.append(task.pk)
+            if task.status=='OPEN' and task.assigned_to_id!=owner.pk:
+                task.assigned_to=owner;task.save(update_fields=['assigned_to']);event(task,None,'Переназначено','Изменился согласующий этапа.')
+            if task.status=='SUPERSEDED' and 'CEO' not in decisions:state(task,'OPEN',text='Все службы согласовали.')
+            if 'CEO' in decisions:state(task,'DONE',decisions['CEO'].actor,decisions['CEO'].comment)
+            if task.status=='OPEN':
+                from apps.accounts.approval_mail import queue_task
+                queue_task(task,'GPR','CEO',owner)
+        for stale in WorkTask.objects.filter(company=version.company,review=review,kind='APPROVAL',
+                key__startswith=base_key,status__in=ACTIVE).exclude(pk__in=active_ids):
+            state(stale,'SUPERSEDED',text='Согласующий этапа больше не назначен.')
 
 
 def create_repair(version,actor,comment):

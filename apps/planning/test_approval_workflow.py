@@ -3,7 +3,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import Client,TestCase
 from django.urls import reverse
 from apps.accounts.models import User, Role, Company
-from .models import GlobalPlanVersion, GlobalPlanReview, GlobalPlanDecision, WorkMonthAllocation
+from .models import GlobalPlanVersion, GlobalPlanReview, GlobalPlanDecision, WorkMonthAllocation, WorkTask
 from . import test_workspace as fixtures
 from .test_workspace import JAN, FEB
 from .approval_test_helpers import departments, estimator_check
@@ -87,6 +87,25 @@ class ApprovalWorkflowTests(TestCase):
             GlobalPlanService.transition(version,self.approvers['HR_HEAD'],'approve_hr')
         GlobalPlanService.transition(version,second,'approve_hr')
         self.assertTrue(current_review(version).decisions.filter(section='HR',actor=second).exists())
+
+    def test_multiple_configured_approvers_each_receive_task_and_either_may_decide(self):
+        from apps.accounts.approval_assignments import add
+        from .task_services import sync_version
+        first=self.approvers['HR_HEAD']
+        second=User.objects.create_user(username='second-configured-hr',company=self.company,
+            role=Role.objects.get(code='HR_HEAD'))
+        version=self.create().baseline_version
+        for person in (first,second):
+            add(company=self.company,process='GPR',stage_code='HR',user=person,actor=self.admin,
+                construction_object=version.construction_object)
+        estimator_check(version,self.planner)
+        version=GlobalPlanService.transition(version,self.planner,'submit')
+        sync_version(version);review=current_review(version)
+        tasks=WorkTask.objects.filter(review=review,target_role='HR_HEAD',status='OPEN')
+        self.assertEqual(set(tasks.values_list('assigned_to_id',flat=True)),{first.pk,second.pk})
+        version=GlobalPlanService.transition(version,second,'approve_hr')
+        self.assertTrue(review.decisions.filter(section='HR',actor=second).exists())
+        self.assertFalse(WorkTask.objects.filter(review=review,target_role='HR_HEAD',status='OPEN').exists())
 
     def test_signed_email_link_records_decision_without_portal_login(self):
         from apps.accounts.approval_assignments import replace

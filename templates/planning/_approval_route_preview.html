@@ -5,7 +5,7 @@
     <ul class="mb-2">
       {% for row in approval_route %}
         <li class="{% if row.missing %}text-danger{% endif %}">
-          {{ row.label }} — {% if row.owner %}{{ row.owner.full_name }}{% else %}<strong>не назначен</strong>{% endif %}
+          {{ row.label }} — {% if row.owners %}{% for owner in row.owners %}{{ owner.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}<strong>не назначен</strong>{% endif %}
         </li>
       {% endfor %}
     </ul>

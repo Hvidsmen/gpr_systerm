@@ -75,11 +75,11 @@ def _object_path(company, construction_object):
     return result
 
 
-def assignment(company, process, stage_code, *, construction_object=None, camp=None):
-    """Resolve the most specific rule that matches the approval context."""
+def assignments(company, process, stage_code, *, construction_object=None, camp=None):
+    """Resolve all approvers from the most specific matching rule scope."""
     object_path=_object_path(company,construction_object);camp_id=getattr(camp,'pk',camp)
     rows=list(ApprovalAssignment.objects.select_related('user__role','construction_object','camp').filter(
-        company=company,process=process,stage_code=stage_code,is_active=True))
+        company=company,process=process,stage_code=stage_code,is_active=True).order_by('pk'))
     ranked=[]
     for row in rows:
         if row.construction_object_id and row.construction_object_id not in object_path:continue
@@ -90,50 +90,103 @@ def assignment(company, process, stage_code, *, construction_object=None, camp=N
             base=300 if row.camp_id else 200
         else:
             object_rank=0;base=100 if row.camp_id else 0
-        ranked.append((base+object_rank,-row.pk,row))
-    return max(ranked,default=(0,0,None))[2]
+        ranked.append((base+object_rank,row))
+    if not ranked:return []
+    best=max(rank for rank,_ in ranked)
+    return [row for rank,row in ranked if rank==best]
+
+
+def assignment(company, process, stage_code, *, construction_object=None, camp=None):
+    """Backwards-compatible first approver for callers that require one user."""
+    rows=assignments(company,process,stage_code,construction_object=construction_object,camp=camp)
+    return rows[0] if rows else None
+
+
+def assignees(company, process, stage_code, expected_role=None, *, construction_object=None, camp=None):
+    """All explicitly configured approvers; any one of them may decide the stage."""
+    expected_role=expected_role or stage(process,stage_code)[1]
+    rows=assignments(company,process,stage_code,construction_object=construction_object,camp=camp)
+    allowed=accepted_roles(process,stage_code,expected_role)
+    if rows:
+        return [row.user for row in rows if row.user.is_active and row.user.company_id==company.pk
+            and row.user.archived_at is None and not role_codes(row.user).isdisjoint(allowed|{'ADMIN'})]
+    people=list(eligible_users(company,allowed)[:2])
+    return people[:1] if len(people)==1 else []
 
 
 def assignee(company, process, stage_code, expected_role=None, *, construction_object=None, camp=None):
-    """Explicit owner first; a single role holder is the backwards-compatible fallback."""
-    expected_role=expected_role or stage(process,stage_code)[1]
-    row=assignment(company,process,stage_code,construction_object=construction_object,camp=camp)
-    allowed = accepted_roles(process, stage_code, expected_role)
-    if row:
-        valid=(row.user.is_active and row.user.company_id==company.pk and row.user.archived_at is None
-            and not role_codes(row.user).isdisjoint(allowed|{'ADMIN'}))
-        return row.user if valid else None
-    people=list(eligible_users(company,allowed)[:2])
-    return people[0] if len(people)==1 else None
+    """Backwards-compatible first owner for callers that require one user."""
+    people=assignees(company,process,stage_code,expected_role,
+        construction_object=construction_object,camp=camp)
+    return people[0] if people else None
 
 
 def authorized(user, process, stage_code, expected_role=None, *, construction_object=None, camp=None):
     codes=role_codes(user)
     if 'ADMIN' in codes:return True
     expected_role=expected_role or stage(process,stage_code)[1]
-    row=assignment(user.company,process,stage_code,construction_object=construction_object,camp=camp)
+    rows=assignments(user.company,process,stage_code,construction_object=construction_object,camp=camp)
     allowed = accepted_roles(process, stage_code, expected_role)
-    if row:return row.user_id==user.pk and row.user.is_active and not codes.isdisjoint(allowed)
+    if rows:return any(row.user_id==user.pk and row.user.is_active for row in rows) and not codes.isdisjoint(allowed)
     return not codes.isdisjoint(allowed)
 
 
-def _replace_one(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None):
+def _validate_assignment(*,company,process,stage_code,user,construction_object=None,camp=None):
     label,expected_role=stage(process,stage_code)
     if camp and process!='MOVEMENT':
         raise ValidationError('Условие по местонахождению применяется только к заявкам на заезд и выезд.')
     if user.company_id!=company.pk or not user.is_active or user.archived_at is not None:
         raise ValidationError('Выберите активного пользователя своей компании.')
-    allowed = accepted_roles(process, stage_code, expected_role)
+    allowed=accepted_roles(process,stage_code,expected_role)
     if role_codes(user).isdisjoint(allowed|{'ADMIN'}):
         raise ValidationError(f'Для этапа «{label}» нужен пользователь с допустимой ролью или администратор.')
     if construction_object and construction_object.company_id!=company.pk:raise ValidationError('Строительный объект другой компании.')
     if camp and camp.company_id!=company.pk:raise ValidationError('Местонахождение другой компании.')
-    current=ApprovalAssignment.objects.select_for_update().filter(company=company,process=process,stage_code=stage_code,
-        construction_object=construction_object,camp=camp).first()
+
+
+def _add_one(*,company,process,stage_code,user,actor,construction_object=None,camp=None):
+    _validate_assignment(company=company,process=process,stage_code=stage_code,user=user,
+        construction_object=construction_object,camp=camp)
+    scope=ApprovalAssignment.objects.select_for_update().filter(company=company,process=process,
+        stage_code=stage_code,construction_object=construction_object,camp=camp)
+    current=scope.filter(user=user).first()
+    if current and current.is_active:raise ValidationError('Этот согласующий уже назначен для выбранного условия.')
+    if current is None:current=scope.filter(is_active=False).first()
+    if current:
+        current.user=user;current.is_active=True;current.changed_by=actor
+        current.save(update_fields=['user','is_active','changed_by','updated_at'])
+    else:
+        current=ApprovalAssignment.objects.create(company=company,process=process,stage_code=stage_code,
+            construction_object=construction_object,camp=camp,user=user,changed_by=actor)
+    ApprovalAssignmentChange.objects.create(assignment=current,new_user=user,changed_by=actor)
+    return current
+
+
+@transaction.atomic
+def add(*,company,process,stage_code,user,actor,construction_object=None,camp=None):
+    """Add one of several approvers and keep the GPR/SMG matrices identical."""
+    processes=PLAN_PROCESSES if process in PLAN_PROCESSES else (process,)
+    result=None
+    for item in processes:
+        saved=_add_one(company=company,process=item,stage_code=stage_code,user=user,actor=actor,
+            construction_object=construction_object,camp=camp)
+        if item==process:result=saved
+    return result or saved
+
+
+def _replace_one(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None,
+        previous_user=None):
+    _validate_assignment(company=company,process=process,stage_code=stage_code,user=user,
+        construction_object=construction_object,camp=camp)
+    query=ApprovalAssignment.objects.select_for_update().filter(company=company,process=process,stage_code=stage_code,
+        construction_object=construction_object,camp=camp)
+    current=query.filter(user=previous_user).first() if previous_user else query.first()
     previous=current.user if current and current.is_active else None
     if previous and previous.pk==user.pk:return current
     reason=reason.strip()
     if previous and not reason:raise ValidationError('При замене согласующего укажите причину.')
+    if query.filter(user=user).exclude(pk=current.pk if current else None).exists():
+        raise ValidationError('Этот согласующий уже назначен для выбранного условия.')
     if current:
         current.user=user;current.is_active=True;current.changed_by=actor
         current.save(update_fields=['user','is_active','changed_by','updated_at'])
@@ -156,12 +209,25 @@ def replace(*, company, process, stage_code, user, actor, reason='', constructio
     return result or saved
 
 
+@transaction.atomic
+def replace_user(*,company,process,stage_code,previous_user,user,actor,reason='',construction_object=None,camp=None):
+    """Replace one selected approver without changing the other approvers in the same scope."""
+    processes=PLAN_PROCESSES if process in PLAN_PROCESSES else (process,)
+    result=None
+    for item in processes:
+        saved=_replace_one(company=company,process=item,stage_code=stage_code,user=user,actor=actor,
+            reason=reason,construction_object=construction_object,camp=camp,previous_user=previous_user)
+        if item==process:result=saved
+    return result or saved
+
+
 def route_preview(company, process, *, construction_object=None):
     """Resolved immutable approval route shown to the planner before submission."""
     rows=[]
     for code,(label,role) in PROCESS_STAGES[process][1].items():
-        owner=assignee(company,process,code,role,construction_object=construction_object)
-        rows.append({'code':code,'label':label,'role':role,'owner':owner,'missing':owner is None})
+        owners=assignees(company,process,code,role,construction_object=construction_object)
+        rows.append({'code':code,'label':label,'role':role,'owner':owners[0] if owners else None,
+            'owners':owners,'missing':not owners})
     return rows
 
 
@@ -180,7 +246,8 @@ def disable(*, company, assignment_id, actor, reason):
     if not reason:raise ValidationError('Укажите причину удаления условия.')
     processes=PLAN_PROCESSES if current.process in PLAN_PROCESSES else (current.process,)
     rows=ApprovalAssignment.objects.select_for_update().filter(company=company,process__in=processes,
-        stage_code=current.stage_code,construction_object=current.construction_object,camp=current.camp,is_active=True)
+        stage_code=current.stage_code,construction_object=current.construction_object,camp=current.camp,
+        user=current.user,is_active=True)
     for row in rows:
         previous=row.user;row.is_active=False;row.changed_by=actor
         row.save(update_fields=['is_active','changed_by','updated_at'])
