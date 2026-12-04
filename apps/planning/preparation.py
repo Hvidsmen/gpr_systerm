@@ -374,9 +374,9 @@ def ready(user,owner):
     preparation.resources_fingerprint=resource_signature(owner);preparation.resources_ready_at=timezone.now()
     preparation.resources_ready_by=user
     preparation.save(update_fields=['resources_fingerprint','resources_ready_at','resources_ready_by','updated_at'])
-    from .task_services import event
-    task=resource_tasks(owner,preparation).order_by('-pk').first()
-    if task:event(task,user,'Ресурсы определены','Ресурсы подтверждены руководителем проекта или начальником участка.')
+    from .task_services import state
+    for task in resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']):
+        state(task,'DONE',user,'Ресурсы подтверждены руководителем проекта, начальником участка или администратором.')
     return preparation
 
 

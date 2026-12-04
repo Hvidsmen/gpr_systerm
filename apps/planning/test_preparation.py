@@ -47,6 +47,7 @@ class PreparationTests(TestCase):
         self.assertTrue(WorkTask.objects.filter(version=self.version,assigned_to=self.estimator,kind='ESTIMATE',status='OPEN').exists())
         with self.assertRaises(ValidationError):GlobalPlanService.transition(self.version,self.planner,'submit')
         preparation.ready(self.manager,self.version)
+        self.assertTrue(WorkTask.objects.filter(key=f'prepare-resources:{record.pk}',status='DONE').exists())
         with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.manager,'submit')
         with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.other_manager,'submit')
         submitted=GlobalPlanService.transition(self.version,self.planner,'submit')
@@ -56,6 +57,19 @@ class PreparationTests(TestCase):
         approved=GlobalPlanService.transition(submitted,self.approvers['CEO'],'approve')
         self.assertEqual(approved.status,'APPROVED')
         self.assertTrue(WorkTask.objects.filter(key=f'prepare-resources:{record.pk}',status='DONE').exists())
+
+    def test_admin_confirmation_closes_assigned_manager_resource_task(self):
+        record=self.handoff()
+        task=preparation.resource_tasks(self.version,record).get()
+        admin=User.objects.create_user(username='resource-admin',company=self.company,role=Role.objects.get(code='ADMIN'))
+
+        preparation.ready(admin,self.version)
+
+        task.refresh_from_db();record.refresh_from_db()
+        self.assertEqual(task.assigned_to,self.manager)
+        self.assertEqual(task.status,'DONE')
+        self.assertEqual(record.resources_ready_by,admin)
+        self.assertTrue(task.events.filter(actor=admin,action='Выполнено').exists())
 
     def test_resource_changes_preserve_work_review_but_require_manager_reconfirmation(self):
         self.handoff();task=self.checked();preparation.ready(self.manager,self.version)
