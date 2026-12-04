@@ -273,7 +273,10 @@ class CollaborativeFormationTests(TestCase):
         self.assertEqual(rmm_task.status,'OPEN')
         self.assertFalse(preparation.services_ready(self.version,record))
         preparation.service_ready(rmm,self.version)
-        for actor in [tech,sbo]:preparation.service_ready(actor,self.version)
+        for actor in [tech,sbo]:
+            self.client.force_login(actor)
+            self.assertEqual(self.client.post(reverse('planning:preparation_gpr',args=[self.version.pk]),
+                {'action':'service_ready'}).status_code,302)
         record.refresh_from_db()
         self.assertTrue(preparation.services_current(self.version,record))
         self.assertFalse(can_edit_kind(rmm,self.version,'labor'))

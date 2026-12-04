@@ -483,6 +483,9 @@ def check_route(user, match, method):
             return
         if name=='workspace_add_resource' or name=='workspace_bulk_add' and match.kwargs.get('kind')!='works':
             require_roles(user,{'ADMIN','PLANNER','MANAGER'});return
+        if name in {'preparation_gpr','preparation_smg'}:
+            require_roles(user,READ_ROLES if method in {'GET','HEAD'} else {'ADMIN','PLANNER','MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE})
+            return
         if name.startswith('preparation_') or name.startswith('work_resources_'):
             require_roles(user,READ_ROLES if method in {'GET','HEAD'} else {'ADMIN','PLANNER','MANAGER','SITE_CHIEF'})
             return
