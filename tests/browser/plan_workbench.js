@@ -36,7 +36,7 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
    await resourceGroup().locator(':scope>summary').click();
 
    assert.equal(Number(await people().inputValue()),initial+1,'Crew follows machine immediately');
-   async function persistCrew(){await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),daily?page.locator('#smg-save-table').click():page.locator('[data-plan-action-header] button[form=allocation-editor][value=save]').click()]);}
+   async function persistCrew(){if(daily){assert(await page.evaluate(()=>window.smgSaveUI.flush()));return;}await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('[data-plan-action-header] button[form=allocation-editor][value=save]').click()]);}
    await persistCrew();assert.equal(Number(await people().inputValue()),initial+1,'Crew count persists after save');
    await people().fill(String(initial+3));await persistCrew();
    await machine().fill('2');assert.equal(Number(await people().inputValue()),initial+4,'Additional people survive a machine-count change');
@@ -52,7 +52,7 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
    const cardForm=card.locator('form').filter({has:card.locator('#id_group')});
    await Promise.all([card.waitForNavigation({waitUntil:'networkidle'}),cardForm.locator('button[type=submit]').click()]);
    await card.close();assert.equal(page.url(),planUrl);assert.equal(Number(await people().inputValue()),pending);
-   await persistCrew();assert((await page.locator('[data-smg-section=labor] [data-plan-group-name]').allTextContents()).some(text=>text.trim()===label));
+   await persistCrew();if(daily)await page.reload({waitUntil:'networkidle'});assert((await page.locator('[data-smg-section=labor] [data-plan-group-name]').allTextContents()).some(text=>text.trim()===label));
    const [equipmentCard]=await Promise.all([context.waitForEvent('page'),page.locator('[data-plan-entry][data-label="Экскаватор с машинистом"] [data-resource-catalogue]').click()]);
    await equipmentCard.waitForLoadState('networkidle');assert.equal(await equipmentCard.locator('#id_name').inputValue(),'Экскаватор с машинистом');await equipmentCard.close();
    if(daily){
@@ -153,13 +153,13 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
   assert.equal(await field(c.a).inputValue(),'42');await field(c.b).fill('30');
   assert.equal(await page.locator('[data-computed-source] [data-plan-number]').innerText(),'10');
   const equipment=page.locator('[data-smg-section=equipment] [data-plan-entry]').first();
-  await equipment.locator('[data-field=count]').fill('3');assert.equal(await equipment.locator('[data-field=hours]').count(),0);await save();
+  await equipment.locator('[data-field=count]').fill('3');assert.equal(await equipment.locator('[data-field=hours]').count(),0);
+  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('[data-plan-add-resource=labor]').click()]);const add=page.locator('[data-plan-add-dialog]');await add.waitFor({state:'visible'});
+  await add.locator('select[name=brigade]').selectOption(String(c.brigade),{force:true});
+  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),add.getByRole('button',{name:'Добавить в план',exact:true}).click()]);
   const measure=field(c.b).locator('xpath=ancestor::tr');await measure.locator('[data-plan-copy-row]').click();assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'30');
   await page.locator('[data-plan-copy-table]').click();let copy=await page.evaluate(()=>navigator.clipboard.readText());assert(copy.includes('42')&&copy.includes('30')&&!copy.includes('Маш·ч')&&!copy.includes('Чел·ч'));
   const columns=copy.split('\r\n').map(line=>line.split('\t').length);assert(columns.every(n=>n===columns[0]),'TSV columns must align in Excel');
-  await page.locator('[data-plan-add-resource=labor]').click();const add=page.locator('[data-plan-add-dialog]');
-  await add.locator('select[name=brigade]').selectOption(String(c.brigade),{force:true});
-  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),add.getByRole('button',{name:'Добавить в план',exact:true}).click()]);
   assert(await page.locator('[data-smg-section=labor] [data-plan-month-input]').count());
   assert.equal(await page.locator('[data-smg-section=equipment] > summary [data-plan-section-totals]').count(),1);
   assert(!(await page.locator('[data-smg-section=equipment] > summary [data-plan-section-totals]').evaluate(node=>Boolean(node.previousElementSibling&&node.previousElementSibling.hasAttribute('data-smg-group')))));
@@ -180,10 +180,10 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
   assert.equal(await page.locator('[data-plan-month-input]').count(),0);assert.equal(await page.locator('.smg-day-input').count(),31);
   const workTotal=page.locator('[data-smg-total-input]').first();await workTotal.fill('31');await workTotal.press('Tab');
   assert((await page.locator('[data-smg-section=work] .smg-day-input').evaluateAll(inputs=>inputs.map(input=>input.value))).every(value=>value==='1'));
-  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('#smg-save-table').click()]);
+  assert(await page.evaluate(()=>window.smgSaveUI.flush()));
   await page.locator('[data-smg-total-input]').first().fill('62');await page.locator('[data-smg-total-input]').first().press('Tab');
   assert((await page.locator('[data-smg-section=work] .smg-day-input').evaluateAll(inputs=>inputs.map(input=>input.value))).every(value=>value==='2'));
-  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('#smg-save-table').click()]);
+  assert(await page.evaluate(()=>window.smgSaveUI.flush()));
   assert.equal(await page.locator('[data-workbench-year]').count(),1);
   await page.locator('[data-plan-copy-table]').click();await page.waitForFunction(async()=>{const text=await navigator.clipboard.readText();return text.split('\r\n')[0].split('\t').length===34;});copy=await page.evaluate(()=>navigator.clipboard.readText());assert.equal(copy.split('\r\n')[0].split('\t').length,34);
   await addEquipmentCrew();

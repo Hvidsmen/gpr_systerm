@@ -35,6 +35,10 @@ const c=JSON.parse(process.env.SMG_BROWSER_CONFIG);
   assert.equal(await dialog.locator('[data-paste-last]').inputValue(),'33');
   assert.equal(await dialog.locator('[data-paste-preview] tr').count(),31);
   await dialog.locator('[data-paste-apply]').click();assert.equal(await cells().nth(30).inputValue(),'1');
+  const savedByAdd=page.waitForResponse(r=>r.url()===c.base+c.detail&&r.request().method()==='POST');
+  await page.locator('[data-plan-add-resource=labor]').click();assert((await savedByAdd).ok());
+  const addResource=page.locator('[data-plan-add-dialog]');await addResource.waitFor({state:'visible'});
+  await addResource.getByRole('button',{name:'Отмена',exact:true}).click();
   await paste(cells().first(),'1\t2\n3\t4');assert.equal(await cells().first().inputValue(),'1','Multirow paste must leave all values unchanged');
   await paste(cells().first(),'-1\t2');await dialog.waitFor({state:'visible'});assert(await dialog.locator('[data-paste-apply]').isDisabled());await dialog.locator('[data-paste-cancel]').first().click();
   const resource=()=>page.locator('[data-entry-id="'+c.gear+'"]');
@@ -62,6 +66,6 @@ const c=JSON.parse(process.env.SMG_BROWSER_CONFIG);
   await page.goto(c.base+c.detail,{waitUntil:'networkidle'});
   assert.equal(await page.locator('.smg-day-input').count(),0);assert.equal(await page.locator('#smg-save-table').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('SMG browser: Excel row preview, numeric paste, undo, Ctrl+S save, links, type-only equipment, read-only role and mobile passed.');
+  console.log('SMG browser: Excel row preview, single-click resource add after autosave, numeric paste, undo, Ctrl+S save, links, type-only equipment, read-only role and mobile passed.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});

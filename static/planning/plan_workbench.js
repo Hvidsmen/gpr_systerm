@@ -90,7 +90,17 @@
   form.querySelectorAll('[data-add-field]').forEach(wrapper=>{wrapper.hidden=!(fields[value]||[]).includes(wrapper.dataset.addField);});
   addDialog.querySelector('#plan-add-title').textContent='Добавить '+{labor:'должность',equipment:'технику',fuel:'ГСМ'}[value];
  }
- root.querySelectorAll('[data-plan-add-resource]').forEach(button=>button.addEventListener('click',()=>{if(canLeave()){resourceKind(button.dataset.planAddResource);addDialog.showModal();}}));
+ const pendingAddKey='plan-add-after-save:'+location.pathname;
+ try{const pending=sessionStorage.getItem(pendingAddKey);sessionStorage.removeItem(pendingAddKey);if(pending&&!root.querySelector('#allocation-editor .errorlist'))requestAnimationFrame(()=>{resourceKind(pending);addDialog.showModal();});}catch{}
+ root.querySelectorAll('[data-plan-add-resource]').forEach(button=>button.addEventListener('click',async()=>{
+  if(daily&&window.smgSaveUI?.flush){if(!await window.smgSaveUI.flush())return;}
+  else if(!canLeave()){
+   const editor=document.getElementById('allocation-editor');
+   if(editor?.dataset.dirty==='true'){try{sessionStorage.setItem(pendingAddKey,button.dataset.planAddResource);}catch{}editor.requestSubmit();}
+   return;
+  }
+  resourceKind(button.dataset.planAddResource);addDialog.showModal();
+ }));
  root.querySelectorAll('[data-plan-close-dialog]').forEach(button=>button.addEventListener('click',()=>button.closest('dialog').close()));
  root.querySelector('[data-plan-excel-help]').addEventListener('click',()=>root.querySelector('[data-plan-excel-dialog]').showModal());
  if(addDialog?.querySelector('.errorlist')&&addDialog.querySelector('[name=kind]').value!=='work'){resourceKind(addDialog.querySelector('[name=kind]').value||'labor');addDialog.showModal();}
