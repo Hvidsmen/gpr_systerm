@@ -10,7 +10,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from apps.accounts.models import User,Role
-from apps.works.models import ProjectWork,WorkPrice
+from apps.works.models import ComplexObject,ProjectWork,WorkPrice
 from . import test_estimate_review as fixtures,estimate_review as service
 from .models import WorkMonthAllocation,WorkTask
 from .independent_smg import create
@@ -148,6 +148,39 @@ class PriceReviewBatchTests(TestCase):
 
         self.simple.refresh_from_db()
         self.assertEqual(self.simple.unit_price,0)
+
+    def test_confirmed_uza_price_is_restored_without_a_surviving_source(self):
+        complex_object=ComplexObject.objects.create(
+            company=self.company,construction_object=self.obj,
+            section=self.simple.section,name='УЗА 26')
+        work=ProjectWork.objects.create(
+            company=self.company,section=self.simple.section,
+            complex_object=complex_object,kind='COMPOSITE',unit='точка',unit_price=0,
+            name='Расключение кабельных линий на УЗА (в том числе сборка шкафов и прокладка линий внутри КТПЛП)')
+
+        migration=import_module('apps.planning.migrations.0066_restore_confirmed_uza_price')
+        migration.restore_confirmed_price(django_apps,None)
+
+        work.refresh_from_db()
+        self.assertEqual(work.unit_price,Decimal('3269.35'))
+        self.assertTrue(work.price_history.filter(
+            price=Decimal('3269.35'),reason__contains='подтверждённой ранее цены').exists())
+
+    def test_remaining_prices_are_restored_from_estimator_change_events(self):
+        self.second.price_history.update(price=0)
+        ProjectWork.objects.filter(pk=self.second.pk).update(unit_price=0)
+        event_model=django_apps.get_model('planning','EstimateReviewEvent')
+        event_model.objects.create(
+            company=self.company,task=self.task,actor=self.estimator,action='CHANGE',
+            details={'work':self.second.pk,'price':{
+                'price':'777.25','effective_from':self.day.isoformat(),
+            }})
+
+        migration=import_module('apps.planning.migrations.0066_restore_confirmed_uza_price')
+        migration.restore_confirmed_price(django_apps,None)
+
+        self.second.refresh_from_db()
+        self.assertEqual(self.second.unit_price,Decimal('777.25'))
 
     def test_one_invalid_row_or_missing_basis_saves_nothing(self):
         before=WorkPrice.objects.count()
