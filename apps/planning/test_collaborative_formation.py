@@ -237,6 +237,8 @@ class CollaborativeFormationTests(TestCase):
         delegation_page=self.client.get(delegation_url)
         for field in ['service_TECH_HEAD','service_SBO_HEAD','service_RMM_SERVICE']:
             self.assertContains(delegation_page,f'name="{field}"')
+        self.assertNotContains(delegation_page,'name="month"')
+        self.assertNotContains(delegation_page,'resources-TOTAL_FORMS')
         self.assertContains(delegation_page,tech.full_name)
         self.assertContains(delegation_page,sbo.full_name)
         self.assertContains(delegation_page,rmm.full_name)
