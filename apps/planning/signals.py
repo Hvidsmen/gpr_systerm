@@ -1,9 +1,16 @@
 from django.core.exceptions import ValidationError
-from django.db.models.signals import m2m_changed
+from django.db.models.signals import m2m_changed,post_save
 from django.dispatch import receiver
 from .models import GlobalPlanVersion, GlobalPlanReview, GlobalPlanDecision
 from .deletion_context import version_deletion_authorized
 from core.fixture_loading import is_loading_fixture
+
+
+@receiver(post_save,sender='planning.WorkTask')
+def queue_new_task_email(sender,instance,created,raw=False,**kwargs):
+    if raw or not created or is_loading_fixture():return
+    from .task_mail import queue_task
+    queue_task(instance)
 
 
 @receiver(m2m_changed, sender=GlobalPlanVersion.source_versions.through)

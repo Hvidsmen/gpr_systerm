@@ -1389,6 +1389,24 @@ class WorkTask(BaseCompanyModel):
         return self.status in {'OPEN','IN_REVIEW'} and self.due_date and self.due_date<timezone.localdate()
 
 
+class TaskEmailNotice(BaseCompanyModel):
+    """Tracked delivery of a newly created non-approval planning task."""
+    STATUS_CHOICES=[('PENDING','Ожидает отправки'),('SENT','Отправлено'),('FAILED','Ошибка')]
+    task=models.OneToOneField(WorkTask,on_delete=models.CASCADE,related_name='email_notice')
+    intended_user=models.ForeignKey('accounts.User',null=True,blank=True,on_delete=models.SET_NULL,
+        related_name='intended_task_email_notices')
+    intended_email=models.EmailField(blank=True)
+    intended_role=models.CharField(max_length=100,blank=True)
+    status=models.CharField(max_length=10,choices=STATUS_CHOICES,default='PENDING')
+    delivered_to=models.JSONField(default=list,blank=True)
+    delivery_backend=models.CharField(max_length=12,blank=True)
+    error=models.TextField(blank=True)
+    sent_at=models.DateTimeField(null=True,blank=True)
+
+    class Meta:
+        ordering=['-created_at','-pk']
+
+
 class WorkTaskEvent(BaseCompanyModel):
     actor_name = models.CharField(max_length=350,blank=True)
     task = models.ForeignKey(WorkTask,on_delete=models.CASCADE,related_name='events')

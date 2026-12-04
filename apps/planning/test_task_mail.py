@@ -1,0 +1,69 @@
+from django.core import mail
+from django.test import TestCase,override_settings
+from django.urls import reverse
+
+from apps.accounts.approval_mail import queue_task as queue_approval
+from apps.accounts.invitation_models import CompanyMailSettings
+from apps.accounts.models import ApprovalNotice,Company,Role,User
+from .models import TaskEmailNotice,WorkTask
+
+
+@override_settings(
+    STAGING_MODE=False,
+    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    PORTAL_PUBLIC_URL='http://portal.example.org/',
+)
+class TaskEmailTests(TestCase):
+    def setUp(self):
+        self.company=Company.objects.create(name='Task email company')
+        self.admin=User.objects.create_user(username='task-email-admin',company=self.company,
+            role=Role.objects.get(code='ADMIN'),email='admin@example.org')
+        self.assignee=User.objects.create_user(username='task-email-planner',company=self.company,
+            first_name='Пётр',last_name='Планировщик',role=Role.objects.get(code='PLANNER'),
+            email='planner@example.org')
+        CompanyMailSettings.objects.create(company=self.company,host='smtp.example.org',port=25,
+            security='NONE',from_email='portal@example.org',portal_url='http://portal.example.org/')
+
+    def test_each_new_task_is_emailed_only_to_administrators(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            task=WorkTask.objects.create(company=self.company,key='mail:task:1',kind='MANUAL',
+                title='Заполнить ресурсы плана',description='Добавьте технику и должности.',
+                assigned_to=self.assignee,created_by=self.admin)
+        notice=TaskEmailNotice.objects.get(task=task)
+        self.assertEqual((notice.status,notice.delivered_to,notice.intended_user_id),
+            ('SENT',[self.admin.email],self.assignee.pk))
+        self.assertEqual(len(mail.outbox),1)
+        self.assertEqual(mail.outbox[0].to,[self.admin.email])
+        self.assertNotIn(self.assignee.email,mail.outbox[0].to)
+        self.assertIn('Планировщик Пётр',mail.outbox[0].body)
+        self.assertIn('Добавьте технику и должности.',mail.outbox[0].body)
+        self.assertIn(reverse('planning:task_detail',args=[task.pk]),mail.outbox[0].body)
+        self.client.force_login(self.admin)
+        settings_page=self.client.get(reverse('accounts:approval_settings'))
+        self.assertContains(settings_page,'Последние письма по заданиям')
+        self.assertContains(settings_page,task.title)
+        self.assertContains(settings_page,self.admin.email)
+
+        task.description='Уточнённое задание';task.save(update_fields=['description','updated_at'])
+        self.assertEqual(TaskEmailNotice.objects.filter(task=task).count(),1)
+        self.assertEqual(len(mail.outbox),1)
+
+    def test_role_task_is_mailed_and_approval_uses_approval_letter_only(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            role_task=WorkTask.objects.create(company=self.company,key='mail:role-task',kind='RESOURCES',
+                title='Подготовить раздел РММ',target_role='RMM_SERVICE',created_by=self.admin)
+        role_notice=TaskEmailNotice.objects.get(task=role_task)
+        self.assertEqual(role_notice.status,'SENT')
+        self.assertIn('Служба РММ',mail.outbox[0].body)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            approval=WorkTask.objects.create(company=self.company,key='mail:approval',kind='APPROVAL',
+                title='Согласовать ГПР',target_role='PLANNER',assigned_to=self.assignee,
+                created_by=self.admin)
+            queue_approval(approval,'GPR','PROJECT',self.assignee)
+        self.assertFalse(TaskEmailNotice.objects.filter(task=approval).exists())
+        approval_notice=ApprovalNotice.objects.get(task_id=approval.pk)
+        self.assertEqual((approval_notice.status,approval_notice.delivered_to),
+            ('SENT',[self.admin.email]))
+        self.assertEqual(len(mail.outbox),2)
+        self.assertTrue(mail.outbox[1].subject.startswith('Согласование:'))

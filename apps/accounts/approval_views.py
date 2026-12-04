@@ -245,7 +245,8 @@ def settings_view(request):
             return redirect('accounts:approval_settings')
         if request.POST.get('action')=='retry_mail':
             from .approval_mail import retry_failed
-            count=retry_failed(request.user.company)
+            from apps.planning.task_mail import retry_failed as retry_failed_tasks
+            count=retry_failed(request.user.company)+retry_failed_tasks(request.user.company)
             messages.success(request,f'Повторная отправка поставлена в очередь: {count}.')
             return redirect('accounts:approval_settings')
         if request.POST.get('action')=='delete_assignment':
@@ -333,7 +334,7 @@ def settings_view(request):
     from apps.projects.models import ConstructionObject
     from apps.personnel.models import Camp
     from apps.resources.models import BrigadeGroup
-    from apps.planning.models import PlanFormationRule,PlanLaborGroupPermission
+    from apps.planning.models import PlanFormationRule,PlanLaborGroupPermission,TaskEmailNotice
     objects=ConstructionObject.objects.filter(company=request.user.company).select_related('project').order_by('project__name','name')
     camps=Camp.objects.filter(company=request.user.company,is_active=True).order_by('name')
     labor_groups=list(BrigadeGroup.objects.filter(company=request.user.company).order_by('sort_order','name'))
@@ -344,9 +345,12 @@ def settings_view(request):
         'role__name','last_name','first_name','username'))
     formation_rules=list(PlanFormationRule.objects.filter(company=request.user.company).select_related(
         'group','construction_object','changed_by').prefetch_related('users__role'))
+    task_notices=TaskEmailNotice.objects.filter(company=request.user.company).select_related(
+        'task','intended_user')[:100]
     formation_bundles=_formation_bundles(formation_rules)
     formation_role_groups=_formation_role_groups(formation_bundles)
     return render(request,'accounts/approval_settings.html',{'processes':rows,'history':history,'notices':notices,
+        'task_notices':task_notices,
         'observers':observers,'observer_choices':observer_choices,'approval_objects':objects,'approval_camps':camps,
         'formation_groups':formation_groups,'formation_rules':formation_bundles,
         'formation_role_groups':formation_role_groups,

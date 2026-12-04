@@ -1,0 +1,15 @@
+{% if test_mode %}ТЕСТОВОЕ ПИСЬМО. {% endif %}Временная отправка администраторам.
+
+НОВОЕ ЗАДАНИЕ: {{ task.title }}
+
+Назначенный исполнитель: {{ intended_name }}{% if intended_role %} · {{ intended_role }}{% endif %}
+Вид задания: {{ task.get_kind_display }}
+Объект: {{ task.construction_object|default:'—' }}
+Срок: {{ task.due_date|date:'d.m.Y'|default:'—' }}
+Поставил: {{ task.created_by.full_name|default:'Система' }}
+
+{{ task.description|default:task.title }}
+
+Открыть задание в портале: {{ portal_url }}
+
+Письмо отправлено администратору на время проверки уведомлений. Задание остаётся назначенным указанному исполнителю.

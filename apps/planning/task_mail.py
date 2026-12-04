@@ -1,0 +1,90 @@
+"""Email outbox for newly created planning tasks."""
+from urllib.parse import urljoin
+
+from django.conf import settings
+from django.core.mail import EmailMultiAlternatives
+from django.db import transaction
+from django.template.loader import render_to_string
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.accounts import invitation_mail
+from apps.accounts.approval_mail import admin_delivery_users
+from apps.accounts.invitations import safe_mail_error
+from .models import TaskEmailNotice
+
+
+def queue_task(task):
+    """Queue one informational email for each non-approval task."""
+    if task.kind=='APPROVAL' or task.status!='OPEN':return None
+    notice,created=TaskEmailNotice.objects.get_or_create(
+        company=task.company,task=task,
+        defaults={
+            'intended_user':task.assigned_to,
+            'intended_email':task.assigned_to.email if task.assigned_to_id else '',
+            'intended_role':task.role_label if task.target_role else '',
+        },
+    )
+    if created:transaction.on_commit(lambda pk=notice.pk:send_notice(pk))
+    return notice
+
+
+def retry_failed(company):
+    ids=list(TaskEmailNotice.objects.filter(company=company,status='FAILED').values_list('pk',flat=True)[:500])
+    if not ids:return 0
+    TaskEmailNotice.objects.filter(pk__in=ids,status='FAILED').update(status='PENDING',error='')
+    transaction.on_commit(lambda:[send_notice(pk) for pk in ids])
+    return len(ids)
+
+
+def context(notice,task,recipient):
+    portal_base=invitation_mail.portal_address(settings.PORTAL_PUBLIC_URL)
+    intended=notice.intended_user
+    return {
+        'notice':notice,'task':task,'recipient':recipient,
+        'intended_name':intended.full_name if intended else notice.intended_role or 'Исполнитель не назначен',
+        'intended_role':intended.position or intended.role.name if intended and intended.role_id else notice.intended_role,
+        'portal_url':urljoin(portal_base,reverse('planning:task_detail',args=[task.pk])),
+        'test_mode':getattr(settings,'STAGING_MODE',False),
+    }
+
+
+def send_notice(pk):
+    try:
+        notice=TaskEmailNotice.objects.select_related('company','task__assigned_to__role',
+            'task__created_by','task__construction_object','intended_user__role').get(pk=pk)
+        if notice.status!='PENDING':return
+        task=notice.task
+        if task.status!='OPEN':
+            TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(
+                status='FAILED',error='Задание уже не активно.');return
+        recipients=admin_delivery_users(notice.company)
+        if not recipients:
+            TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(
+                status='FAILED',error='У активных администраторов компании не указан email.');return
+        cfg,error=invitation_mail.ready(notice.company)
+        if error:
+            TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(status='FAILED',error=error);return
+        force_smtp=getattr(settings,'APPROVAL_EMAIL_FORCE_SMTP',False)
+        conn=invitation_mail.connection(cfg,force_smtp=force_smtp);conn.open()
+        backend='SMTP' if isinstance(conn,invitation_mail.SMTPBackend) else type(conn).__module__.rsplit('.',1)[-1][:12].upper()
+        delivered=[]
+        try:
+            for recipient in recipients:
+                ctx=context(notice,task,recipient)
+                prefix='[ТЕСТ] ' if getattr(settings,'STAGING_MODE',False) else ''
+                message=EmailMultiAlternatives((prefix+'Новое задание: '+task.title)[:255],
+                    render_to_string('planning/email/task.txt',ctx),invitation_mail.sender(cfg),
+                    [recipient.email],connection=conn)
+                message.attach_alternative(render_to_string('planning/email/task.html',ctx),'text/html')
+                if message.send()!=1:raise RuntimeError('Почтовый сервер не принял письмо.')
+                delivered.append(recipient.email)
+        finally:
+            try:conn.close()
+            except Exception:pass
+        TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(status='SENT',
+            delivered_to=delivered,delivery_backend=backend,sent_at=timezone.now(),error='')
+    except Exception as exc:
+        TaskEmailNotice.objects.filter(pk=pk).update(status='FAILED',
+            delivery_backend='SMTP' if getattr(settings,'APPROVAL_EMAIL_FORCE_SMTP',False) else '',
+            error=safe_mail_error(exc))

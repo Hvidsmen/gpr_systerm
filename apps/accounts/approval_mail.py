@@ -18,12 +18,16 @@ TOKEN_SALT='portal.approval.email.v1'
 TOKEN_MAX_AGE=7*24*60*60
 
 
-def delivery_users(notice):
-    # Temporary rollout rule: approval mail is delivered only to company
-    # administrators in every environment. The intended approver remains in
-    # the workflow and is shown in the message.
-    return list(User.objects.filter(company=notice.company,is_active=True,archived_at__isnull=True).filter(
+def admin_delivery_users(company):
+    # Temporary rollout rule: workflow mail is delivered to company
+    # administrators. Intended executors and approvers remain unchanged and
+    # are shown in their messages.
+    return list(User.objects.filter(company=company,is_active=True,archived_at__isnull=True).filter(
         Q(role__code='ADMIN')|Q(is_superuser=True)).exclude(email='').order_by('pk'))
+
+
+def delivery_users(notice):
+    return admin_delivery_users(notice.company)
 
 
 def observer_users(notice,action_recipients):
