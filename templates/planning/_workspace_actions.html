@@ -7,6 +7,7 @@
 {% if table_editable and not gpr_period_grid %}<button class="btn btn-primary btn-sm" type="submit" form="allocation-editor" name="action" value="save">Сохранить</button>{% endif %}
 {% if can_delegate_services %}<form method="post" action="{% url 'planning:preparation_gpr' version.pk %}">{% csrf_token %}<button class="btn btn-outline-primary btn-sm" name="action" value="delegate_services">{% if profile_services_dispatched %}Повторно передать службам{% else %}Передать профильным службам{% endif %}</button></form>{% endif %}
 {% if can_complete_service %}<form method="post" action="{% url 'planning:preparation_gpr' version.pk %}">{% csrf_token %}<button class="btn btn-success btn-sm" name="action" value="service_ready">Мой раздел заполнен</button></form>{% endif %}
+{% if can_return_to_planner %}<button class="btn btn-outline-danger btn-sm" type="button" popovertarget="gpr-return-planner">Вернуть планировщику</button>{% endif %}
 {% if can_confirm_resources and resource_preparation and profile_services_current %}<form method="post" data-gpr-ready-form {% if resources_ready %}hidden{% endif %} action="{% url 'planning:preparation_gpr' version.pk %}">{% csrf_token %}<button class="btn btn-outline-primary btn-sm" name="action" value="ready">Ресурсная часть готова</button></form>{% endif %}
 {% if plan_can_launch_approval %}{% include 'planning/_approval_route_preview.html' %}<form method="post" data-gpr-submit-form action="{% url 'planning:global_action' version.pk 'submit' %}">{% csrf_token %}<button class="btn btn-outline-primary btn-sm" {% if not approval_route_ready %}disabled title="Назначьте всех согласующих"{% elif not catalogue_ready %}disabled title="Дождитесь проверки новых должностей и техники"{% elif not estimator_approved %}disabled title="Ожидается проверка сметчиком"{% endif %}>Запустить согласование</button></form>{% endif %}{% if plan_can_add_work %}<button type="button" class="btn btn-outline-primary btn-sm" data-open-handoff>{% if resource_preparation %}Обновить участников формирования{% else %}Передать участникам формирования{% endif %}</button>{% endif %}
 <a class="btn btn-outline-primary btn-sm" href="{% url 'planning:work_resources_graph_gpr' version.pk %}{% if not gpr_period_grid %}?month={{ selected_month|date:'Y-m' }}{% endif %}">Связи работ и ресурсов</a>
@@ -15,6 +16,8 @@
 </nav>
 {% include 'planning/_gpr_path.html' %}
 </header>
+{% if preparation_returned %}<div class="alert alert-warning"><strong>Возвращено планировщику.</strong> {{ preparation_return_comment }}</div>{% endif %}
+{% if can_return_to_planner %}<div id="gpr-return-planner" class="plan-more-menu" popover><form method="post" action="{% url 'planning:preparation_gpr' version.pk %}">{% csrf_token %}<input type="hidden" name="action" value="return_to_planner"><label class="form-label">Причина возврата<textarea class="form-control mt-1" name="comment" required maxlength="4000" rows="4"></textarea></label><button class="btn btn-danger btn-sm" type="submit">Вернуть планировщику</button></form></div>{% endif %}
 <div id="gpr-more-actions" class="plan-more-menu" popover data-plan-more-menu>
 
 

@@ -1564,6 +1564,12 @@ class PlanPreparation(BaseCompanyModel):
         related_name='dispatched_plan_resource_services',
     )
     services_fingerprint = models.CharField(max_length=64, blank=True)
+    returned_to_planner_at = models.DateTimeField(null=True, blank=True)
+    returned_to_planner_by = models.ForeignKey(
+        'accounts.User', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='returned_plan_preparations',
+    )
+    return_comment = models.TextField(blank=True)
 
     class Meta:
         constraints = [models.CheckConstraint(condition=(models.Q(version__isnull=False,schedule__isnull=True)|models.Q(version__isnull=True,schedule__isnull=False)),name='preparation_exactly_one_plan')]

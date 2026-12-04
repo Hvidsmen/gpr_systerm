@@ -101,6 +101,11 @@ class PreparationView(View):
                     messages.success(request,'Ваш раздел ресурсов подтверждён.')
                     if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
                     return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
+                elif action=='return_to_planner':
+                    preparation.return_to_planner(request.user,owner,request.POST.get('comment'))
+                    messages.warning(request,'План возвращён планировщику. Ему создано задание.')
+                    if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
+                    return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk]) if self.kind=='gpr' else request.path)
                 elif action=='ready':
                     preparation.ready(request.user,owner)
                     if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)

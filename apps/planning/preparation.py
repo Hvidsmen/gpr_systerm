@@ -27,7 +27,7 @@ def resource_editor_allowed(user, owner, preparation=None):
     role=role_code(user)
     if role=='ADMIN':return True
     if role not in {'MANAGER','SITE_CHIEF'} or not preparation:return False
-    return preparation.manager_id==user.pk
+    return preparation.manager_id==user.pk and not preparation.returned_to_planner_at
 
 
 def project_approver_allowed(user,owner):
@@ -63,6 +63,13 @@ def service_tasks(owner,preparation=None,all_rounds=False):
     if not all_rounds:prefix+=f'{preparation.services_round}:'
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
     return WorkTask.objects.filter(key__startswith=prefix,company=owner.company,**key)
+
+
+def return_tasks(owner,preparation=None):
+    preparation=preparation or record(owner)
+    if not preparation:return WorkTask.objects.none()
+    key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
+    return WorkTask.objects.filter(key__startswith=f'prepare-return:{preparation.pk}:',company=owner.company,**key)
 
 
 def services_ready(owner,preparation=None):
@@ -142,13 +149,15 @@ def handoff(user,owner,manager,estimator):
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Передать можно только черновик плана.')
     if manager.company_id!=owner.company_id or not manager.is_active or role_code(manager) not in {'MANAGER','SITE_CHIEF'}:raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
-    preparation,_=PlanPreparation.objects.update_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None,'services_round':0,'services_dispatched_at':None,'services_dispatched_by':None,'services_fingerprint':''})
+    preparation,_=PlanPreparation.objects.update_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None,'services_round':0,'services_dispatched_at':None,'services_dispatched_by':None,'services_fingerprint':'','returned_to_planner_at':None,'returned_to_planner_by':None,'return_comment':''})
     # The former additional-participants field is no longer part of the
     # workflow. Clear legacy assignments so they cannot keep hidden access.
     preparation.resource_editors.clear()
     from .task_services import state
     for profile_task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
         state(profile_task,'SUPERSEDED',user,'Состав участников формирования обновлён.')
+    for returned_task in return_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']):
+        state(returned_task,'SUPERSEDED',user,'План повторно передан руководителю.')
     task=estimate_review.assign(user,owner,estimator)
     from .task_services import ensure
     candidates=resource_tasks(owner,preparation).select_for_update()
@@ -162,6 +171,37 @@ def handoff(user,owner,manager,estimator):
     event(worktask,user,'Передано на формирование',f'Ресурсная часть: {manager.full_name}. Работы параллельно переданы сметчику.')
     if worktask.status!='OPEN':state(worktask,'OPEN',user,'Работы переданы на подготовку ресурсов.')
     return preparation
+
+
+@transaction.atomic
+def return_to_planner(user,owner,comment):
+    comment=(comment or '').strip()
+    if not comment:raise ValidationError('Укажите причину возврата планировщику.')
+    if len(comment)>4000:raise ValidationError('Причина возврата слишком длинная.')
+    if owner.company_id!=user.company_id:raise PermissionDenied
+    owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
+    preparation=require_resource_editor(user,owner)
+    preparation=PlanPreparation.objects.select_for_update().get(pk=preparation.pk)
+    from .task_services import ensure,state,event
+    for task in service_tasks(owner,preparation,all_rounds=True).filter(status__in=['OPEN','IN_REVIEW']):
+        state(task,'SUPERSEDED',user,'План возвращён планировщику.')
+    preparation.returned_to_planner_at=timezone.now()
+    preparation.returned_to_planner_by=user
+    preparation.return_comment=comment
+    preparation.services_round=0;preparation.services_dispatched_at=None
+    preparation.services_dispatched_by=None;preparation.services_fingerprint=''
+    preparation.resources_ready_at=None;preparation.resources_ready_by=None
+    preparation.resources_fingerprint=''
+    preparation.save(update_fields=['returned_to_planner_at','returned_to_planner_by','return_comment','services_round','services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
+    manager_task=resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
+    if manager_task:
+        event(manager_task,user,'Возвращено планировщику',comment)
+        state(manager_task,'IN_REVIEW',user,comment)
+    key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
+    task=ensure(owner.company,f'prepare-return:{preparation.pk}:{uuid4()}',kind='REMARK',
+        title='Исправить план по замечаниям руководителя',description=comment,
+        assigned_to=preparation.handed_by,created_by=user,construction_object_id=owner.construction_object_id,parent=manager_task,**key)
+    return task
 
 
 @transaction.atomic
@@ -288,14 +328,16 @@ def service_context(user,owner,preparation=None):
     dispatched=bool(preparation and preparation.services_round)
     complete=services_ready(owner,preparation)
     current=services_current(owner,preparation)
-    manager=bool(preparation and resource_editor_allowed(user,owner,preparation)
+    manager=bool(preparation and not preparation.returned_to_planner_at and resource_editor_allowed(user,owner,preparation)
         and owner.status in {'DRAFT','REJECTED'})
     active=any(row['task'] and row['task'].status in {'OPEN','IN_REVIEW'} for row in rows)
     return {'profile_service_rows':rows,'profile_services_required':bool(roles),
         'profile_services_dispatched':dispatched,'profile_services_ready':complete,
         'profile_services_current':current,
         'can_delegate_services':manager and bool(roles) and (not dispatched or complete and not current) and not active,
-        'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_editor_allowed(user,owner,preparation)}
+        'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_editor_allowed(user,owner,preparation),
+        'can_return_to_planner':manager,'preparation_returned':bool(preparation and preparation.returned_to_planner_at),
+        'preparation_return_comment':preparation.return_comment if preparation else ''}
 
 
 def require_resource_input(user,owner):
