@@ -7,7 +7,7 @@ from django.test import TestCase,override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.planning.models import PlanFormationRule,WorkTask
+from apps.planning.models import GlobalPlanVersion,PlanFormationRule,WorkTask
 from apps.personnel.models import Camp
 from apps.projects.models import ConstructionObject,Project
 from .approval_assignments import add,assignee,assignees,authorized,disable,replace
@@ -348,22 +348,31 @@ class ApprovalAssignmentTests(TestCase):
 
     @override_settings(STAGING_MODE=False,EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
         PORTAL_PUBLIC_URL='http://main.portal.example.org/')
-    def test_notice_goes_only_to_administrators_in_main_and_has_actions_first(self):
+    def test_plan_notice_goes_only_to_administrators_and_links_to_plan_without_actions(self):
         CompanyMailSettings.objects.create(company=self.company,host='smtp.example.org',port=25,security='NONE',
             from_email='portal@example.org',portal_url='http://portal.example.org/')
+        version=GlobalPlanVersion.objects.create(company=self.company,construction_object=self.parent,
+            start_date=timezone.localdate(),end_date=timezone.localdate()+timedelta(days=30),version_number=1,
+            title='ГПР для письма',created_by=self.admin)
         task=WorkTask.objects.create(company=self.company,key='approval:test:HR',kind='APPROVAL',title='Согласовать ГПР: должности',
-            description='Должность: Электромонтёр\nКоличество: 5',target_role='HR_HEAD',assigned_to=self.first,created_by=self.admin)
+            description='Должность: Электромонтёр\nКоличество: 5',target_role='HR_HEAD',assigned_to=self.first,
+            created_by=self.admin,construction_object=self.parent,version=version)
         notice=ApprovalNotice.objects.create(company=self.company,process='GPR',stage_code='HR',task_id=task.pk,
             intended_user=self.first,intended_email=self.first.email)
         send_notice(notice.pk);notice.refresh_from_db()
         self.assertEqual(notice.status,'SENT');self.assertEqual(notice.delivered_to,[self.admin.email])
         self.assertEqual(mail.outbox[0].to,[self.admin.email]);self.assertNotIn(self.first.email,mail.outbox[0].to)
         html=mail.outbox[0].alternatives[0].content
-        self.assertLess(html.index('Согласовать всех</a>'),html.index('Что согласовывается'))
         self.assertNotIn('<form',html);self.assertNotIn('<textarea',html);self.assertNotIn('<button',html)
-        self.assertIn('Открыть согласование в портале',html);self.assertIn('Назначенный согласующий',html)
-        self.assertIn('http://main.portal.example.org/planning/tasks/',html)
-        self.assertNotIn('http://portal.example.org/planning/tasks/',html)
+        self.assertIn('Открыть план',html);self.assertIn('Назначенный согласующий',html)
+        self.assertIn('http://main.portal.example.org'+reverse('planning:global_detail',args=[version.pk]),html)
+        self.assertNotIn('http://portal.example.org/',html)
+        for content in [html,mail.outbox[0].body]:
+            self.assertNotIn('Согласовать всех',content)
+            self.assertNotIn('Не согласовать',content)
+            self.assertNotIn('Что согласовывается',content)
+            self.assertNotIn('/accounts/approval/action/',content)
+            self.assertNotIn('Электромонтёр',content)
 
     @override_settings(STAGING_MODE=False,EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
     def test_observer_receives_information_without_decision_actions(self):

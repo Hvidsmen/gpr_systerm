@@ -1,6 +1,10 @@
 {% if admin_delivery %}{% if test_mode %}ТЕСТОВОЕ ПИСЬМО. {% endif %}Временная отправка администраторам. Назначенный согласующий: {{ notice.intended_user.full_name }}.
 
-{% endif %}{% if portal_review_only %}ТРЕБУЕТСЯ ПРОВЕРКА В ПОРТАЛЕ: {{ task.title }}
+{% endif %}{% if plan_link_only %}ТРЕБУЕТСЯ РЕШЕНИЕ ПО ПЛАНУ: {{ task.title }}
+
+Откройте план в портале, проверьте свой раздел и примите решение там:
+{{ plan_url }}
+{% elif portal_review_only %}ТРЕБУЕТСЯ ПРОВЕРКА В ПОРТАЛЕ: {{ task.title }}
 
 Специалисту перевахты необходимо проверить и при необходимости заполнить данные поездки.
 Согласование из письма на этом этапе отключено.
@@ -19,7 +23,7 @@
 Срок: {{ task.due_date|date:'d.m.Y'|default:'—' }}
 Отправил: {{ task.created_by.full_name|default:'—' }}
 
-Что согласовывается:
+{% if not plan_link_only %}Что согласовывается:
 {% if movement_rows %}{% for row in movement_rows %}• {{ row.employee }} · {{ row.position }}
   {{ row.kind }} · {{ row.reason }} · {{ row.route }} · {{ row.date|date:'d.m.Y' }}
   Решение: {{ row.decision }}
@@ -33,6 +37,6 @@
 {% endfor %}{% if items %}
 Работы:
 {% for item in items %}• {{ item }}
-{% endfor %}{% endif %}
+{% endfor %}{% endif %}{% endif %}
 
-Решение относится только к указанной версии и этапу. После изменения документа или замены согласующего ссылка перестанет действовать.
+{% if plan_link_only %}Решение по плану принимается только в портале.{% else %}Решение относится только к указанной версии и этапу. После изменения документа или замены согласующего ссылка перестанет действовать.{% endif %}

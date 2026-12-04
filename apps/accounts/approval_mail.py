@@ -102,6 +102,7 @@ def movement_rows(task,notice=None):
 
 
 def context(notice,task,recipient,cfg):
+    plan_link_only=notice.process in {'GPR','SMG'}
     signed=token(notice,recipient)
     # Approval links belong to the environment that actually produced the
     # message.  Company SMTP settings can be copied from production into the
@@ -110,6 +111,12 @@ def context(notice,task,recipient,cfg):
     portal_base=invitation_mail.portal_address(settings.PORTAL_PUBLIC_URL)
     action=urljoin(portal_base,reverse('accounts:approval_email_action',args=[signed]))
     portal=urljoin(portal_base,reverse('planning:task_detail',args=[task.pk]))
+    if task.schedule_id:
+        plan=urljoin(portal_base,reverse('planning:daily_schedule_detail',args=[task.schedule_id]))
+    elif task.version_id:
+        route='planning:workspace_edit' if task.version.workspace_id else 'planning:global_detail'
+        plan=urljoin(portal_base,reverse(route,args=[task.version_id]))
+    else:plan=portal
     process=dict(ApprovalNotice._meta.get_field('process').choices)[notice.process]
     from .approval_assignments import PROCESS_STAGES
     stage_label=PROCESS_STAGES.get(notice.process,('',{}))[1].get(notice.stage_code,(notice.stage_code,''))[0]
@@ -144,7 +151,7 @@ def context(notice,task,recipient,cfg):
         'details':details,'items':items,'movement_rows':movement,
         'action_url':action,
         'approve_url':action+'?decision=approve','reject_url':action+'?decision=reject',
-        'portal_url':portal,'portal_review_only':portal_review_only,
+        'portal_url':portal,'plan_url':plan,'plan_link_only':plan_link_only,'portal_review_only':portal_review_only,
         'test_mode':getattr(settings,'STAGING_MODE',False),'admin_delivery':True}
 
 
