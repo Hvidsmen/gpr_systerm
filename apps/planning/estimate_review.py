@@ -203,7 +203,7 @@ def event(task,user,action,details):
     EstimateReviewEvent.objects.create(company=user.company,task=task,actor=user,action=action,details=details)
 
 
-def lock_task(user,task,*,editing=False):
+def lock_task(user,task,*,editing=False,price_only=False):
     require_roles(user,{'ESTIMATOR','ADMIN'})
     task=EstimateReviewTask.objects.select_for_update().select_related('version','schedule__source').defer('version__snapshot','schedule__source__snapshot').get(pk=task.pk,company=user.company)
     if role_code(user)!='ADMIN' and task.assigned_to_id!=user.pk:raise PermissionDenied('Задание назначено другому сметчику.')
@@ -212,7 +212,7 @@ def lock_task(user,task,*,editing=False):
     obj=target(task)
     if isinstance(obj,DailySchedule):DailySchedule.objects.select_for_update().get(pk=obj.pk)
     else:GlobalPlanVersion.objects.select_for_update().only('pk').get(pk=obj.pk)
-    if editing and obj.status=='SUBMITTED':
+    if editing and obj.status=='SUBMITTED' and not price_only:
         return_to_draft(task,user,'Сметчик внес исправления; требуется повторное согласование обновленного плана.')
     return task
 
@@ -257,7 +257,8 @@ def change(user,task,work_id,*,name=None,price=None,effective_from=None,reason='
     if role_code(user)=='ESTIMATOR':
         if name is not None or item_data is not None:raise PermissionDenied('Сметчик изменяет только цену. Название и состав доступны только для просмотра.')
         if price is None:raise ValidationError('Укажите новую цену.')
-    task=lock_task(user,task,editing=True);work=scoped_work(task,work_id)
+    price_only=price is not None and name is None and item_data is None
+    task=lock_task(user,task,editing=True,price_only=price_only);work=scoped_work(task,work_id)
     changes={}
     if name is not None and name.strip()!=work.name:
         changes['name']=[work.name,name.strip()];work.name=name.strip();work.full_clean();work.save()
@@ -273,7 +274,8 @@ def change(user,task,work_id,*,name=None,price=None,effective_from=None,reason='
         for field,value in item_data.items():setattr(item,field,value)
         item.full_clean();item.save();changes['item']={'id':item.pk,'name':item.name}
     obj=target(task)
-    if isinstance(obj,GlobalPlanVersion):obj.snapshot={};obj.save(update_fields=['snapshot'])
+    if isinstance(obj,GlobalPlanVersion) and not (obj.status=='SUBMITTED' and price_only):
+        obj.snapshot={};obj.save(update_fields=['snapshot'])
     task.decisions.pop(str(work.pk),None);task.save(update_fields=['decisions','updated_at'])
     event(task,user,'CHANGE',{'work':work.pk,**changes})
     return task
@@ -465,6 +467,34 @@ def reprice_schedule(schedule):
         entry.save(update_fields=['metadata','rows'])
 
 
+def refresh_submitted_prices(obj):
+    """Install the estimator's final prices without reopening resource decisions."""
+    if obj.status!='SUBMITTED':return
+    if isinstance(obj,DailySchedule):
+        from .daily_schedule_approval import current
+        from .models import DailyScheduleReview
+        review=current(obj)
+        if not review:return
+        snapshot=list(obj.entries.values('id','key','kind','label','metadata','original','rows','revision'))
+        fingerprint=signature(obj)
+        DailyScheduleReview.objects.filter(pk=review.pk).update(snapshot=snapshot,fingerprint=fingerprint)
+        review.snapshot=snapshot;review.fingerprint=fingerprint
+        return
+    from .approval_workflow import current_review
+    from .global_services import build_snapshot
+    from .models import GlobalPlanReview
+    review=current_review(obj)
+    if not review:return
+    snapshot=build_snapshot(obj,validate_inputs=False)
+    # Price finalization is the only allowed submitted-plan refresh. Work,
+    # volume and resource editors remain locked by the model/workflow.
+    GlobalPlanVersion.objects.filter(pk=obj.pk).update(snapshot=snapshot,updated_at=timezone.now())
+    obj.snapshot=snapshot
+    fingerprint=signature(obj)
+    GlobalPlanReview.objects.filter(pk=review.pk).update(snapshot=snapshot,input_fingerprint=fingerprint)
+    review.snapshot=snapshot;review.input_fingerprint=fingerprint
+
+
 @transaction.atomic
 def finish(user,task,approve,comment=''):
     task=lock_task(user,task);obj=target(task)
@@ -472,17 +502,13 @@ def finish(user,task,approve,comment=''):
     if approve:
         from .task_services import require_no_remarks
         require_no_remarks(task)
-        if isinstance(obj,GlobalPlanVersion) and obj.status=='SUBMITTED':
-            from .approval_workflow import current_review
-            review=current_review(obj)
-            if review.input_fingerprint and review.input_fingerprint!=signature(obj) and review.input_fingerprint!=signature(obj,legacy=True):
-                raise ValidationError('Справочник или план изменился после отправки. Верните план на доработку и отправьте обновленный расчет на повторное согласование.')
         for work in works:
             d=task.decisions.get(str(work.pk),{})
             if not d.get('approved') or d.get('signature')!=decision_signature(work,obj):raise ValidationError(f'Подтвердите цену работы: {work.name}.')
         if isinstance(obj,DailySchedule):
             reprice_schedule(obj)
             for work in works:task.decisions[str(work.pk)]['signature']=decision_signature(work,obj)
+        refresh_submitted_prices(obj)
         task.status='APPROVED';task.fingerprint='works-v1:'+signature(obj,works_only=True);task.approved_at=timezone.now()
         if not isinstance(obj,DailySchedule) and obj.status=='SUBMITTED':
             from .approval_workflow import current_review

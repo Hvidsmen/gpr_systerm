@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 from django.core.exceptions import ValidationError,PermissionDenied
@@ -7,7 +8,7 @@ from apps.accounts.models import Role,User
 from . import test_workspace as fixtures
 from . import estimate_review as service
 from .global_services import GlobalPlanService
-from .approval_test_helpers import departments
+from core.plan_approval import DEPARTMENTS
 from .models import GlobalPlanDecision
 
 
@@ -37,23 +38,36 @@ class EstimateReviewTests(TestCase):
 
     def test_parallel_approval_and_final_gate(self):
         self.prepare()
-        with self.assertRaises(ValidationError):GlobalPlanService.transition(self.version,self.manager,'submit')
-        with self.assertRaises(ValidationError):departments(self.version,self.approvers)
+        self.version=GlobalPlanService.transition(self.version,self.planner,'submit')
+        self.version=GlobalPlanService.transition(
+            self.version,self.approvers['PRODUCTION_HEAD'],'approve_production')
+        review=self.version.review_rounds.get()
+        self.assertTrue(review.decisions.filter(section='PRODUCTION',action='APPROVE').exists())
         with self.assertRaises(ValidationError):GlobalPlanService.transition(self.version,self.approvers['CEO'],'approve')
         self.checked()
-        self.version=GlobalPlanService.transition(self.version,self.manager,'submit')
-        self.version=departments(self.version,self.approvers)
+        for section,_label,role,action in DEPARTMENTS:
+            if section!='PRODUCTION':self.version=GlobalPlanService.transition(self.version,self.approvers[role],action)
         self.assertTrue(GlobalPlanDecision.objects.filter(review__version=self.version,section='ESTIMATE',action='APPROVE').exists())
         approved=GlobalPlanService.transition(self.version,self.approvers['CEO'],'approve')
         self.assertEqual(approved.status,'APPROVED')
 
-    def test_price_and_name_changes_return_submitted_plan_without_mutating_frozen_review(self):
-        self.prepare();self.checked();self.version=GlobalPlanService.transition(self.version,self.manager,'submit')
-        self.task=service.assign(self.planner,self.version,self.estimator)
-        frozen=self.version.review_rounds.get().snapshot
-        service.change(self.estimator,self.task,self.simple.pk,price=Decimal('12.50'),effective_from=date(2027,1,1),reason='Проверка сметы')
-        self.version.refresh_from_db();self.assertEqual(self.version.status,'REJECTED')
-        self.assertEqual(self.version.review_rounds.get().snapshot,frozen)
+    def test_late_price_check_refreshes_submitted_snapshot_and_keeps_service_decisions(self):
+        self.prepare();self.version=GlobalPlanService.transition(self.version,self.planner,'submit')
+        self.version=GlobalPlanService.transition(
+            self.version,self.approvers['PRODUCTION_HEAD'],'approve_production')
+        review=self.version.review_rounds.get();frozen=review.snapshot
+        with patch('django.utils.timezone.localdate',return_value=date(2026,1,1)):
+            service.change(self.estimator,self.task,self.simple.pk,price=Decimal('12.50'),effective_from=date(2026,1,1),reason='Проверка сметы')
+        for wid in service.work_ids(self.version):service.review_work(self.estimator,self.task,wid,True)
+        service.finish(self.estimator,self.task,True)
+        self.version.refresh_from_db();review.refresh_from_db()
+        self.assertEqual(self.version.status,'SUBMITTED')
+        self.assertNotEqual(review.snapshot,frozen)
+        self.assertEqual(review.snapshot,self.version.snapshot)
+        spec=next(row for row in review.snapshot['works'] if row['id']==self.simple.pk)
+        self.assertTrue(any(Decimal(row['price'])==Decimal('12.50') for row in spec['revenue_prices']))
+        self.assertTrue(review.decisions.filter(section='PRODUCTION',action='APPROVE').exists())
+        self.assertTrue(review.decisions.filter(section='ESTIMATE',action='APPROVE').exists())
         self.assertEqual(self.simple.price_history.order_by('-pk').first().price,Decimal('12.50'))
         self.assertEqual(self.task.events.filter(action='CHANGE').count(),1)
 

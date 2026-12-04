@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal
+from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 from django.core.exceptions import ValidationError,PermissionDenied
@@ -6,6 +9,7 @@ from .approval_test_helpers import estimator_check
 from .daily_schedule_approval import transition,requires_approval
 from .task_services import sync_company
 from .models import WorkTask,DailyScheduleReview
+from core.plan_approval import DEPARTMENTS
 
 
 class SmgHandoffTests(TestCase):
@@ -35,6 +39,44 @@ class SmgHandoffTests(TestCase):
         for role,action in [('MANAGER','approve_project'),('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'),('CEO','approve')]:self.schedule=transition(self.approvers[role],self.schedule,action)
         self.assertEqual(daily.activate(self.schedule.preparation.manager,self.schedule).status,'APPLIED')
 
+    def test_services_can_approve_before_late_estimator_prices_and_ceo_waits(self):
+        self.prepare()
+        daily.save_entry(self.planner,self.entry,self.values(self.entry,120),0)
+        from apps.accounts.models import User,Role
+        from . import preparation,estimate_review
+        estimator=User.objects.create_user(
+            username='late-smg-estimator',company=self.company,role=Role.objects.get(code='ESTIMATOR'))
+        preparation.handoff(self.planner,self.schedule,self.manager,estimator)
+        preparation.ready(self.manager,self.schedule)
+        task=self.schedule.estimate_reviews.get()
+        self.schedule=transition(self.planner,self.schedule,'submit')
+        review=self.schedule.approval_reviews.get();frozen=review.snapshot
+        for _section,_label,role,action in DEPARTMENTS:
+            self.schedule=transition(self.approvers[role],self.schedule,action)
+        self.assertFalse(WorkTask.objects.filter(
+            schedule_review=review,target_role='CEO',status='OPEN').exists())
+        with self.assertRaises(ValidationError):
+            transition(self.approvers['CEO'],self.schedule,'approve')
+
+        with patch('django.utils.timezone.localdate',return_value=date(2026,1,1)):
+            estimate_review.change(
+                estimator,task,self.simple.pk,price=Decimal('12.50'),
+                effective_from=date(2026,1,1),reason='Финальная цена СМГ')
+        for work_id in estimate_review.work_ids(self.schedule):
+            estimate_review.review_work(estimator,task,work_id,True)
+        estimate_review.finish(estimator,task,True)
+
+        self.schedule.refresh_from_db();review.refresh_from_db()
+        self.assertEqual(self.schedule.status,'SUBMITTED')
+        self.assertNotEqual(review.snapshot,frozen)
+        self.assertEqual(review.decisions.filter(action='APPROVE').count(),len(DEPARTMENTS))
+        work=next(row['metadata'] for row in review.snapshot if row['kind']=='work')
+        self.assertTrue(any(Decimal(row['price'])==Decimal('12.50') for row in work['revenue_prices']))
+        self.assertTrue(WorkTask.objects.filter(
+            schedule_review=review,target_role='CEO',status='OPEN').exists())
+        self.schedule=transition(self.approvers['CEO'],self.schedule,'approve')
+        self.assertEqual(self.schedule.status,'APPROVED')
+
     def test_deviation_requires_six_parallel_stages_then_ceo_then_application(self):
         self.checked(120)
         with self.assertRaises(PermissionDenied):daily.activate(self.planner,self.schedule)
@@ -60,7 +102,7 @@ class SmgHandoffTests(TestCase):
         self.schedule.refresh_from_db();self.assertEqual(self.schedule.status,'APPLIED')
         self.source.refresh_from_db();self.assertEqual(self.source.snapshot,self.original)
 
-    def test_existing_checked_schedule_backfills_one_task_and_rejects_stale_check(self):
+    def test_existing_checked_schedule_keeps_planner_task_when_estimate_becomes_stale(self):
         self.checked()
         WorkTask.objects.filter(kind='SUBMISSION').delete()
         sync_company(self.company);sync_company(self.company)
@@ -68,8 +110,10 @@ class SmgHandoffTests(TestCase):
         self.entry.refresh_from_db()
         daily.save_entry(self.planner,self.entry,self.values(self.entry,125),self.entry.revision)
         sync_company(self.company)
-        task.refresh_from_db();self.assertEqual(task.status,'SUPERSEDED')
-        with self.assertRaises(ValidationError):transition(self.planner,self.schedule,'submit')
+        task.refresh_from_db();self.assertEqual(task.status,'OPEN')
+        from . import preparation
+        preparation.ready(self.schedule.preparation.manager,self.schedule)
+        self.assertEqual(transition(self.planner,self.schedule,'submit').status,'SUBMITTED')
 
     def test_pre_scope_estimator_check_is_preserved_for_backfill(self):
         from apps.works.models import ProjectWork
@@ -94,7 +138,7 @@ class SmgHandoffTests(TestCase):
         sync_company(self.company)
         self.assertEqual(WorkTask.objects.get(kind='SUBMISSION').assigned_to_id,self.planner.pk)
 
-    def test_rejection_preserves_round_and_requires_new_estimator_check(self):
+    def test_rejection_preserves_round_and_allows_parallel_estimator_recheck(self):
         self.checked(120)
         self.schedule=transition(self.planner,self.schedule,'submit')
         review=self.schedule.approval_reviews.get();frozen=review.snapshot
@@ -102,9 +146,16 @@ class SmgHandoffTests(TestCase):
         self.assertEqual(self.schedule.status,'DRAFT')
         self.assertFalse(WorkTask.objects.filter(schedule=self.schedule,kind='APPROVAL',status='OPEN').exists())
         review.refresh_from_db();self.assertEqual(review.snapshot,frozen)
-        with self.assertRaises(ValidationError):transition(self.planner,self.schedule,'submit')
-        estimator_check(self.schedule,self.planner)
-        self.assertEqual(WorkTask.objects.filter(schedule=self.schedule,kind='SUBMISSION',status='OPEN').count(),1)
+        from . import estimate_review
+        estimator=self.schedule.estimate_reviews.order_by('-pk').first().assigned_to
+        estimate_task=estimate_review.assign(self.planner,self.schedule,estimator)
+        self.schedule=transition(self.planner,self.schedule,'submit')
+        self.assertEqual(self.schedule.status,'SUBMITTED')
+        self.assertFalse(estimate_review.check_valid(self.schedule,estimate_task))
+        for work_id in estimate_review.work_ids(self.schedule):
+            estimate_review.review_work(estimator,estimate_task,work_id,True)
+        estimate_task=estimate_review.finish(estimator,estimate_task,True)
+        self.assertTrue(estimate_review.check_valid(self.schedule,estimate_task))
 
     def test_admin_can_handoff_and_confirm_resources_in_the_main_header(self):
         from apps.accounts.models import User,Role

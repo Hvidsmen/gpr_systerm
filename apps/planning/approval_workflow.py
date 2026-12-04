@@ -58,9 +58,10 @@ def transition(version, user, action, comment=''):
         require_submission(user,version)
         from apps.accounts.approval_assignments import require_complete_route
         require_complete_route(version.company,'GPR',construction_object=version.construction_object)
-        from .estimate_review import require_approved, signature
+        from .estimate_review import check_valid, signature
         submitted_fingerprint = signature(version)
-        estimator_review = require_approved(version)
+        estimator_review = version.estimate_reviews.order_by('-pk').first()
+        if not check_valid(version,estimator_review):estimator_review=None
         from .global_services import build_snapshot
         version.snapshot = build_snapshot(version)
         version.approval_round += 1
@@ -81,8 +82,6 @@ def transition(version, user, action, comment=''):
     elif action in {s[3] for s in SECTIONS}:
         if version.status != 'SUBMITTED':
             raise ValidationError('Согласовать раздел можно только у отправленного плана.')
-        if 'ESTIMATE' not in approved_sections(review):
-            raise ValidationError('Сначала требуется подтверждение проверки сметчика.')
         if section in approved_sections(review):
             raise ValidationError('Раздел уже согласован в этом раунде.')
     elif action == 'approve':
@@ -95,7 +94,6 @@ def transition(version, user, action, comment=''):
         version.approved_at = timezone.now()
     elif action == 'reject':
         permitted = version.status == 'SUBMITTED' and (role != 'CEO' or ready(review))
-        if role in DEPARTMENT_ROLES and 'ESTIMATE' not in approved_sections(review):permitted=False
         permitted |= version.status == 'APPROVED' and role in {'CEO', 'ADMIN'}
         if not permitted:
             raise ValidationError('На этом этапе возврат на доработку недоступен.')
@@ -146,13 +144,13 @@ def panel(version, user):
             from .preparation import project_approver_allowed
             allowed=allowed or project_approver_allowed(user,version)
         sections.append({'label': label, 'decision': decision, 'approved': section in approved and version.status not in ['DRAFT', 'REJECTED'],
-                         'action': action, 'can_approve': submitted and 'ESTIMATE' in approved_sections(review) and allowed and not decision})
+                         'action': action, 'can_approve': submitted and allowed and not decision})
     from apps.accounts.approval_assignments import authorized
     from apps.accounts.approval_assignments import route_preview
     route=route_preview(version.company,'GPR',construction_object=version.construction_object)
     return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'estimator_ready':bool(estimator_decision),
             'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),
             'can_final_approve': submitted and authorized(user,'GPR','CEO','CEO',construction_object=version.construction_object) and ready(review),
-            'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES and bool(estimator_decision) or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
+            'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
             'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'},
             'review_history': version.review_rounds.prefetch_related('decisions').order_by('-number')}

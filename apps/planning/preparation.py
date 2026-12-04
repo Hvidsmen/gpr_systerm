@@ -391,7 +391,8 @@ def require_submission(user,owner):
     require_reviewed(owner)
     if not services_current(owner,preparation):raise ValidationError('Профильные службы должны подтвердить актуальные ресурсы.')
     if not preparation.resources_ready_at or preparation.resources_fingerprint!=resource_signature(owner):raise ValidationError('Руководитель проекта или начальник участка должен подтвердить ресурсную часть. После изменений подтвердите ресурсы заново.')
-    estimate_review.require_approved(owner)
+    # Resource and departmental approval may start while the estimator is
+    # still checking prices. Final approval remains gated by that check.
 
 
 def submitted(owner,user):

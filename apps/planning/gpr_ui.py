@@ -5,10 +5,10 @@ def path_context(version, context, user=None, service_owner=None):
     approved=version.status in {'APPROVED','COMPLETED'}
     handed=bool(context.get('resource_preparation')) or locked
     resources=locked or context.get('resources_ready',False)
-    prices=locked or context.get('estimator_approved',False)
+    prices=context.get('estimator_approved',False)
     steps=[
         {'key':'works','label':'Доработка работ' if version.status=='REJECTED' else 'Подготовка работ','state':'current' if version.status=='REJECTED' else 'done' if handed else 'current'},
-        {'key':'preparation','label':'Ресурсы и цены','state':'done' if locked else 'current' if handed else 'pending',
+        {'key':'preparation','label':'Ресурсы и цены','state':'done' if resources and prices else 'current' if handed else 'pending',
          'note':'Ожидает отправки на согласование' if resources and prices and not locked else '',
          'branches':[{'key':'resources','label':'Ресурсы','state':'done' if resources else 'current' if handed else 'pending'},
                      {'key':'prices','label':'Цены','state':'done' if prices else 'current' if handed else 'pending'}]},
@@ -31,15 +31,15 @@ def path_context(version, context, user=None, service_owner=None):
         if context.get('can_final_approve'):instruction='Проверьте согласованный план и утвердите его либо верните на доработку с причиной.'
         elif parts:instruction='Проверьте свой раздел: '+', '.join(parts)+'. Согласуйте его или верните план на доработку с причиной.'
         else:instruction='План на согласовании. Работы и ресурсы зафиксированы; ожидайте решений участников. Текущий ход показан выше.'
-    elif role=='PLANNER' and handed and resources and prices:instruction='Проверьте состав плана и маршрут согласования. Если все согласующие назначены, запустите согласование; после запуска редакция будет зафиксирована.'
-    elif role=='PLANNER' and handed:instruction='Продолжайте формировать работы, объёмы и сроки вместе с руководителем проекта и начальником участка. Для запуска согласования дождитесь подтверждения ресурсов и проверки цен.'
+    elif role=='PLANNER' and handed and resources:instruction='Проверьте состав плана и маршрут. Согласование служб можно запустить до завершения проверки цен; окончательное утверждение останется заблокировано до сметчика.'
+    elif role=='PLANNER' and handed:instruction='Продолжайте формировать работы, объёмы и сроки вместе с руководителем проекта и начальником участка. После подтверждения ресурсов можно запустить параллельное согласование служб.'
     elif role=='PLANNER':instruction='Спланируйте работы, объёмы и сроки. Передайте ресурсную часть руководителю проекта или начальнику участка. Он передаст профильные разделы службам.'
     elif role in {'MANAGER','SITE_CHIEF'} and context.get('can_confirm_resources'):instruction='Определите базовую потребность в ресурсах, затем передайте задания СБО, РММ и технической службе. После их подтверждений завершите ресурсную часть.'
     elif role=='TECH_HEAD':instruction='Проверьте и скорректируйте технику, ГСМ и должности назначенных вам групп. Остальные разделы доступны для просмотра.'
     elif role=='SBO_HEAD':instruction='Проверьте и скорректируйте должности назначенных вам групп. Остальные разделы доступны для просмотра.'
     elif role=='RMM_SERVICE':instruction='Проверьте и скорректируйте должности назначенных вам групп и подтвердите готовность раздела.'
     elif role=='ESTIMATOR':instruction='Проверьте цены работ в назначенном задании сметчика. Названия, состав и объёмы доступны для просмотра. Завершите проверку; ресурсы подтверждает руководитель.'
-    elif role=='ADMIN':instruction='Сформируйте план совместно с участниками. Перед запуском проверьте подтверждение ресурсов, цены и назначение всех согласующих.'
+    elif role=='ADMIN':instruction='Сформируйте план совместно с участниками. После подтверждения ресурсов можно запустить согласование служб; сметчик должен завершить цены до окончательного утверждения.'
     else:instruction='Просмотрите работы и ресурсы. Дождитесь назначения задания или передачи плана на ваш этап согласования.'
     return {'gpr_instruction':instruction,'gpr_path':steps,'gpr_returned':version.status=='REJECTED' and bool(version.approval_round)}
 

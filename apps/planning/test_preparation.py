@@ -41,18 +41,17 @@ class PreparationTests(TestCase):
         for work_id in estimate_review.work_ids(owner):estimate_review.review_work(self.estimator,task,work_id,True)
         return estimate_review.finish(self.estimator,task,True)
 
-    def test_parallel_tasks_and_planner_submits_only_when_both_branches_ready(self):
+    def test_parallel_tasks_and_planner_can_submit_when_resources_are_ready(self):
         record=self.handoff()
         self.assertTrue(WorkTask.objects.filter(version=self.version,assigned_to=self.manager,key=f'prepare-resources:{record.pk}',status='OPEN').exists())
         self.assertTrue(WorkTask.objects.filter(version=self.version,assigned_to=self.estimator,kind='ESTIMATE',status='OPEN').exists())
         with self.assertRaises(ValidationError):GlobalPlanService.transition(self.version,self.planner,'submit')
         preparation.ready(self.manager,self.version)
-        with self.assertRaises(ValidationError):GlobalPlanService.transition(self.version,self.planner,'submit')
-        self.checked()
         with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.manager,'submit')
         with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.other_manager,'submit')
         submitted=GlobalPlanService.transition(self.version,self.planner,'submit')
         self.assertEqual(submitted.status,'SUBMITTED')
+        self.checked()
         submitted=departments(submitted,self.approvers)
         approved=GlobalPlanService.transition(submitted,self.approvers['CEO'],'approve')
         self.assertEqual(approved.status,'APPROVED')

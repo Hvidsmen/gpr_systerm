@@ -101,22 +101,21 @@ class TaskTests(TestCase):
     def test_parallel_approval_tasks_ceo_only_after_five_and_stale_round(self):
         version=self.create().baseline_version
         version=self.legacy_submission(version)
-        self.assertEqual(WorkTask.objects.filter(kind='APPROVAL',status='OPEN').count(),0)
-        with self.assertRaisesMessage(ValidationError,'Сначала требуется подтверждение проверки сметчика'):
-            GlobalPlanService.transition(version,self.approvers['PRODUCTION_HEAD'],'approve_production')
-        with self.assertRaises(ValidationError):
-            GlobalPlanService.transition(version,self.approvers['PRODUCTION_HEAD'],'reject','До проверки сметчика')
+        self.assertGreater(WorkTask.objects.filter(kind='APPROVAL',status='OPEN').count(),0)
+        version=GlobalPlanService.transition(version,self.approvers['PRODUCTION_HEAD'],'approve_production')
         from .approval_workflow import panel
         before=panel(version,self.approvers['PRODUCTION_HEAD'])
-        self.assertFalse(before['can_return'])
-        self.assertFalse(any(row['can_approve'] for row in before['approval_sections']))
+        self.assertTrue(before['can_return'])
+        self.assertTrue(any(row['can_approve'] for row in panel(version,self.approvers['HR_HEAD'])['approval_sections']))
         self.assertFalse(WorkTask.objects.filter(target_role='CEO').exists())
         queue=WorkTask.objects.get(kind='ESTIMATE',estimate__isnull=True)
         est=tasks.claim_estimate(self.estimator,queue)
         for wid in estimate_review.work_ids(version):estimate_review.review_work(self.estimator,est,wid,True)
         estimate_review.finish(self.estimator,est,True)
-        self.assertEqual(WorkTask.objects.filter(kind='APPROVAL',status='OPEN').count(),5)
-        version=departments(version,self.approvers)
+        self.assertGreater(WorkTask.objects.filter(kind='APPROVAL',status='OPEN').count(),0)
+        from core.plan_approval import DEPARTMENTS
+        for section,_label,role,action in DEPARTMENTS:
+            if section!='PRODUCTION':version=GlobalPlanService.transition(version,self.approvers[role],action)
         self.assertEqual(WorkTask.objects.filter(target_role='CEO',status='OPEN').count(),1)
         version=GlobalPlanService.transition(version,self.approvers['CEO'],'reject','Исправить')
         self.assertFalse(WorkTask.objects.filter(kind='APPROVAL',status='OPEN').exists())
@@ -124,9 +123,9 @@ class TaskTests(TestCase):
         self.assertEqual(repair.assigned_to,self.planner)
         from .approval_test_helpers import estimator_check
         estimator_check(version,self.planner)
-        version=GlobalPlanService.transition(version,version.preparation.manager,'submit')
+        version=GlobalPlanService.transition(version,self.planner,'submit')
         repair.refresh_from_db();self.assertEqual(repair.status,'DONE')
-        self.assertEqual(WorkTask.objects.filter(kind='APPROVAL',status='OPEN').count(),5)
+        self.assertEqual(WorkTask.objects.filter(kind='APPROVAL',status='OPEN').count(),len(DEPARTMENTS))
 
     def test_remarks_need_author_acceptance_and_block_estimator(self):
         version=self.create().baseline_version

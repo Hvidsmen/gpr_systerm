@@ -42,11 +42,14 @@ def handoff(estimate):
     schedule=estimate.schedule
     key=f'smg-submit:{schedule.pk}:{estimate.pk}'
     existing=WorkTask.objects.filter(company_id=estimate.company_id,key=key).first()
-    valid=schedule.status=='DRAFT' and schedule.estimate_reviews.order_by('-pk').values_list('pk',flat=True).first()==estimate.pk and estimate_review.check_valid(schedule,estimate)
-    if valid and schedule.status=='DRAFT':
+    current=schedule.status=='DRAFT' and schedule.estimate_reviews.order_by('-pk').values_list('pk',flat=True).first()==estimate.pk
+    if current:
         assigned=planner(schedule,estimate)
         actor_id=estimate.events.filter(action='APPROVED').order_by('-pk').values_list('actor_id',flat=True).first() or estimate.assigned_to_id
-        task=ensure(estimate.company,key,kind='SUBMISSION',title=next_action(schedule),description='Проверка работ сметчика завершена. Планировщик проверяет ресурсную часть и маршрут, затем запускает согласование. Если месячные итоги совпадают с ГПР, сохраните СМГ как оперативный план. При отклонениях или отсутствии ГПР требуется согласование всех профильных служб и генерального директора.',assigned_to=assigned,target_role='' if assigned else 'PLANNER',created_by_id=actor_id,schedule=schedule,estimate=estimate,construction_object_id=schedule.construction_object_id,due_date=timezone.localdate()+timedelta(days=1))
+        checked=estimate_review.check_valid(schedule,estimate)
+        description=('Проверка цен завершена. ' if checked else 'Проверка цен выполняется параллельно. ')+('Планировщик проверяет ресурсную часть и маршрут, затем запускает согласование. Финальное утверждение откроется после завершения проверки сметчика.')
+        task=ensure(estimate.company,key,kind='SUBMISSION',title=next_action(schedule),description=description,assigned_to=assigned,target_role='' if assigned else 'PLANNER',created_by_id=actor_id,schedule=schedule,estimate=estimate,construction_object_id=schedule.construction_object_id,due_date=timezone.localdate()+timedelta(days=1))
+        if task.description!=description:task.description=description;task.save(update_fields=['description'])
         if task.title!=next_action(schedule):task.title=next_action(schedule);task.save(update_fields=['title'])
         if task.status=='SUPERSEDED':state(task,'OPEN')
     elif existing and existing.status in ACTIVE:
@@ -78,10 +81,12 @@ def sync(schedule):
             for task in WorkTask.objects.filter(company=schedule.company,key=key,status__in=ACTIVE):state(task,'DONE')
         return
     if schedule.status!='SUBMITTED':return
-    if not REQUIRED_SECTIONS<=decisions.keys():
-        for old in WorkTask.objects.filter(schedule_review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text='Требуется согласование всех служб, включая Службу СБО.')
+    checked=estimate_review.check_valid(schedule,latest)
+    if not REQUIRED_SECTIONS<=decisions.keys() or not checked:
+        reason='Требуется завершить проверку цен сметчиком.' if REQUIRED_SECTIONS<=decisions.keys() else 'Требуется согласование всех служб, включая Службу СБО.'
+        for old in WorkTask.objects.filter(schedule_review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text=reason)
     roles=list(SECTIONS)
-    if REQUIRED_SECTIONS<=decisions.keys():roles.append(('CEO','Утверждение СМГ','CEO'))
+    if REQUIRED_SECTIONS<=decisions.keys() and checked:roles.append(('CEO','Утверждение СМГ','CEO'))
     for section,label,role in roles:
         from apps.accounts.approval_assignments import assignees
         owners=assignees(schedule.company,'SMG',section,role,construction_object=schedule.construction_object)
@@ -121,7 +126,6 @@ def transition(user,schedule,action,comment=''):
         require_complete_route(schedule.company,'SMG',construction_object=schedule.construction_object)
         if schedule.status!='DRAFT':raise ValidationError('На согласование отправляется только черновик СМГ.')
         if not requires_approval(schedule):raise ValidationError('Месячные итоги совпадают с ГПР: сохраните СМГ как оперативный план без нового согласования.')
-        estimate_review.require_approved(schedule)
         schedule.approval_round+=1
         review=DailyScheduleReview.objects.create(company=user.company,schedule=schedule,number=schedule.approval_round,fingerprint=estimate_review.signature(schedule),snapshot=list(schedule.entries.values('id','key','kind','label','metadata','original','rows','revision')),submitted_by=user)
         schedule.status='SUBMITTED'
