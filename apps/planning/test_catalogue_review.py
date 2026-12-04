@@ -73,6 +73,19 @@ class CatalogueReviewTests(TestCase):
         self.assertEqual(submitted.status,'SUBMITTED')
         self.assertIn(labor.brigade_id,planning_brigades(self.company).values_list('pk',flat=True))
 
+    def test_active_equipment_is_not_blocked_by_an_old_rejected_request(self):
+        gear=EquipmentType.objects.create(company=self.company,name='АЦПТ',is_active=True)
+        proposal=CatalogueReviewRequest.objects.create(company=self.company,kind='equipment',equipment_type=gear,
+            status='REJECTED',comment='Старое решение',created_by=self.admin,origin_label='Старая заявка ГПР')
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,
+            kind='equipment',equipment_type=gear)
+
+        self.assertFalse(review.requests_for(self.version,blocking=True).filter(pk=proposal.pk).exists())
+        self.assertFalse(review.requests_for(self.version).filter(pk=proposal.pk).exists())
+        page=self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])+'?month='+str(JAN))
+        self.assertNotContains(page,'Старое решение')
+        self.assertTrue(page.context['catalogue_ready'])
+
     def test_reject_requires_reason_retains_quantities_and_removal_clears_only_its_gate(self):
         self.handoff();self.checked();proposal=self.proposal()
         row=self.version.resource_allocations.get();row.count=7;row.hours=56;row.save()

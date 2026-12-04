@@ -61,6 +61,11 @@ def resource_ids(owner):
 
 def requests_for(owner, blocking=False):
     base = CatalogueReviewRequest.objects.filter(company_id=owner.company_id)
+    # An import or an explicit catalogue edit can make an old equipment proposal
+    # a normal planning type. Its historical decision remains on the review card,
+    # but it no longer describes the active root used by a plan.
+    base = base.exclude(Q(status__in=BLOCKING, equipment_type__is_active=True,
+                          equipment_type__parent__isnull=True))
     if blocking: base = base.filter(status__in=BLOCKING)
     if not base.exists(): return base.none()
     ids = resource_ids(owner)
