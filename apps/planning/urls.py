@@ -208,8 +208,11 @@ urlpatterns += [
 from .preparation_views import PreparationView
 urlpatterns += [path('workspace-versions/<int:pk>/preparation/',PreparationView.as_view(kind='gpr'),name='preparation_gpr'),path('daily-schedule/<int:pk>/preparation/',PreparationView.as_view(kind='smg'),name='preparation_smg')]
 
-from .work_selection_views import add_branch
-urlpatterns += [path('workspace-versions/<int:pk>/add-branch/',add_branch,name='workspace_add_branch')]
+from .work_selection_views import add_branch,branch_options
+urlpatterns += [
+    path('workspace-versions/<int:pk>/add-branch/',add_branch,name='workspace_add_branch'),
+    path('work-selection/<str:kind>/<int:pk>/options/',branch_options,name='work_selection_options'),
+]
 
 from .quick_work import create as quick_work_create
 urlpatterns += [path('work-catalogue/quick-create/',quick_work_create,name='quick_work_create')]

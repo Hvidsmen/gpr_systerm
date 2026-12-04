@@ -1,7 +1,7 @@
 (() => {
   const dialog = document.getElementById('planning-branch-picker');
   if (!dialog) return;
-  const options = JSON.parse(document.getElementById('planning-branch-options').textContent);
+  let options = JSON.parse(document.getElementById('planning-branch-options').textContent);
   const quickConfig = JSON.parse(document.getElementById('planning-branch-quick-catalogue')?.textContent || '{}');
   const planForm = dialog.querySelector('form');
   const select = dialog.querySelector('select[name="selection"]');
@@ -151,8 +151,14 @@
   objectFilter.addEventListener('change', () => {rebuildPackages(); refresh();});
   packageFilter.addEventListener('change', refresh);
   search.addEventListener('input', refresh);
-  function openPicker(level, quickKind = '') {
+  let openRequest=0;
+  async function openPicker(level, quickKind = '') {
     if(window.planWorkbench&&!window.planWorkbench.canLeave())return;
+    const request=++openRequest;
+    try{
+      const response=await fetch(dialog.dataset.optionsUrl,{headers:{Accept:'application/json'},cache:'no-store'});
+      if(response.ok){const payload=await response.json();if(request!==openRequest)return;if(Array.isArray(payload.options))options=payload.options;}
+    }catch(error){/* The embedded active catalogue remains a safe fallback. */}
     checkedByObject.clear();
     checkedWorks.clear();
     workValues.replaceChildren();

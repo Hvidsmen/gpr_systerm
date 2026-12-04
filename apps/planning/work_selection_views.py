@@ -1,9 +1,12 @@
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
-from django.shortcuts import redirect
+from django.http import Http404,JsonResponse
+from django.shortcuts import get_object_or_404,redirect
 from core.permissions import PLAN_ROLES,require_roles,require_planning_object
 from apps.works.models import ProjectWork
 from .models import GlobalPlanVersion,WorkMonthAllocation
@@ -87,6 +90,27 @@ class ScheduleBranchForm(forms.Form):
         self.fields['selection'].widget.attrs.update({'class':'form-select'})
         self.catalogue_options=catalogue_options(works,self.fields['selection'].choices,schedule_included(schedule))
         self.quick_catalogue=quick_catalogue(user,schedule.construction_object) if user else {}
+
+
+@login_required
+@require_GET
+@never_cache
+def branch_options(request,kind,pk):
+    """Return a fresh active catalogue so an already open plan cannot keep archived rows."""
+    require_roles(request.user,PLAN_ROLES)
+    if kind=='gpr':
+        from .workspace_views import version_for
+        version=version_for(request,pk)
+        require_planning_object(request.user,version.construction_object_id)
+        form=BranchForm(version=version,user=request.user)
+    elif kind=='smg':
+        from core.permissions import scope_queryset
+        from .models import DailySchedule
+        schedule=get_object_or_404(scope_queryset(DailySchedule.objects.all(),request.user),pk=pk)
+        require_planning_object(request.user,schedule.construction_object_id)
+        form=ScheduleBranchForm(schedule=schedule,user=request.user)
+    else:raise Http404
+    return JsonResponse({'options':form.catalogue_options})
 
 @login_required
 @transaction.atomic

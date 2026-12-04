@@ -1,5 +1,5 @@
 {% load static %}
-<dialog id="planning-branch-picker" class="branch-picker" aria-labelledby="branch-picker-title"{% if branch_open_level %} data-open-level="{{ branch_open_level }}"{% endif %}>
+<dialog id="planning-branch-picker" class="branch-picker" aria-labelledby="branch-picker-title" data-options-url="{% if plan_is_daily %}{% url 'planning:work_selection_options' 'smg' schedule.pk %}{% else %}{% url 'planning:work_selection_options' 'gpr' version.pk %}{% endif %}"{% if branch_open_level %} data-open-level="{{ branch_open_level }}"{% endif %}>
 <div class="d-flex align-items-center justify-content-between gap-3 mb-3"><h2 class="h5 mb-0" id="branch-picker-title">Добавить из справочника</h2><button type="button" class="btn-close" aria-label="Закрыть" data-close-branch></button></div>
 <p class="small text-muted" data-branch-description></p>
 <p class="small text-muted">Сначала сохраните введённые изменения в таблице.</p>
@@ -49,4 +49,4 @@
 </style>
 {{ branch_form.catalogue_options|json_script:'planning-branch-options' }}
 {{ branch_form.quick_catalogue|json_script:'planning-branch-quick-catalogue' }}
-<script src="{% static 'planning/branch_picker.js' %}?v=20261204-legacy-visible" defer></script>
+<script src="{% static 'planning/branch_picker.js' %}?v=20261204-live-archive" defer></script>

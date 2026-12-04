@@ -98,6 +98,26 @@ class BranchSelectionTests(TestCase):
             ))
             self.assertIn(f'item:{self.b.pk}', tokens)
 
+    def test_picker_refresh_endpoint_drops_work_archived_after_page_was_opened(self):
+        from .models import DailySchedule
+        from .work_selection_views import BranchForm,ScheduleBranchForm
+        schedule=DailySchedule.objects.create(
+            company=self.company,construction_object=self.obj,month=fixtures.JAN,
+            revision=1,created_by=self.planner,
+        )
+        stale_forms=[
+            BranchForm(version=self.version,user=self.planner),
+            ScheduleBranchForm(schedule=schedule,user=self.planner),
+        ]
+        token=f'item:{self.a.pk}'
+        self.assertTrue(all(token in {row['value'] for row in form.catalogue_options} for form in stale_forms))
+        ProjectWorkItem.objects.filter(pk=self.a.pk).update(is_archived=True)
+        self.client.force_login(self.planner)
+        for kind,pk in [('gpr',self.version.pk),('smg',schedule.pk)]:
+            response=self.client.get(reverse('planning:work_selection_options',args=[kind,pk]))
+            self.assertEqual(response.status_code,200)
+            self.assertNotIn(token,{row['value'] for row in response.json()['options']})
+
     def test_picker_filters_and_result_use_searchable_selects(self):
         from .work_selection_views import BranchForm
         form=BranchForm(version=self.version,user=self.planner)
