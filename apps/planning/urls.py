@@ -51,11 +51,13 @@ path('matrix/', views.PlanMatrixView.as_view(), name='plan_matrix'),
 ]
 
 from .global_views import GlobalList, GlobalCreate, GlobalDetail, GlobalAction, ApprovalList
+from .plan_ownership_views import GprPlannerAssign, SmgPlannerAssign
 urlpatterns += [
     path('approvals/', ApprovalList.as_view(), name='approval_list'),
     path('global/', GlobalList.as_view(), name='global_list'),
     path('global/create/', GlobalCreate.as_view(), name='global_create'),
     path('global/<int:pk>/', GlobalDetail.as_view(), name='global_detail'),
+    path('global/<int:pk>/planner/', GprPlannerAssign.as_view(), name='gpr_planner_assign'),
 ]
 
 from .workspace_views import WorkspaceList, WorkspaceCreate, WorkspaceDetail, ForecastCreate, WorkspaceEdit, AddWorkspaceWork, AddWorkspaceResource, WorkspaceWorkCreate
@@ -139,6 +141,7 @@ urlpatterns += [
     path('daily-schedule/<int:pk>/',DailyScheduleDetail.as_view(),name='daily_schedule_detail'),
     path('daily-schedule/entry/<int:pk>/',DailyScheduleEdit.as_view(),name='daily_schedule_edit'),
     path('daily-schedule/<int:pk>/apply/',DailyScheduleApply.as_view(),name='daily_schedule_apply'),
+    path('daily-schedule/<int:pk>/planner/',SmgPlannerAssign.as_view(),name='smg_planner_assign'),
 ]
 
 from .carryover_task_views import CarryoverTaskList,CarryoverTaskDetail

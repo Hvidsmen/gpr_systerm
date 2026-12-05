@@ -37,7 +37,8 @@ def sync(record):
     if parent:state(parent,'DONE',text='ГПР с фактическими остатками утвержден.')
     existing=WorkTask.objects.filter(company_id=record.company_id,key=key).first()
     if not existing:
-        assigned=record.assigned_to if record.assigned_to.is_active and role_code(record.assigned_to) in PLAN_ROLES else None
+        from .plan_ownership import responsible_planner
+        assigned=responsible_planner(record.correction_version)
         description=f'ГПР с фактическими остатками утвержден. Актуализируйте дневной СМГ за {record.month:%m.%Y} относительно ГПР v{record.correction_version.version_number}. Прошедшие дни сохраняются. Распределите изменения по оставшимся дням и направьте СМГ сметчику. При совпадении месячных итогов с ГПР сохраните оперативный план; при отклонении запустите согласование.'
         changed=changes(record)
         description+='\n\nИзменения работ:\n'+ ('\n'.join(changed) if changed else 'Месячные объемы работ не изменились. Проверьте ресурсы и распределение по дням.')

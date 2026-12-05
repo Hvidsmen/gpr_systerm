@@ -1,0 +1,10 @@
+{% load access %}
+<p class="plan-action-meta small">
+  Создал: <strong>{{ plan_owner.created_by|default:'не указан' }}</strong>
+  · Ответственный планировщик: <strong>{{ plan_owner.planner|default:'не назначен' }}</strong>
+  {% if plan_kind == 'smg' %}
+    {% if request.user|may:'planning:smg_planner_assign' %}· <a href="{% url 'planning:smg_planner_assign' plan_owner.pk %}">Изменить планировщика</a>{% endif %}
+  {% else %}
+    {% if request.user|may:'planning:gpr_planner_assign' %}· <a href="{% url 'planning:gpr_planner_assign' plan_owner.pk %}">Изменить планировщика</a>{% endif %}
+  {% endif %}
+</p>

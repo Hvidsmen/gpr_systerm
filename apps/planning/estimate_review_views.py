@@ -147,8 +147,9 @@ class ReviewDetail(View):
                 service.review_work(request.user,task,work_id,True,request.POST.get('comment',''));message='Цена подтверждена.'
             elif action=='work_reject':
                 from .task_services import create_remark
-                planner=task.created_by
-                if not planner or role_code(planner) not in {'PLANNER','ADMIN'}:raise ValidationError('Назначьте замечание планировщику через создание задания.')
+                from .plan_ownership import responsible_planner
+                planner=responsible_planner(task.schedule if task.schedule_id else task.version)
+                if not planner:raise ValidationError('Сначала назначьте плану ответственного планировщика.')
                 create_remark(request.user,task,planner,'Уточнить цену работы',request.POST.get('comment',''),work_id=work_id);message='Замечание по цене направлено планировщику.'
             else:
                 form=WorkChangeForm(request.POST)

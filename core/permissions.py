@@ -363,6 +363,8 @@ def check_route(user, match, method):
         return
     if namespace == 'planning' and name in {'resource_replace_gpr','resource_replace_smg'}:
         require_roles(user, PLAN_ROLES | {'MANAGER'}); return
+    if namespace == 'planning' and name in {'gpr_planner_assign','smg_planner_assign'}:
+        require_roles(user, {'ADMIN'}); return
     if namespace == 'planning' and name in {'workspace_edit','workspace_months'}:
         require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
     if namespace == 'planning' and name=='daily_schedule_detail':

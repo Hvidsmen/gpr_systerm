@@ -207,6 +207,9 @@ class TaskDetail(View):
                 if task.key.startswith('smg-apply:'):
                     from .daily_schedule import activate
                     activate(request.user,task.schedule)
+                elif task.version_id and task.key.startswith('gpr-submit:'):
+                    from .global_services import GlobalPlanService
+                    GlobalPlanService.transition(task.version,request.user,'submit')
                 else:
                     from .daily_schedule_approval import requires_approval
                     if requires_approval(task.schedule):transition(request.user,task.schedule,'submit')

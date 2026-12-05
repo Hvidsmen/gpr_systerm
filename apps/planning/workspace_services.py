@@ -917,6 +917,9 @@ class WorkspaceService:
             ).aggregate(n=Max("version_number"))["n"]
             or 0
         ) + 1
+        from .plan_ownership import default_planner
+        inherited = previous.planner if previous and previous.planner_id else (
+            workspace.baseline_version.planner if workspace.baseline_version_id and workspace.baseline_version.planner_id else None)
         version = GlobalPlanVersion(
             company=workspace.company,
             workspace=workspace,
@@ -929,6 +932,7 @@ class WorkspaceService:
             version_number=number,
             title=workspace.name,
             created_by=user,
+            planner=default_planner(user, workspace.construction_object, inherited),
             previous_version=previous,
         )
         version.full_clean(exclude=["snapshot"])

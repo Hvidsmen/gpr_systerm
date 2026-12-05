@@ -1,5 +1,6 @@
 """Collaborative formation followed by planner-controlled submission."""
 import hashlib,json
+from datetime import timedelta
 from django.core.exceptions import PermissionDenied,ValidationError
 from django.db import transaction
 from django.db.models import Q
@@ -263,9 +264,10 @@ def return_to_planner(user,owner,comment):
         event(manager_task,user,'Возвращено планировщику',comment)
         state(manager_task,'IN_REVIEW',user,comment)
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
+    from .plan_ownership import responsible_planner
     task=ensure(owner.company,f'prepare-return:{preparation.pk}:{uuid4()}',kind='REMARK',
         title='Исправить план по замечаниям руководителя',description=comment,
-        assigned_to=preparation.handed_by,created_by=user,construction_object_id=owner.construction_object_id,parent=manager_task,**key)
+        assigned_to=responsible_planner(owner),created_by=user,construction_object_id=owner.construction_object_id,parent=manager_task,**key)
     return task
 
 
@@ -390,6 +392,27 @@ def ready(user,owner):
     preparation.resources_ready_by=user
     preparation.save(update_fields=['resources_fingerprint','resources_ready_at','resources_ready_by','updated_at'])
     sync_ready_task(owner,preparation,user)
+    if not isinstance(owner,DailySchedule):
+        from .plan_ownership import responsible_planner
+        from .task_services import ensure,state
+        planner=responsible_planner(owner)
+        key=f'gpr-submit:{owner.pk}:{preparation.pk}'
+        task=WorkTask.objects.filter(company=owner.company,key=key).first()
+        if task and task.status=='CLOSED_ADMIN':
+            key=f'{key}:retry:{uuid4()}'
+            task=None
+        task=task or ensure(owner.company,key,kind='SUBMISSION',
+            title='Запустить согласование ГПР',
+            description='Ресурсная часть подтверждена. Проверьте маршрут и запустите согласование ГПР.',
+            assigned_to=planner,target_role='' if planner else 'PLANNER',created_by=user,
+            version=owner,construction_object_id=owner.construction_object_id,
+            due_date=timezone.localdate()+timedelta(days=1))
+        if task.assigned_to_id!=(planner.pk if planner else None) or task.target_role!=('' if planner else 'PLANNER'):
+            task.assigned_to=planner;task.target_role='' if planner else 'PLANNER'
+            task.save(update_fields=['assigned_to','target_role','updated_at'])
+        if task.status not in {'OPEN','IN_REVIEW'}:state(task,'OPEN',user,'Ресурсная часть подтверждена повторно.')
+        from .task_mail import queue_task
+        queue_task(task)
     return preparation
 
 
@@ -413,6 +436,10 @@ def submitted(owner,user):
     if preparation:
         from .task_services import state
         for task in resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']):state(task,'DONE',user,'Ресурсы определены, план отправлен на согласование.')
+        for task in WorkTask.objects.filter(
+                company=owner.company,status__in=['OPEN','IN_REVIEW'],
+                key__startswith=f'gpr-submit:{owner.pk}:'):
+            state(task,'DONE',user,'ГПР отправлен на согласование.')
 
 
 def task_context(user,owner):

@@ -43,7 +43,7 @@ def copy_variant(user,schedule,month,name):
         new=lifecycle.revise(user,schedule,independent=True)
         new.name=name.strip();new.save(update_fields=['name','updated_at'])
         return new
-    new=lifecycle.create(user,schedule.construction_object,month,name=name)
+    new=lifecycle.create(user,schedule.construction_object,month,name=name,planner=schedule.planner)
     for old in schedule.entries.select_for_update().exclude(metadata__has_key='resource_assignment_id'):
         metadata=deepcopy(old.metadata)
         metadata['history']=[];metadata['original_daily']=[]

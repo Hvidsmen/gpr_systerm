@@ -2,6 +2,7 @@
 <header class="plan-action-header" data-plan-action-header>
 <div class="plan-header-top"><div class="plan-header-main"><div class="plan-action-title"><h1>{{ object.construction_object }} · ГПР v{{ object.version_number }}</h1><span class="badge bg-primary">{{ object.get_status_display }}</span></div>
 <p class="plan-action-meta">{{ object.title }} · {{ object.start_date|date:'d.m.Y' }} — {{ object.end_date|date:'d.m.Y' }} · {{ object.get_version_kind_display }}{% if object.planning_month %} · {{ object.planning_month|date:'m.Y' }} · {{ object.get_scenario_display }}{% endif %}</p>
+{% include 'planning/_plan_ownership.html' with plan_owner=object plan_kind='gpr' %}
 </div>{% include 'planning/_preparation_compact.html' %}</div>
 <nav class="plan-action-row" aria-label="Действия ГПР">
 {% if object.workspace_id and object.status == 'DRAFT' or object.workspace_id and object.status == 'REJECTED' %}{% if can_edit_work_plan and not gpr_single_page %}<a class="btn btn-primary btn-sm" href="{% url 'planning:workspace_edit' object.pk %}">Редактировать</a>{% endif %}{% endif %}

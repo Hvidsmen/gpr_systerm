@@ -22,7 +22,7 @@ def check(user, schedule):
 
 
 @transaction.atomic
-def create(user, obj, month, source=None, copy_from_gpr=False, *, name=''):
+def create(user, obj, month, source=None, copy_from_gpr=False, *, name='', planner=None):
     require_roles(user, PLAN_ROLES)
     require_planning_object(user, obj.pk)
     obj = ConstructionObject.objects.select_for_update().get(pk=obj.pk, company=user.company)
@@ -32,7 +32,9 @@ def create(user, obj, month, source=None, copy_from_gpr=False, *, name=''):
     name = (name or '').strip()
     if not name:name = smg_name(obj, month, revision)
     if len(name)>150:raise ValidationError('Название варианта должно быть не длиннее 150 символов.')
-    schedule = DailySchedule.objects.create(company=user.company, construction_object=obj, month=month, revision=revision, created_by=user,name=name)
+    from .plan_ownership import default_planner
+    inherited=planner or (source.planner if source and source.planner_id else None)
+    schedule = DailySchedule.objects.create(company=user.company, construction_object=obj, month=month, revision=revision, created_by=user,planner=default_planner(user,obj,inherited),name=name)
     if source:
         schedule = reference(user, schedule, source)
         if copy_from_gpr:
@@ -138,7 +140,7 @@ def revise(user, schedule, *, independent=False):
     schedule = DailySchedule.objects.select_for_update().select_related('source').defer('source__snapshot').get(pk=schedule.pk,company=user.company)
     list(schedule.entries.select_for_update().order_by('pk'))
     revision = DailySchedule.objects.filter(construction_object=obj,month=schedule.month).aggregate(n=Max('revision'))['n']+1
-    new = DailySchedule.objects.create(company=user.company,construction_object=obj,source=schedule.source,month=schedule.month,revision=revision,created_by=user,replaces=schedule,locked_before=schedule.locked_before,name=((schedule.name+' — копия')[:150] if schedule.name and independent else schedule.name))
+    new = DailySchedule.objects.create(company=user.company,construction_object=obj,source=schedule.source,month=schedule.month,revision=revision,created_by=user,planner=schedule.planner,replaces=schedule,locked_before=schedule.locked_before,name=((schedule.name+' — копия')[:150] if schedule.name and independent else schedule.name))
     DailyScheduleEntry.objects.bulk_create([DailyScheduleEntry(schedule=new,gpr_work_id=e.gpr_work_id,key=e.key,kind=e.kind,label=e.label,metadata=deepcopy(e.metadata),original=deepcopy(e.original),rows=deepcopy(e.rows)) for e in schedule.entries.all()])
     from .work_resources import copy_assignments
     copy_assignments(schedule,new)

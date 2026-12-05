@@ -50,10 +50,17 @@ class PreparationTests(TestCase):
         with self.assertRaises(ValidationError):GlobalPlanService.transition(self.version,self.planner,'submit')
         preparation.ready(self.manager,self.version)
         self.assertTrue(WorkTask.objects.filter(key=f'prepare-resources:{record.pk}',status='DONE').exists())
+        launch=WorkTask.objects.get(key=f'gpr-submit:{self.version.pk}:{record.pk}')
+        self.assertEqual((launch.assigned_to,launch.status),(self.planner,'OPEN'))
         with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.manager,'submit')
         with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.other_manager,'submit')
-        submitted=GlobalPlanService.transition(self.version,self.planner,'submit')
+        self.client.force_login(self.planner)
+        self.assertEqual(self.client.post(
+            reverse('planning:task_detail',args=[launch.pk]),{'action':'launch'}).status_code,302)
+        self.version.refresh_from_db();launch.refresh_from_db()
+        submitted=self.version
         self.assertEqual(submitted.status,'SUBMITTED')
+        self.assertEqual(launch.status,'DONE')
         self.checked()
         submitted=departments(submitted,self.approvers)
         approved=GlobalPlanService.transition(submitted,self.approvers['CEO'],'approve')

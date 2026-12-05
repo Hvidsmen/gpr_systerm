@@ -343,6 +343,14 @@ class GlobalPlanVersion(BaseCompanyModel):
         null=True,
         related_name="created_global_versions",
     )
+    planner = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="responsible_global_versions",
+        verbose_name="Ответственный планировщик",
+    )
     approved_by = models.ForeignKey(
         "accounts.User",
         on_delete=models.SET_NULL,
@@ -1250,6 +1258,8 @@ class DailySchedule(BaseCompanyModel):
     revision = models.PositiveIntegerField()
     status = models.CharField(max_length=12, default='DRAFT', choices=[('DRAFT','Черновик'),('SUBMITTED','На согласовании'),('APPROVED','Утвержден'),('APPLIED','Применен'),('ARCHIVED','Предыдущая редакция'),('CANCELLED','Утверждение отменено')])
     created_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
+    planner = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='responsible_daily_schedules', verbose_name='Ответственный планировщик')
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['construction_object','month','revision'], name='unique_object_daily_schedule_revision'), models.UniqueConstraint(fields=['construction_object','month'], condition=models.Q(status__in=['APPROVED','APPLIED']), name='one_current_approved_smg')]

@@ -27,7 +27,9 @@ def next_action(schedule):
 
 
 def planner(schedule,estimate):
-    from .preparation import record
+    from .plan_ownership import responsible_planner
+    assigned=responsible_planner(schedule)
+    if assigned:return assigned
     candidates=[schedule.created_by,estimate.created_by]
     for role in ['PLANNER','ADMIN']:
         for candidate in candidates:

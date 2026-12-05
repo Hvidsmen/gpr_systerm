@@ -212,8 +212,8 @@ def sync_version(version):
 
 
 def create_repair(version,actor,comment):
-    planner=version.created_by
-    if not planner or not planner.is_active:planner=User.objects.filter(company=version.company,role__code='PLANNER',is_active=True).first()
+    from .plan_ownership import responsible_planner
+    planner=responsible_planner(version)
     if not planner:return
     ensure(version.company,f'repair:{version.pk}:{version.approval_round}',kind='MANUAL',title='Доработать план и повторно отправить на согласование',description=comment,assigned_to=planner,created_by=actor,version=version,construction_object_id=version.construction_object_id,due_date=timezone.localdate()+timedelta(days=1))
 

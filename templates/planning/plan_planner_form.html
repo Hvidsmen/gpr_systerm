@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Ответственный планировщик</h1>
+<p><strong>{% if kind == 'smg' %}СМГ{% else %}ГПР{% endif %}:</strong> {{ owner }}</p>
+<p><strong>Создал:</strong> {{ owner.created_by|default:'Не указан' }}</p>
+<form method="post" class="card p-3" style="max-width:48rem">{% csrf_token %}
+  {{ form.as_p }}
+  <div class="d-flex gap-2">
+    <button class="btn btn-primary">Сохранить</button>
+    <a class="btn btn-outline-secondary" href="{% if kind == 'smg' %}{% url 'planning:daily_schedule_detail' owner.pk %}{% elif owner.workspace_id %}{% url 'planning:workspace_edit' owner.pk %}{% else %}{% url 'planning:global_detail' owner.pk %}{% endif %}">Отмена</a>
+  </div>
+</form>
+{% endblock %}

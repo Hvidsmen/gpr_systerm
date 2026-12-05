@@ -98,7 +98,8 @@ def create(user,source,month,*,_skip_rebase=False):
     active_entries={e.key:e for e in active.entries.all()} if active else {}
     previous={key:entry.rows for key,entry in active_entries.items()}
     selected_by_work={row.work_id:row.selected_item_ids for row in source.work_allocations.filter(month=month)}
-    schedule=DailySchedule.objects.create(company=user.company,source=source,month=month,revision=(DailySchedule.objects.filter(construction_object=source.construction_object,month=month).aggregate(n=Max('revision'))['n'] or 0)+1,created_by=user)
+    from .plan_ownership import default_planner
+    schedule=DailySchedule.objects.create(company=user.company,source=source,month=month,revision=(DailySchedule.objects.filter(construction_object=source.construction_object,month=month).aggregate(n=Max('revision'))['n'] or 0)+1,created_by=user,planner=default_planner(user,source.construction_object,source.planner))
     if active and active.locked_before:
         schedule.locked_before=active.locked_before;schedule.replaces=active.replaces;schedule.save(update_fields=['locked_before','replaces'])
     entries=[]

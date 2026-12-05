@@ -255,6 +255,7 @@ class GlobalPlanService:
             )["value"]
             or 0
         ) + 1
+        from .plan_ownership import default_planner
         result = GlobalPlanVersion(
             company=user.company,
             construction_object=obj,
@@ -263,6 +264,7 @@ class GlobalPlanService:
             title=title,
             version_number=number,
             created_by=user,
+            planner=default_planner(user, obj, previous.planner if previous and previous.planner_id else None),
             previous_version=previous,
         )
         result.full_clean(exclude=["snapshot"])
