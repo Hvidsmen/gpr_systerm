@@ -78,8 +78,8 @@ def resend(user, task):
     return notice
 
 
-def queue_task(task):
-    """Queue one informational email for each non-approval task."""
+def queue_task(task, *, repeat=False):
+    """Queue an informational email, optionally repeating an existing notice."""
     if task.kind=='APPROVAL' or task.status!='OPEN':return None
     notice,created=TaskEmailNotice.objects.get_or_create(
         company=task.company,task=task,
@@ -89,7 +89,16 @@ def queue_task(task):
             'intended_role':task.role_label if task.target_role else '',
         },
     )
-    if created:transaction.on_commit(lambda pk=notice.pk:send_notice(pk))
+    should_send=created
+    if repeat:
+        notice.intended_user=task.assigned_to
+        notice.intended_email=task.assigned_to.email if task.assigned_to_id else ''
+        notice.intended_role=task.role_label if task.target_role else ''
+        if notice.status!='PENDING':
+            notice.status='PENDING';notice.delivered_to=[];notice.delivery_backend=''
+            notice.error='';notice.sent_at=None;should_send=True
+        notice.save()
+    if should_send:transaction.on_commit(lambda pk=notice.pk:send_notice(pk))
     return notice
 
 

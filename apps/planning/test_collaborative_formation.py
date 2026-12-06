@@ -11,7 +11,7 @@ from . import estimate_review, preparation
 from .approval_workflow import current_review
 from .daily_schedule_approval import transition as smg_transition
 from .global_services import GlobalPlanService
-from .models import PlanFormationRule,PlanLaborGroupPermission,ResourceMonthAllocation,WorkMonthAllocation
+from .models import PlanFormationRule,PlanLaborGroupPermission,ResourceMonthAllocation,TaskEmailNotice,WorkMonthAllocation
 from .workspace_services import WorkspaceService
 from . import test_workspace as fixtures
 
@@ -410,6 +410,43 @@ class CollaborativeFormationTests(TestCase):
         self.client.force_login(replacement_sbo)
         inbox=self.client.get(reverse('planning:task_list'),{'scope':'incoming','status':'active'})
         self.assertContains(inbox,sbo_task.title)
+
+    def test_manager_can_repeat_completed_service_tasks_and_emails(self):
+        group=BrigadeGroup.objects.create(company=self.company,name='Повторные задания служб')
+        users={
+            role:User.objects.create_user(username='repeat-'+role.lower(),company=self.company,
+                role=Role.objects.get(code=role))
+            for role in preparation.PROFILE_SERVICE_ROLES
+        }
+        for role in preparation.PROFILE_SERVICE_ROLES:
+            PlanFormationRule.objects.create(company=self.company,process='GPR',role_code=role,
+                resource_kind='equipment' if role=='TECH_HEAD' else 'labor',
+                group=None if role=='TECH_HEAD' else group)
+        record=preparation.handoff(self.planner,self.version,self.manager,self.estimator)
+        preparation.delegate_services(self.manager,self.version,users)
+        for actor in users.values():preparation.service_ready(actor,self.version)
+        record.refresh_from_db()
+        tasks=list(preparation.service_tasks(self.version,record))
+        for task in tasks:task.refresh_from_db()
+        self.assertEqual({task.status for task in tasks},{'DONE'})
+        TaskEmailNotice.objects.filter(task__in=tasks).update(status='SENT',sent_at=None)
+
+        self.client.force_login(self.manager)
+        page=self.client.get(reverse('planning:workspace_edit',args=[self.version.pk]))
+        self.assertContains(page,'Повторно отправить задания служб')
+        response=self.client.post(reverse('planning:preparation_gpr',args=[self.version.pk]),{
+            'action':'repeat_services',
+        })
+        self.assertEqual(response.status_code,302)
+        for task in tasks:
+            task.refresh_from_db()
+            self.assertEqual(task.status,'OPEN')
+            self.assertIsNone(task.started_at)
+            self.assertEqual(TaskEmailNotice.objects.get(task=task).status,'PENDING')
+            self.assertTrue(task.events.filter(action='Открыто').exists())
+        record.refresh_from_db()
+        self.assertEqual(record.services_fingerprint,'')
+        self.assertIsNone(record.resources_ready_at)
 
     def test_smg_submission_is_also_controlled_by_planner(self):
         from .independent_smg import create

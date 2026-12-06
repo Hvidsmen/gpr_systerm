@@ -342,6 +342,38 @@ def delegate_services(user,owner,assignees):
 
 
 @transaction.atomic
+def repeat_services(user,owner):
+    """Reopen the current service tasks and repeat their email notices."""
+    if owner.company_id!=user.company_id:raise PermissionDenied
+    owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
+    preparation=require_resource_editor(user,owner)
+    preparation=PlanPreparation.objects.select_for_update().get(pk=preparation.pk)
+    roles=required_service_roles(owner)
+    tasks=list(service_tasks(owner,preparation).select_for_update().filter(target_role__in=roles).select_related('assigned_to'))
+    by_role={task.target_role:task for task in tasks}
+    missing=[PROFILE_SERVICE_LABELS[role] for role in roles if role not in by_role]
+    if missing:raise ValidationError('Сначала назначьте исполнителей: '+', '.join(missing)+'.')
+    if any(task.status=='CLOSED_ADMIN' for task in tasks):
+        return delegate_services(user,owner,{role:by_role[role].assigned_to for role in roles})
+    from .task_services import state,event
+    from .task_mail import queue_task
+    for role in roles:
+        task=by_role[role]
+        if task.status!='OPEN':
+            state(task,'OPEN',user,'Задание повторно направлено профильной службе.')
+        else:
+            event(task,user,'Повторно направлено','Исполнителю повторно отправлено уведомление по активному заданию.')
+        queue_task(task,repeat=True)
+    preparation.services_dispatched_at=timezone.now()
+    preparation.services_dispatched_by=user
+    preparation.services_fingerprint=''
+    preparation.resources_ready_at=None;preparation.resources_ready_by=None
+    preparation.resources_fingerprint=''
+    preparation.save(update_fields=['services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
+    return preparation
+
+
+@transaction.atomic
 def service_ready(user,owner):
     if owner.company_id!=user.company_id:raise PermissionDenied
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
@@ -476,6 +508,7 @@ def service_context(user,owner,preparation=None):
         'profile_services_dispatched':dispatched,'profile_services_ready':complete,
         'profile_services_current':current,
         'can_delegate_services':manager and bool(roles),
+        'can_repeat_services':manager and dispatched and bool(tasks),
         'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_can_confirm(user,owner,preparation),
         'can_return_to_planner':manager,'preparation_returned':bool(preparation and preparation.returned_to_planner_at),
         'preparation_return_comment':preparation.return_comment if preparation else ''}

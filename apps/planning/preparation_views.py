@@ -117,6 +117,12 @@ class PreparationView(View):
                         messages.success(request,'Задания переданы выбранным сотрудникам профильных служб.')
                         if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
                         return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
+                elif action=='repeat_services':
+                    if not preparation.service_context(request.user,owner,record)['can_repeat_services']:raise PermissionDenied
+                    preparation.repeat_services(request.user,owner)
+                    messages.success(request,'Задания профильных служб открыты повторно, письма поставлены в отправку.')
+                    if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
+                    return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
                 elif action=='service_ready':
                     preparation.service_ready(request.user,owner)
                     messages.success(request,'Ваш раздел ресурсов подтверждён.')
