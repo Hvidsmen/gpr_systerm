@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% load static access l10n revenue_tags %}
-{% block title %}ГПР · планирование по месяцам{% endblock %}
+{% block title %}ГПР · весь период{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/plan_actions.css' %}?v=20261204-crew-warning"><link rel="stylesheet" href="{% static 'planning/plan_workbench.css' %}?v=20261204-added-focus"><link rel="stylesheet" href="{% static 'planning/monthly_grid.css' %}?v=20261204-delete-visible">{% endblock %}
 {% block content %}
 {% include 'planning/planning_tabs.html' %}{% include 'planning/_workspace_actions.html' %}{% include 'planning/_gpr_handoff.html' %}

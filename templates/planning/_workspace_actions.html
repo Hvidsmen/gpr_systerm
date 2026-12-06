@@ -1,7 +1,7 @@
 {% load access static %}
 <header class="plan-action-header" data-plan-action-header data-plan-readonly="{% if not table_editable %}true{% else %}false{% endif %}">
-<div class="plan-header-top"><div class="plan-header-main"><div class="plan-action-title"><h1>{{ workspace.name }} · v{{ version.version_number }}</h1><span class="badge bg-primary">{{ version.get_status_display }}</span></div>
-<p class="plan-action-meta">{{ workspace.construction_object }} · {{ workspace.start_date|date:'d.m.Y' }} — {{ workspace.end_date|date:'d.m.Y' }} · {{ version.get_version_kind_display }} {% if gpr_period_grid %}· по месяцам{% else %}· месяц {{ selected_month|date:'m.Y' }}{% endif %}{% if version.planning_month %} · {{ version.get_scenario_display }}{% endif %}</p>
+<div class="plan-header-top"><div class="plan-header-main"><div class="plan-action-title"><h1>{% if gpr_period_grid %}ГПР {{ workspace.start_date|date:'m.Y' }}—{{ workspace.end_date|date:'m.Y' }}{% else %}{{ workspace.name }}{% endif %} · v{{ version.version_number }}</h1><span class="badge bg-primary">{{ version.get_status_display }}</span></div>
+<p class="plan-action-meta">{{ workspace.construction_object }} · {{ workspace.start_date|date:'d.m.Y' }} — {{ workspace.end_date|date:'d.m.Y' }} · {{ version.get_version_kind_display }} {% if gpr_period_grid %}· весь период{% else %}· месяц {{ selected_month|date:'m.Y' }}{% endif %}{% if version.planning_month %} · {{ version.get_scenario_display }}{% endif %}</p>
 {% include 'planning/_plan_ownership.html' with plan_owner=version plan_kind='gpr' %}
 </div>{% include 'planning/_preparation_compact.html' %}</div>
 <nav class="plan-action-row" aria-label="Действия ГПР">

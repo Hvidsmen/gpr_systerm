@@ -415,6 +415,12 @@ class WorkspaceEdit(View):
             from .global_views import GlobalDetail
             request.gpr_single_page=True
             return GlobalDetail.as_view()(request,pk=pk)
+        # A GPR is one plan for its whole date range.  Keep the former monthly
+        # editor only for legacy SMG workspaces; old GPR links (including links
+        # carrying ?month=...) must open the full-period grid as well.
+        if not version.workspace.parent_gpr_id:
+            from .monthly_grid_views import WorkspaceMonths
+            return WorkspaceMonths.as_view()(request,pk=pk)
         version, selected, months = self.setup_version(request, pk)
         works, resources = self.forms(request, version, selected)
         return render(
