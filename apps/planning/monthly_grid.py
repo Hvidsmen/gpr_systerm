@@ -90,10 +90,10 @@ def matrix(user,version):
                 elif row:value=item_values(row).get(str(item.pk),ZERO) if item else row.quantity if iswork else getattr(row,field)
                 else:value=None
                 measure['cells'].append({'month':month,'value':value,'id':row.pk if row else '', 'revision':row.updated_at.isoformat() if row else 'missing','editable':allowed})
-            # A period total is meaningful for work volumes. Resource rows use
-            # monthly averages (people/equipment) or balances, so summing them
-            # would present a misleading value in the common total column.
-            measure['total']=sum((Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None),ZERO) if iswork else None
+            # Resource counts are shown as person-/machine-month totals. A fuel
+            # balance is a stock value, so only that row has no additive total.
+            summed=sum((Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None),ZERO)
+            measure['total']=None if field=='balance' else summed
             measure['total_editable']=iswork and field!='ready' and any(cell['editable'] for cell in measure['cells'])
             entry['measures'].append(measure)
         groups[kind][group].append(entry)
@@ -119,7 +119,7 @@ def matrix(user,version):
             label_group=labor_labels.get(first.get('brigade_id'),'Без группы') if kind=='labor' else machine_labels.get(first.get('equipment_type_id'),('Без группы','none'))[0] if kind=='equipment' else 'Связи работ и ресурсов'
             group=next((g for g in section['groups'] if g['label']==label_group),None)
             if not group:group={'label':label_group,'entries':[]};section['groups'].append(group)
-            group['entries'].append({'label':label,'assignment':True,'measures':[{'field':'liters' if kind=='fuel' else 'count','caption':'Расход · л' if kind=='fuel' else 'Среднее количество','cells':values}]})
+            group['entries'].append({'label':label,'assignment':True,'measures':[{'field':'liters' if kind=='fuel' else 'count','caption':'Расход · л' if kind=='fuel' else 'Среднее количество','cells':values,'total':sum((value['value'] for value in values),ZERO)}]})
     from types import SimpleNamespace
     from .plan_workbench import attach_work_hierarchy
     for section in sections:

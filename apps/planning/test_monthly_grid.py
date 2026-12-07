@@ -61,15 +61,16 @@ class MonthlyGridTests(TestCase):
         self.assertTrue(self.version.work_allocations.filter(work=self.simple).exists())
         self.client.force_login(self.manager)
         self.assertEqual(self.client.post(self.url,payload).status_code,403)
-    def test_work_rows_show_period_totals_without_summing_resource_averages(self):
+    def test_work_and_resource_rows_show_period_totals(self):
         WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=Decimal('7.5'))
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=FEB,kind='labor',brigade=self.brigade,count=3)
         page=self.client.get(self.url);self.assertEqual(page.status_code,200)
         work_section=next(section for section in page.context['sections'] if section['kind']=='work')
         simple=next(entry for group in work_section['groups'] for entry in group['entries'] if entry['metadata']['id']==self.simple.pk)
         self.assertEqual(simple['measures'][0]['total'],Decimal('12.5'))
         labor_section=next(section for section in page.context['sections'] if section['kind']=='labor')
         labor=next(entry for group in labor_section['groups'] for entry in group['entries'] if not entry.get('assignment'))
-        self.assertIsNone(labor['measures'][0]['total'])
+        self.assertEqual(labor['measures'][0]['total'],Decimal(5))
         self.assertContains(page,'data-grid-period-header')
         self.assertContains(page,'data-grid-row-total')
         self.assertContains(page,'data-grid-total-input',count=3)
