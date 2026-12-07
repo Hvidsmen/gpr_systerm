@@ -85,17 +85,25 @@ class DailyScheduleDetail(View):
         approved={d.section for d in decisions if d.action=='APPROVE'}
         from core.plan_approval import REQUIRED_SECTIONS,SECTION_ACTIONS,DEPARTMENT_ROLES
         ready=REQUIRED_SECTIONS<=approved
-        latest=schedule.estimate_reviews.order_by('-pk').first()
+        latest=schedule.estimate_reviews.select_related('assigned_to').order_by('-pk').first()
         checked=check_valid(schedule,latest)
         role=role_code(request.user)
         from .approval_route import authorized,is_frozen,preview
         from .preparation import project_approver_allowed
         legacy_project_allowed=not is_frozen(schedule) and project_approver_allowed(request.user,schedule)
-        actions=[{'label':label,'action':SECTION_ACTIONS[section],'done':section in approved,'allowed':schedule.status=='SUBMITTED' and (authorized(request.user,schedule,section,assigned) or section=='PROJECT' and legacy_project_allowed) and section not in approved} for section,label,assigned in SECTIONS if not (section in {'SECURITY','SBO'} and schedule.status in {'APPROVED','APPLIED','ARCHIVED'} and section not in approved)]
-        can_return_stage=any(authorized(request.user,schedule,section,assigned) for section,_,assigned in SECTIONS) or legacy_project_allowed
         route=preview(schedule,request.user)
+        route_by_section={row['code']:row for row in route}
+        decisions_by_section={decision.section:decision for decision in decisions if decision.action=='APPROVE'}
+        actions=[{'label':label,'action':SECTION_ACTIONS[section],'done':section in approved,
+                  'allowed':schedule.status=='SUBMITTED' and (authorized(request.user,schedule,section,assigned) or section=='PROJECT' and legacy_project_allowed) and section not in approved,
+                  'owners':route_by_section.get(section,{}).get('owners',[]),'decision':decisions_by_section.get(section)}
+                 for section,label,assigned in SECTIONS
+                 if not (section in {'SECURITY','SBO'} and schedule.status in {'APPROVED','APPLIED','ARCHIVED'} and section not in approved)]
+        can_return_stage=any(authorized(request.user,schedule,section,assigned) for section,_,assigned in SECTIONS) or legacy_project_allowed
         admin_price_override=schedule.status=='SUBMITTED' and ready and not checked and role=='ADMIN'
-        approval={'smg_requires_approval':requires_approval(schedule),'smg_review':review,'smg_decisions':decisions,'smg_actions':actions,'smg_checked':checked,'smg_final_allowed':schedule.status=='SUBMITTED' and ready and (checked and authorized(request.user,schedule,'CEO','CEO') or role=='ADMIN'),'smg_admin_price_override':admin_price_override,'smg_return_allowed':schedule.status=='SUBMITTED' and (role=='ADMIN' or can_return_stage or ready and authorized(request.user,schedule,'CEO','CEO')),'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),'approval_route_editable':any(row['editable'] for row in route)}
+        approval={'smg_requires_approval':requires_approval(schedule),'smg_review':review,'smg_decisions':decisions,'smg_actions':actions,'smg_checked':checked,
+                  'smg_estimator_owners':[latest.assigned_to] if latest else [],
+                  'smg_final_allowed':schedule.status=='SUBMITTED' and ready and (checked and authorized(request.user,schedule,'CEO','CEO') or role=='ADMIN'),'smg_admin_price_override':admin_price_override,'smg_return_allowed':schedule.status=='SUBMITTED' and (role=='ADMIN' or can_return_stage or ready and authorized(request.user,schedule,'CEO','CEO')),'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),'approval_route_editable':any(row['editable'] for row in route)}
         from .daily_schedule_table_forms import AddEntryForm
         from .independent_smg_views import ReferenceForm
         reference_form=ReferenceForm(schedule=schedule,user=request.user) if editable and role_code(request.user) in PLAN_ROLES else None

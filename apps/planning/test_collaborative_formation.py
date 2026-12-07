@@ -614,9 +614,16 @@ class CollaborativeFormationTests(TestCase):
         self.assertEqual(record.approval_route['PROJECT'], [alternate_project.pk])
         task = self.version.work_tasks.get(review__isnull=False, target_role='HR_HEAD')
         self.assertEqual(task.assigned_to, alternate)
+        page=self.client.get(url)
+        hr=next(section for section in page.context['approval_sections'] if section['label']=='Должность')
+        self.assertEqual(hr['owners'],[alternate])
+        self.assertContains(page,'Ожидается решение:')
+        self.assertContains(page,alternate.full_name)
         with self.assertRaises(PermissionDenied):
             GlobalPlanService.transition(self.version, self.manager, 'approve_project')
         GlobalPlanService.transition(self.version, alternate_project, 'approve_project')
+        page=self.client.get(url)
+        self.assertContains(page,'Согласовал: '+alternate_project.full_name)
         from apps.accounts.models import ApprovalAssignment
         self.assertFalse(ApprovalAssignment.objects.filter(
             company=self.company, construction_object=self.obj, user=alternate,
@@ -655,6 +662,10 @@ class CollaborativeFormationTests(TestCase):
         task = WorkTask.objects.get(schedule=schedule, schedule_review__isnull=False,
             target_role='TECH_HEAD')
         self.assertEqual(task.assigned_to, alternate)
+        page=self.client.get(reverse('planning:daily_schedule_detail',args=[schedule.pk]))
+        tech=next(item for item in page.context['smg_actions'] if item['action']=='approve_tech')
+        self.assertEqual(tech['owners'],[alternate])
+        self.assertContains(page,'ожидается · '+alternate.full_name)
 
     def test_confirmed_smg_service_edit_reopens_only_its_task(self):
         from .daily_schedule_table import add_entry

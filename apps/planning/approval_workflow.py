@@ -142,23 +142,28 @@ def panel(version, user):
     approved = approved_sections(review)
     role = approval_role(user)
     submitted = version.status == 'SUBMITTED'
+    from .approval_route import authorized,preview
+    route=preview(version,user)
+    route_by_section={row['code']:row for row in route}
     sections = []
     estimator_decision = review.decisions.filter(section='ESTIMATE', action='APPROVE').first() if review else None
-    sections.append({'label':'Сметчик — цены работ','decision':estimator_decision,'approved':bool(estimator_decision) and version.status not in {'DRAFT','REJECTED'},'can_approve':False})
+    estimator_review=version.estimate_reviews.select_related('assigned_to').order_by('-pk').first()
+    sections.append({'label':'Сметчик — цены работ','decision':estimator_decision,
+                     'approved':bool(estimator_decision) and version.status not in {'DRAFT','REJECTED'},
+                     'can_approve':False,'owners':[estimator_review.assigned_to] if estimator_review else []})
     for section, label, assigned, action in SECTIONS:
         if section in {'SECURITY','SBO'} and version.status in {'APPROVED','COMPLETED'} and section not in approved:continue
         decision = review.decisions.filter(section=section, action='APPROVE').first() if review else None
-        from .approval_route import authorized
         allowed=authorized(user,version,section,assigned)
         if section=='PROJECT':
             from .approval_route import is_frozen
             if not is_frozen(version):
                 from .preparation import project_approver_allowed
                 allowed=allowed or project_approver_allowed(user,version)
-        sections.append({'label': label, 'decision': decision, 'approved': section in approved and version.status not in ['DRAFT', 'REJECTED'],
-                         'action': action, 'can_approve': submitted and allowed and not decision})
-    from .approval_route import authorized,preview
-    route=preview(version,user)
+        sections.append({'label': label, 'decision': decision,
+                         'approved': section in approved and version.status not in ['DRAFT', 'REJECTED'],
+                         'action': action, 'can_approve': submitted and allowed and not decision,
+                         'owners':route_by_section.get(section,{}).get('owners',[])})
     profile_ready=departments_ready(review)
     admin_price_override=submitted and role=='ADMIN' and profile_ready and not estimator_decision
     return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),
