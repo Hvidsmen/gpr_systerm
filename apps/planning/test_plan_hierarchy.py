@@ -85,6 +85,9 @@ class PlanHierarchyTests(TestCase):
                 html.index('Работа</span> '+self.a.name))
             self.assertLess(html.index('Работа</span> '+self.a.name),
                 html.index('Комплексный объект</span> УЗА 1'))
+            duplicate_label=(f'<th class="month-grid-name" scope="row">{self.a.name}' if url==self.gpr
+                else f'<th class="matrix-label">{self.a.name}')
+            self.assertNotIn(duplicate_label,html)
             input_marker='data-grid-input' if url==self.gpr else 'smg-day-input'
             self.assertEqual(response.content.count(input_marker.encode()),regular.content.count(input_marker.encode()))
 
