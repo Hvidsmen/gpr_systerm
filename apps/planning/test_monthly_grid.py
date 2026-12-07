@@ -85,6 +85,23 @@ class MonthlyGridTests(TestCase):
         self.assertContains(page,'--grid-column-count:4')
         header=page.content.decode().split('data-grid-header-scroll',1)[1].split('</thead>',1)[0]
         self.assertLess(header.index('data-grid-period-header'),header.index('Показатель / ед.'))
+    def test_period_grid_flattens_redundant_single_work_package_and_keeps_finance(self):
+        self.composite.name=self.a.name;self.composite.unit=self.a.unit
+        self.composite.save(update_fields=['name','unit']);self.b.delete()
+        for params in [{},{'work_order':'work_object'}]:
+            page=self.client.get(self.url,params);self.assertEqual(page.status_code,200)
+            section=next(section for section in page.context['sections'] if section['kind']=='work')
+            if params:
+                parent=next(parent for root in section['hierarchy_by_work'] for parent in root['packages']
+                    if any(work['label']==self.a.name for work in parent['works']))
+                self.assertFalse(parent['is_package'])
+            else:
+                branch=next(branch for root in section['hierarchy'] for obj in root['objects']
+                    for branch in obj['branches'] if branch['label']==self.a.name)
+                self.assertFalse(branch['is_package']);self.assertTrue(branch['collapsed_package'])
+            html=page.content.decode();self.assertNotIn('Комплексная работа</span> '+self.a.name,html)
+            row=html.split(f'data-work-id="{self.composite.pk}"',1)[1].split('</tbody>',1)[0]
+            self.assertIn('data-work-finance',row);self.assertIn('data-grid-delete-work',row)
     def test_atomic_save_of_different_months_creates_only_changed_cells(self):
         response=self.send([self.patch(self.simple_row,JAN,'quantity',8),self.patch(self.simple_row,FEB,'quantity','12,5'),self.patch(self.people,MAR,'count',4)])
         self.assertEqual(response.status_code,200,response.content)

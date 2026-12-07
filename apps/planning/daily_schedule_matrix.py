@@ -12,7 +12,7 @@ from . import daily_schedule as service
 def matrix(schedule,entries):
     start,end=service.bounds(schedule.month)
     days=[start+timedelta(days=i) for i in range(end.day)]
-    works={w.pk:w for w in ProjectWork.objects.filter(company_id=schedule.company_id,pk__in=[e.metadata.get('id') for e in entries if e.kind=='work']).select_related('section','complex_object')}
+    works={w.pk:w for w in ProjectWork.objects.filter(company_id=schedule.company_id,pk__in=[e.metadata.get('id') for e in entries if e.kind=='work']).select_related('section','complex_object').prefetch_related('items')}
     brigades={b.pk:b for b in Brigade.objects.filter(company_id=schedule.company_id).select_related('group','macro_group')}
     equipment={e.pk:e for e in EquipmentType.objects.filter(company_id=schedule.company_id).select_related('category','parent__category')}
     grouped={kind:defaultdict(list) for kind in service.FIELDS};totals={kind:{} for kind in service.FIELDS}
@@ -47,6 +47,8 @@ def matrix(schedule,entries):
             work=works.get(entry.metadata.get('id'))
             from .plan_workbench import locate_work
             locate_work(entry,work)
+            if work:
+                entry.metadata={**entry.metadata,'unit':work.unit,'catalog_item_count':len(work.items.all())}
             group=entry.metadata.get('complex_object_name') or 'Самостоятельные работы'
         elif entry.kind=='labor':
             group=position_groups.get(first.get('brigade_id'),'Без группы')

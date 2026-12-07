@@ -91,6 +91,49 @@ class PlanHierarchyTests(TestCase):
             input_marker='data-grid-input' if url==self.gpr else 'smg-day-input'
             self.assertEqual(response.content.count(input_marker.encode()),regular.content.count(input_marker.encode()))
 
+    def test_single_same_named_and_unit_package_is_shown_as_work_with_finance(self):
+        name='Монтаж одинакового элемента'
+        package=ProjectWork.objects.create(company=self.company,section=self.section,complex_object=self.facility,
+            name=name,unit='м',unit_price=Decimal('125'),kind='COMPOSITE')
+        item=ProjectWorkItem.objects.create(company=self.company,project_work=package,name=name,unit='м',
+            quantity_per_unit=1,weight=100)
+        WorkMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,work=package,
+            quantity=0,item_quantities={str(item.pk):'5'})
+        add_work_branch(self.planner,self.schedule,'item:'+str(item.pk))
+        for url in [self.gpr,self.smg]:
+            for params in [{},{'work_order':'work_object'}]:
+                response=self.client.get(url,params);self.assertEqual(response.status_code,200)
+                section=response.context['plan_sections'][0]
+                if params:
+                    parent=next(parent for parent in section['hierarchy_by_work'][0]['packages']
+                        if any(work['label']==name for work in parent['works']))
+                    self.assertFalse(parent['is_package'])
+                    work=next(work for work in parent['works'] if work['label']==name)
+                    fragment=work['objects'][0]['entries'][0]
+                else:
+                    branch=next(branch for root in section['hierarchy'] for obj in root['objects']
+                        for branch in obj['branches'] if branch['label']==name)
+                    self.assertFalse(branch['is_package']);self.assertTrue(branch['collapsed_package'])
+                    fragment=branch['entries'][0]
+                self.assertTrue(fragment.collapsed_package);self.assertTrue(fragment.show_actions)
+                self.assertIsNotNone(fragment.finance)
+                html=response.content.decode();self.assertNotIn('Комплексная работа</span> '+name,html)
+                row=html.split(f'data-work-id="{package.pk}"',1)[1].split('</tbody>',1)[0]
+                self.assertIn('data-work-finance',row)
+
+    def test_single_same_named_package_with_another_unit_keeps_package_level(self):
+        name='Монтаж с другой единицей'
+        package=ProjectWork.objects.create(company=self.company,section=self.section,complex_object=self.facility,
+            name=name,unit='шт',kind='COMPOSITE')
+        item=ProjectWorkItem.objects.create(company=self.company,project_work=package,name=name,unit='м',
+            quantity_per_unit=1,weight=100)
+        WorkMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,work=package,
+            quantity=1,item_quantities={str(item.pk):'1'})
+        response=self.client.get(self.gpr);self.assertEqual(response.status_code,200)
+        branch=next(branch for root in response.context['plan_sections'][0]['hierarchy'] for obj in root['objects']
+            for branch in obj['branches'] if branch['label']==name)
+        self.assertTrue(branch['is_package']);self.assertFalse(branch['collapsed_package'])
+
     def test_resource_total_counts_shared_assignment_once_and_is_above_details(self):
         ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=3)
         row=fixtures.WorkResourceTests.assignment(self,self.version,count=2,end_date=date(2026,1,31),shifts_per_day=1,include_crew=False)

@@ -79,7 +79,8 @@ def matrix(user,version):
         if iswork:
             from types import SimpleNamespace
             from .plan_workbench import locate_work
-            located=SimpleNamespace(metadata={'id':work.pk,'kind':work.kind},label=label)
+            located=SimpleNamespace(metadata={'id':work.pk,'kind':work.kind,'unit':work.unit,
+                'catalog_item_count':len(items)},label=label)
             locate_work(located,work)
             entry.update(vars(located))
             entry['incomplete']=work.kind=='COMPOSITE' and len(included)<len(items)

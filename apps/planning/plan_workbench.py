@@ -72,6 +72,51 @@ def locate_work(entry,work):
     entry.hierarchy_path=' → '.join([section_name,object_name,entry.label])
 
 
+def _entry_value(entry,name,default=None):
+    return entry.get(name,default) if isinstance(entry,dict) else getattr(entry,name,default)
+
+
+def _visible_work_measures(entry):
+    measures=_entry_value(entry,'measures') or _entry_value(entry,'comparison',[]) or []
+    return [measure for measure in measures
+        if measure.get('field','') not in {'ready','work_total'} and not measure.get('computed_source')]
+
+
+def _measure_name_unit(measure):
+    label=str(measure.get('caption') or measure.get('label') or '')
+    name,separator,unit=label.rpartition(' · ')
+    return (name,unit) if separator else (label,'')
+
+
+def _same_label(left,right):
+    return ' '.join(str(left or '').split()).casefold()==' '.join(str(right or '').split()).casefold()
+
+
+def _redundant_single_work_package(entry,visible):
+    """Whether a one-item package is only a duplicate presentation level."""
+    metadata=_entry_value(entry,'metadata',{}) or {}
+    if metadata.get('kind')!='COMPOSITE' or len(visible)!=1:return False
+    item_count=metadata.get('catalog_item_count')
+    if item_count is None:item_count=len(metadata.get('items',[]))
+    work_name,work_unit=_measure_name_unit(visible[0])
+    return item_count==1 and _same_label(_entry_value(entry,'label'),work_name) and _same_label(metadata.get('unit'),work_unit)
+
+
+def _hierarchy_fragment(entry,measure,display_label,*,show_actions,collapsed_package=False):
+    fragment={**entry} if isinstance(entry,dict) else copy(entry)
+    if isinstance(fragment,dict):
+        if 'measures' in fragment:fragment['measures']=[measure]
+        if 'comparison' in fragment:fragment['comparison']=[measure]
+        fragment.update(display_label=display_label,fragment_mode=True,show_actions=show_actions,
+            collapsed_package=collapsed_package)
+    else:
+        if hasattr(fragment,'measures'):fragment.measures=[measure]
+        fragment.comparison=[measure];fragment.display_label=display_label
+        fragment.fragment_mode=True;fragment.show_actions=show_actions
+        fragment.collapsed_package=collapsed_package
+    return fragment
+
+
 def attach_work_hierarchy(sections):
     """Group by identity, never merge equally named objects from different sections."""
     for section in sections:
@@ -82,8 +127,14 @@ def attach_work_hierarchy(sections):
                 root=roots.setdefault(entry.hierarchy_section_key,{'key':entry.hierarchy_section_key,'label':entry.hierarchy_section_name,'objects':{}})
                 obj=root['objects'].setdefault(entry.hierarchy_object_key,{'key':entry.hierarchy_object_key,'label':entry.hierarchy_object_name,'has_object':entry.hierarchy_has_object,'branches':[]})
                 count=sum(bool(row.get('item_id_value')) for row in entry.comparison)
-                obj['branches'].append({'key':'work:'+str(entry.metadata.get('id') or entry.pk),'label':entry.label,'entries':[entry],
-                    'is_package':entry.metadata.get('kind')=='COMPOSITE','count':count,'work_count':count or 1})
+                visible=_visible_work_measures(entry);collapsed=_redundant_single_work_package(entry,visible)
+                if collapsed:
+                    work_label,_=_measure_name_unit(visible[0])
+                    rows=[_hierarchy_fragment(entry,visible[0],work_label,show_actions=True,collapsed_package=True)]
+                else:work_label=entry.label;rows=[entry]
+                obj['branches'].append({'key':'work:'+str(entry.metadata.get('id') or entry.pk),'label':work_label,'entries':rows,
+                    'is_package':entry.metadata.get('kind')=='COMPOSITE' and not collapsed,'count':count,'work_count':count or 1,
+                    'collapsed_package':collapsed})
         tree=[]
         for root in roots.values():
             root['objects']=sorted(root['objects'].values(),key=lambda obj:(obj['label'].casefold(),obj['key']))
@@ -103,22 +154,17 @@ def work_first_hierarchy(section):
         for entry in group['entries']:
             metadata=entry.get('metadata',{}) if isinstance(entry,dict) else entry.metadata
             composite=metadata.get('kind')=='COMPOSITE'
-            measures=entry.get('measures') if isinstance(entry,dict) else getattr(entry,'measures',None)
-            measures=measures or (entry.get('comparison',[]) if isinstance(entry,dict) else entry.comparison)
-            visible=[]
-            for measure in measures:
-                field=measure.get('field','')
-                if field in {'ready','work_total'} or measure.get('computed_source'):continue
-                visible.append(measure)
+            visible=_visible_work_measures(entry)
             if not visible:continue
             section_key=entry.get('hierarchy_section_key') if isinstance(entry,dict) else entry.hierarchy_section_key
             section_label=entry.get('hierarchy_section_name') if isinstance(entry,dict) else entry.hierarchy_section_name
             root=roots.setdefault(section_key,{'key':section_key,'label':section_label,'packages':{}})
             entry_label=entry.get('label') if isinstance(entry,dict) else entry.label
-            package_key=('package:'+entry_label.casefold()) if composite else 'standalone'
+            collapsed=_redundant_single_work_package(entry,visible)
+            package_key=('package:'+entry_label.casefold()) if composite and not collapsed else 'standalone'
             package=root['packages'].setdefault(package_key,{
-                'key':section_key+':'+package_key,'label':entry_label if composite else 'Самостоятельные работы',
-                'is_package':composite,'works':{},
+                'key':section_key+':'+package_key,'label':entry_label if composite and not collapsed else 'Самостоятельные работы',
+                'is_package':composite and not collapsed,'works':{},
             })
             object_key=entry.get('hierarchy_object_key') if isinstance(entry,dict) else entry.hierarchy_object_key
             object_label=entry.get('hierarchy_object_name') if isinstance(entry,dict) else entry.hierarchy_object_name
@@ -131,16 +177,8 @@ def work_first_hierarchy(section):
                 work=package['works'].setdefault(work_key,{
                     'key':package['key']+':'+work_key,'label':work_label,'objects':[],
                 })
-                fragment={**entry} if isinstance(entry,dict) else copy(entry)
-                if isinstance(fragment,dict):
-                    if 'measures' in fragment:fragment['measures']=[measure]
-                    if 'comparison' in fragment:fragment['comparison']=[measure]
-                    fragment['display_label']=object_label;fragment['fragment_mode']=True
-                    fragment['show_actions']=index==0
-                else:
-                    if hasattr(fragment,'measures'):fragment.measures=[measure]
-                    fragment.comparison=[measure];fragment.display_label=object_label
-                    fragment.fragment_mode=True;fragment.show_actions=index==0
+                fragment=_hierarchy_fragment(entry,measure,object_label,show_actions=index==0,
+                    collapsed_package=collapsed)
                 work['objects'].append({
                     'key':work['key']+':'+object_key+':'+str(metadata.get('id') or index),
                     'label':object_label,'has_object':has_object,'entries':[fragment],
@@ -198,7 +236,8 @@ def month_matrix(version,month,work_forms,resource_forms):
             except (ValueError,TypeError):pass
         quantity=form['quantity'].value()
         entry=SimpleNamespace(pk='work:'+form.prefix,label=work.name,kind='work',native_prefix=form.prefix,work_id=work.pk,
-            path=(work.complex_object.name+' → ' if work.complex_object_id else '')+work.name,metadata={'id':work.pk,'kind':work.kind},reference='',can_edit=True,comparison=[],
+            path=(work.complex_object.name+' → ' if work.complex_object_id else '')+work.name,
+            metadata={'id':work.pk,'kind':work.kind,'unit':work.unit,'catalog_item_count':len(items)},reference='',can_edit=True,comparison=[],
             errors=[str(error) for errors in form.errors.values() for error in errors],profile=True,incomplete=work.kind=='COMPOSITE' and len(included)<len(items))
         if work.kind=='COMPOSITE':
             entry.comparison.append(measure('Готовые комплексы · '+work.unit,quantity))
