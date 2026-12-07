@@ -97,10 +97,12 @@ def matrix(user,version):
                 elif row:value=item_values(row).get(str(item.pk),ZERO) if item else row.quantity if iswork else getattr(row,field)
                 else:value=None
                 measure['cells'].append({'month':month,'value':value,'id':row.pk if row else '', 'revision':row.updated_at.isoformat() if row else 'missing','editable':allowed})
-            # Resource counts are shown as person-/machine-month totals. A fuel
-            # balance is a stock value, so only that row has no additive total.
-            summed=sum((Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None),ZERO)
-            measure['total']=None if field=='balance' else summed
+            values=[Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None]
+            resource_level=field=='count' and kind in {'labor','equipment'}
+            # A position or machine is a monthly level: its period value is the
+            # highest planned month. Work volume and fuel expense stay additive.
+            measure['total']=None if field=='balance' else max(values,default=ZERO) if resource_level else sum(values,ZERO)
+            measure['total_mode']='peak' if resource_level else 'sum'
             measure['total_editable']=field!='ready' and any(cell['editable'] for cell in measure['cells']) and (iswork or kind in {'labor','equipment'})
             entry['measures'].append(measure)
         groups[kind][group].append(entry)
@@ -126,7 +128,14 @@ def matrix(user,version):
             label_group=labor_labels.get(first.get('brigade_id'),'Без группы') if kind=='labor' else machine_labels.get(first.get('equipment_type_id'),('Без группы','none'))[0] if kind=='equipment' else 'Связи работ и ресурсов'
             group=next((g for g in section['groups'] if g['label']==label_group),None)
             if not group:group={'label':label_group,'entries':[]};section['groups'].append(group)
-            group['entries'].append({'label':label,'assignment':True,'measures':[{'field':'liters' if kind=='fuel' else 'count','caption':'Расход · л' if kind=='fuel' else 'Среднее количество','cells':values,'total':sum((value['value'] for value in values),ZERO)}]})
+            resource_level=kind in {'labor','equipment'}
+            group['entries'].append({'label':label,'assignment':True,'measures':[{
+                'field':'liters' if kind=='fuel' else 'count',
+                'caption':'Расход · л' if kind=='fuel' else 'Среднее количество',
+                'cells':values,
+                'total':max((value['value'] for value in values),default=ZERO) if resource_level else sum((value['value'] for value in values),ZERO),
+                'total_mode':'peak' if resource_level else 'sum',
+            }]})
     from types import SimpleNamespace
     from .plan_workbench import attach_work_hierarchy
     for section in sections:
@@ -158,7 +167,7 @@ def matrix(user,version):
             for group in section['groups']:
                 group['unit']='чел.' if section['kind']=='labor' else 'ед.'
                 group['totals']=[{'month':month,'value':sum((Decimal(str(measure['cells'][index]['value'] or 0)) for entry in group['entries'] for measure in entry['measures'] if measure.get('field')=='count'),ZERO)} for index,month in enumerate(months)]
-                group['period_total']=sum((row['value'] for row in group['totals']),ZERO)
+                group['period_total']=max((row['value'] for row in group['totals']),default=ZERO)
         section['count']=sum(len(group['entries']) for group in section['groups'])
     return {'months':months,'sections':sections,'can_work':can_work,'can_resource':can_resource,'finance_summary':total(finance.values())}
 

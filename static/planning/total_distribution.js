@@ -22,5 +22,14 @@
   for(let index=0;index<remainder;index++)ticks[order[index%order.length].index]++;
   return ticks.map(value=>text(value,scale));
  }
- return {distribute};
+ function scaleProfile(total,values,step,fixedValues=[]){
+  if(!Array.isArray(values)||!values.length)throw new RangeError('No editable cells.');
+  if(!Array.isArray(fixedValues))throw new TypeError('Invalid fixed values.');
+  const scale=scaleFor(step),target=Math.round(numeric(total)*scale),locked=fixedValues.map(value=>Math.round(numeric(value)*scale));
+  if(locked.length&&Math.max(...locked)>target)throw new RangeError('Total is below the locked value.');
+  const current=values.map(value=>Math.round(numeric(value)*scale)),peak=Math.max(...current,...locked);
+  if(!peak)return current.map(()=>text(target,scale));
+  return current.map(value=>text(Math.round(value*target/peak),scale));
+ }
+ return {distribute,scaleProfile};
 });
