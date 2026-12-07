@@ -5,6 +5,7 @@ The visible matrix binds to those fields; it does not introduce another store.
 """
 import json
 from collections import defaultdict
+from copy import copy
 from decimal import Decimal,InvalidOperation
 from types import SimpleNamespace
 from django.core.exceptions import ValidationError
@@ -92,6 +93,71 @@ def attach_work_hierarchy(sections):
             root['count']=sum(obj['count'] for obj in root['objects'])
             tree.append(root)
         section['hierarchy']=sorted(tree,key=lambda node:(node['label'].casefold(),node['key']))
+        section['hierarchy_by_work']=work_first_hierarchy(section)
+
+
+def work_first_hierarchy(section):
+    """Build section → package → work → complex object with each control rendered once."""
+    roots={}
+    for group in section['groups']:
+        for entry in group['entries']:
+            metadata=entry.get('metadata',{}) if isinstance(entry,dict) else entry.metadata
+            composite=metadata.get('kind')=='COMPOSITE'
+            measures=entry.get('measures') if isinstance(entry,dict) else getattr(entry,'measures',None)
+            measures=measures or (entry.get('comparison',[]) if isinstance(entry,dict) else entry.comparison)
+            visible=[]
+            for measure in measures:
+                field=measure.get('field','')
+                if field in {'ready','work_total'} or measure.get('computed_source'):continue
+                visible.append(measure)
+            if not visible:continue
+            section_key=entry.get('hierarchy_section_key') if isinstance(entry,dict) else entry.hierarchy_section_key
+            section_label=entry.get('hierarchy_section_name') if isinstance(entry,dict) else entry.hierarchy_section_name
+            root=roots.setdefault(section_key,{'key':section_key,'label':section_label,'packages':{}})
+            entry_label=entry.get('label') if isinstance(entry,dict) else entry.label
+            package_key=('package:'+entry_label.casefold()) if composite else 'standalone'
+            package=root['packages'].setdefault(package_key,{
+                'key':section_key+':'+package_key,'label':entry_label if composite else 'Самостоятельные работы',
+                'is_package':composite,'works':{},
+            })
+            object_key=entry.get('hierarchy_object_key') if isinstance(entry,dict) else entry.hierarchy_object_key
+            object_label=entry.get('hierarchy_object_name') if isinstance(entry,dict) else entry.hierarchy_object_name
+            has_object=entry.get('hierarchy_has_object') if isinstance(entry,dict) else entry.hierarchy_has_object
+            for index,measure in enumerate(visible):
+                item_id=measure.get('item_id') or measure.get('item_id_value')
+                measure_label=measure.get('caption') or measure.get('label') or entry_label
+                work_label=measure_label.rsplit(' · ',1)[0] if composite else entry_label
+                work_key='work:'+measure_label.casefold() if composite else 'work:'+entry_label.casefold()
+                work=package['works'].setdefault(work_key,{
+                    'key':package['key']+':'+work_key,'label':work_label,'objects':[],
+                })
+                fragment={**entry} if isinstance(entry,dict) else copy(entry)
+                if isinstance(fragment,dict):
+                    if 'measures' in fragment:fragment['measures']=[measure]
+                    if 'comparison' in fragment:fragment['comparison']=[measure]
+                    fragment['display_label']=object_label;fragment['fragment_mode']=True
+                    fragment['show_actions']=index==0
+                else:
+                    if hasattr(fragment,'measures'):fragment.measures=[measure]
+                    fragment.comparison=[measure];fragment.display_label=object_label
+                    fragment.fragment_mode=True;fragment.show_actions=index==0
+                work['objects'].append({
+                    'key':work['key']+':'+object_key+':'+str(metadata.get('id') or index),
+                    'label':object_label,'has_object':has_object,'entries':[fragment],
+                })
+    tree=[]
+    for root in roots.values():
+        packages=[]
+        for package in root['packages'].values():
+            works=[]
+            for work in package['works'].values():
+                work['objects'].sort(key=lambda node:(node['label'].casefold(),node['key']))
+                work['count']=len(work['objects']);works.append(work)
+            package['works']=sorted(works,key=lambda node:(node['label'].casefold(),node['key']))
+            package['count']=sum(work['count'] for work in package['works']);packages.append(package)
+        root['packages']=sorted(packages,key=lambda node:(not node['is_package'],node['label'].casefold(),node['key']))
+        root['count']=sum(package['count'] for package in root['packages']);tree.append(root)
+    return sorted(tree,key=lambda node:(node['label'].casefold(),node['key']))
 
 
 def month_matrix(version,month,work_forms,resource_forms):

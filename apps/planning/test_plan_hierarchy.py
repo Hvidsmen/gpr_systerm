@@ -61,6 +61,33 @@ class PlanHierarchyTests(TestCase):
             self.assertFalse(obj['branches'][0]['is_package'])
             self.assertEqual(obj['branches'][0]['entries'][0].metadata['id'],self.simple.pk)
 
+    def test_alternative_view_groups_same_work_before_complex_objects(self):
+        other_object=ComplexObject.objects.create(company=self.company,construction_object=self.obj,
+            section=self.section,name='УЗА 2')
+        other=ProjectWork.objects.create(company=self.company,section=self.section,complex_object=other_object,
+            name=self.composite.name,unit='шт',kind='COMPOSITE')
+        ProjectWorkItem.objects.create(company=self.company,project_work=other,name=self.a.name,
+            unit=self.a.unit,quantity_per_unit=self.a.quantity_per_unit)
+        WorkMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,work=other,quantity=0)
+        add_entry(self.planner,self.schedule,{'kind':'work','work':other})
+        for url in [self.gpr,self.smg]:
+            regular=self.client.get(url);self.assertEqual(regular.status_code,200)
+            response=self.client.get(url,{'work_order':'work_object'});self.assertEqual(response.status_code,200)
+            section=response.context['plan_sections'][0]
+            package=section['hierarchy_by_work'][0]['packages'][0]
+            self.assertEqual(package['label'],self.composite.name)
+            work=next(row for row in package['works'] if row['label']==self.a.name)
+            self.assertEqual([node['label'] for node in work['objects']],['УЗА 1','УЗА 2'])
+            self.assertContains(response,'data-plan-hierarchy-order')
+            self.assertContains(response,'data-plan-level="work"')
+            html=response.content.decode()
+            self.assertLess(html.index('Комплексная работа</span> '+self.composite.name),
+                html.index('Работа</span> '+self.a.name))
+            self.assertLess(html.index('Работа</span> '+self.a.name),
+                html.index('Комплексный объект</span> УЗА 1'))
+            input_marker='data-grid-input' if url==self.gpr else 'smg-day-input'
+            self.assertEqual(response.content.count(input_marker.encode()),regular.content.count(input_marker.encode()))
+
     def test_resource_total_counts_shared_assignment_once_and_is_above_details(self):
         ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=3)
         row=fixtures.WorkResourceTests.assignment(self,self.version,count=2,end_date=date(2026,1,31),shifts_per_day=1,include_crew=False)

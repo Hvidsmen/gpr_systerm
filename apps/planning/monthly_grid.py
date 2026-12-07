@@ -75,6 +75,7 @@ def matrix(user,version):
             located=SimpleNamespace(metadata={'id':work.pk,'kind':work.kind},label=label)
             locate_work(located,work)
             entry.update(vars(located))
+            entry['incomplete']=work.kind=='COMPOSITE' and len(included)<len(items)
             entry['finance']=total(finance[r.pk] for r in cells_by_month.values())
         for field,caption,item in fields:
             measure={'field':field,'caption':caption,'item_id':item.pk if item else '', 'norm':item.quantity_per_unit if item else '', 'cells':[],'step':'0.000001' if item else '1' if field=='count' else '0.001' if iswork else '0.01'}
@@ -126,6 +127,7 @@ def matrix(user,version):
             adapted={'kind':'work','groups':[{'entries':[SimpleNamespace(**entry,pk=entry['source'],comparison=[{'item_id_value':m['item_id']} for m in entry['measures']]) for entry in group['entries']]} for group in section['groups']]}
             attach_work_hierarchy([adapted])
             section['hierarchy']=adapted.get('hierarchy',[])
+            section['hierarchy_by_work']=adapted.get('hierarchy_by_work',[])
         if section['kind'] in {'labor','equipment'}:
             order=labor_group_order if section['kind']=='labor' else equipment_group_order
             section['groups'].sort(key=lambda group:order(group['label']))

@@ -51,6 +51,7 @@ class WorkspaceMonths(View):
             'branch_open_level':request.POST.get('branch_level','object') if add_kind=='work' else '',
             'gpr_single_page':True,'gpr_period_grid':True,'table_editable':data['can_work'] or data['can_resource'],'plan_can_add_work':data['can_work'],
             'plan_can_launch_approval':can_launch,
+            'work_hierarchy_order':'work_object' if request.GET.get('work_order')=='work_object' else 'object_work',
             'selected_month':months[0] if months else version.start_date.replace(day=1),
             'add_work_form':add_form if add_kind=='work' else branch,'add_resource_form':add_form if add_kind=='resource' else resource,
             'add_kind':add_kind,'grid_colspan':len(months)+2,'resource_month_options':[{'month':month,'checked':add_kind!='resource' or month.isoformat() in request.POST.getlist('months')} for month in months],

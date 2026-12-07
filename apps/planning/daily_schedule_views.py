@@ -117,6 +117,7 @@ class DailyScheduleDetail(View):
         if parent_data:parent_data['rows']=[row for row in parent_data['rows'] if not (row['kind'] in {'labor','equipment'} and row['unit']=='ч')]
         month_options=[{'month':s.month,'url':reverse('planning:daily_schedule_detail',args=[s.pk])} for s in editor['smg_month_choices']]
         unified={'plan_is_daily':True,'plan_kind_label':'СМГ','plan_sections':layout['sections'],'plan_month':schedule.month,
+            'work_hierarchy_order':'work_object' if request.GET.get('work_order')=='work_object' else 'object_work',
             'plan_month_options':month_options,'plan_years':sorted({s['month'].year for s in month_options}),
             'plan_can_add_work':editable and role_code(request.user) in PLAN_ROLES,'plan_can_add_resources':editable and bool(resource_editor),
             'plan_add_form':add_form,'plan_add_url':request.path,

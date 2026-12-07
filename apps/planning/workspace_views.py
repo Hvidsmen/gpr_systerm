@@ -405,6 +405,7 @@ class WorkspaceEdit(View):
             "future_manual": bool(
                 version.planning_month and selected > version.planning_month
             ),
+            "work_hierarchy_order": "work_object" if request.GET.get("work_order") == "work_object" else "object_work",
         }
 
     def get(self, request, pk):
