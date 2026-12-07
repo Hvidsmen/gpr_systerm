@@ -141,6 +141,7 @@ def matrix(user,version):
             for group in section['groups']:
                 group['unit']='чел.' if section['kind']=='labor' else 'ед.'
                 group['totals']=[{'month':month,'value':sum((Decimal(str(measure['cells'][index]['value'] or 0)) for entry in group['entries'] for measure in entry['measures'] if measure.get('field')=='count'),ZERO)} for index,month in enumerate(months)]
+                group['period_total']=sum((row['value'] for row in group['totals']),ZERO)
         section['count']=sum(len(group['entries']) for group in section['groups'])
     return {'months':months,'sections':sections,'can_work':can_work,'can_resource':can_resource,'finance_summary':total(finance.values())}
 

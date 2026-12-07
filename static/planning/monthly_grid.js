@@ -15,10 +15,13 @@
  function resourceTotals(){
   root.querySelectorAll('[data-grid-resource-group]').forEach(group=>{
    const rows=[...group.querySelectorAll('[data-grid-entry]')].filter(entry=>!entry.hidden);
+   let periodTotal=0;
    group.querySelectorAll('[data-grid-total-month]').forEach(target=>{
     let total=0;for(const entry of rows){const cell=entry.querySelector('[data-field="count"] [data-month="'+target.dataset.gridTotalMonth+'"]');if(cell){const value=numeric(cell.querySelector('input')?.value??cell.dataset.value);if(Number.isFinite(value))total+=value;}}
+    periodTotal+=total;
     target.dataset.value=String(total);target.querySelector('[data-grid-total-number]').textContent=new Intl.NumberFormat('ru-RU').format(Math.max(0,Math.ceil(total-Number.EPSILON*Math.max(1,Math.abs(total))*8)));
    });
+   const period=group.querySelector('[data-grid-total-period]');if(period){period.dataset.value=String(periodTotal);period.querySelector('[data-grid-total-number]').textContent=periodNumber.format(periodTotal);}
   });
  }
  function recalculate(entry){const norms=JSON.parse(entry.dataset.norms||'{}');if(!Object.keys(norms).length)return;const total=entry.querySelector('[data-field=ready]');if(!total)return;

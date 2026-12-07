@@ -72,6 +72,8 @@ class MonthlyGridTests(TestCase):
     def test_work_and_resource_rows_show_period_totals(self):
         WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=Decimal('7.5'))
         ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=FEB,kind='labor',brigade=self.brigade,count=3)
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=2)
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=FEB,kind='equipment',equipment_type=self.equipment,count=4)
         page=self.client.get(self.url);self.assertEqual(page.status_code,200)
         work_section=next(section for section in page.context['sections'] if section['kind']=='work')
         simple=next(entry for group in work_section['groups'] for entry in group['entries'] if entry['metadata']['id']==self.simple.pk)
@@ -79,8 +81,13 @@ class MonthlyGridTests(TestCase):
         labor_section=next(section for section in page.context['sections'] if section['kind']=='labor')
         labor=next(entry for group in labor_section['groups'] for entry in group['entries'] if not entry.get('assignment'))
         self.assertEqual(labor['measures'][0]['total'],Decimal(5))
+        labor_group=next(group for group in labor_section['groups'] if labor in group['entries'])
+        self.assertEqual(labor_group['period_total'],Decimal(5))
+        equipment_section=next(section for section in page.context['sections'] if section['kind']=='equipment')
+        self.assertEqual(equipment_section['groups'][0]['period_total'],Decimal(6))
         self.assertContains(page,'data-grid-period-header')
         self.assertContains(page,'data-grid-row-total')
+        self.assertContains(page,'data-grid-total-period',count=2)
         self.assertContains(page,'data-grid-total-input',count=3)
         self.assertContains(page,'--grid-column-count:4')
         header=page.content.decode().split('data-grid-header-scroll',1)[1].split('</thead>',1)[0]
