@@ -101,7 +101,7 @@ def matrix(user,version):
             # balance is a stock value, so only that row has no additive total.
             summed=sum((Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None),ZERO)
             measure['total']=None if field=='balance' else summed
-            measure['total_editable']=iswork and field!='ready' and any(cell['editable'] for cell in measure['cells'])
+            measure['total_editable']=field!='ready' and any(cell['editable'] for cell in measure['cells']) and (iswork or kind in {'labor','equipment'})
             entry['measures'].append(measure)
         groups[kind][group].append(entry)
     for kind,title in [('work','Работы'),('labor','Должности'),('equipment','Техника'),('fuel','ГСМ')]:
