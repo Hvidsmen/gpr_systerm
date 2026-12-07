@@ -52,7 +52,7 @@ class PreparationTests(TestCase):
         self.assertTrue(WorkTask.objects.filter(key=f'prepare-resources:{record.pk}',status='DONE').exists())
         launch=WorkTask.objects.get(key=f'gpr-submit:{self.version.pk}:{record.pk}')
         self.assertEqual((launch.assigned_to,launch.status),(self.planner,'OPEN'))
-        with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.manager,'submit')
+        self.assertTrue(preparation.submission_actor_allowed(self.manager,self.version,record))
         with self.assertRaises(PermissionDenied):GlobalPlanService.transition(self.version,self.other_manager,'submit')
         self.client.force_login(self.planner)
         self.assertEqual(self.client.post(
@@ -206,8 +206,7 @@ class PreparationTests(TestCase):
         self.assertTrue(estimate_review.check_valid(schedule,task))
         with self.assertRaises(PermissionDenied):preparation.ready(self.planner,schedule)
         preparation.ready(self.manager,schedule)
-        with self.assertRaises(PermissionDenied):smg_transition(self.manager,schedule,'submit')
-        result=smg_transition(self.planner,schedule,'submit')
+        result=smg_transition(self.manager,schedule,'submit')
         self.assertEqual(result.status,'SUBMITTED')
         for role,action in [('MANAGER','approve_project'),('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'),('CEO','approve')]:
             result=smg_transition(self.approvers[role],result,action)

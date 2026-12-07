@@ -115,7 +115,7 @@ def approval_role(user):
 
 def require_global_action(user, action):
     roles = {
-        'submit': {'PLANNER'},
+        'submit': {'PLANNER','MANAGER','SITE_CHIEF'},
         **ACTION_ROLES,
         'approve': {'CEO'},
         'complete': {'CEO'},

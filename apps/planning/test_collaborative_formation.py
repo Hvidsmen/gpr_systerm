@@ -1,7 +1,7 @@
 from datetime import date
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.models import AccessGroup,Role,User
@@ -85,11 +85,11 @@ class CollaborativeFormationTests(TestCase):
         preparation.handoff(self.planner,self.version,self.manager,self.estimator)
         self.assertFalse(record.resource_editors.exists())
 
-    def test_planner_launches_and_selected_project_participant_closes_stage(self):
+    def test_selected_project_participant_launches_and_closes_stage(self):
         self.prepare()
         with self.assertRaises(PermissionDenied):
-            GlobalPlanService.transition(self.version, self.manager, 'submit')
-        submitted = GlobalPlanService.transition(self.version, self.planner, 'submit')
+            GlobalPlanService.transition(self.version, self.site_chief, 'submit')
+        submitted = GlobalPlanService.transition(self.version, self.manager, 'submit')
         self.assertEqual(submitted.status, 'SUBMITTED')
         submitted = GlobalPlanService.transition(
             submitted, self.manager, 'approve_project',
@@ -536,7 +536,11 @@ class CollaborativeFormationTests(TestCase):
             self.assertIn('Всем службам повторно проверить расчёт.',task.description)
             self.assertEqual(TaskEmailNotice.objects.get(task=task).status,'PENDING')
 
-    def test_smg_submission_is_also_controlled_by_planner(self):
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    })
+    def test_assigned_project_participant_can_launch_smg_submission(self):
         from .independent_smg import create
         from .daily_schedule_table import add_entry
 
@@ -544,9 +548,37 @@ class CollaborativeFormationTests(TestCase):
         add_entry(self.planner, schedule, {'kind': 'work', 'work': self.simple})
         self.prepare(schedule)
         with self.assertRaises(PermissionDenied):
-            smg_transition(self.manager, schedule, 'submit')
-        submitted = smg_transition(self.planner, schedule, 'submit')
+            smg_transition(self.site_chief, schedule, 'submit')
+
+        self.client.force_login(self.manager)
+        page = self.client.get(reverse('planning:daily_schedule_detail', args=[schedule.pk]))
+        self.assertEqual(page.status_code, 200)
+        self.assertTrue(page.context['smg_can_launch_approval'])
+        self.assertContains(page, 'Запустить согласование')
+
+        submitted = smg_transition(self.manager, schedule, 'submit')
         self.assertEqual(submitted.status, 'SUBMITTED')
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    })
+    def test_assigned_site_chief_sees_and_can_launch_gpr_submission(self):
+        preparation.handoff(self.planner, self.version, self.site_chief, self.estimator)
+        preparation.ready(self.site_chief, self.version)
+
+        self.client.force_login(self.site_chief)
+        page = self.client.get(reverse('planning:workspace_edit', args=[self.version.pk]))
+        self.assertEqual(page.status_code, 200)
+        self.assertTrue(page.context['plan_can_launch_approval'])
+        self.assertContains(page, 'Запустить согласование')
+
+        response = self.client.post(reverse(
+            'planning:global_action', args=[self.version.pk, 'submit'],
+        ))
+        self.assertEqual(response.status_code, 302)
+        self.version.refresh_from_db()
+        self.assertEqual(self.version.status, 'SUBMITTED')
 
     def test_confirmed_smg_service_edit_reopens_only_its_task(self):
         from .daily_schedule_table import add_entry

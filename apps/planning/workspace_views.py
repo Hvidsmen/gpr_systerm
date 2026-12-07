@@ -27,6 +27,7 @@ from .workspace_forms import (
 )
 from .workspace_services import WorkspaceService, months_between, month_start
 from .global_services import comparison
+from . import preparation
 
 
 def workspace_for(request, pk):
@@ -364,7 +365,7 @@ class WorkspaceEdit(View):
             'plan_years':sorted({m.year for m in allowed_months}),'plan_month_options':[{'month':m,'url':reverse('planning:workspace_edit',args=[version.pk])+'?month='+m.isoformat()} for m in allowed_months],
             'plan_can_add_work':can_work,'plan_can_add_resources':resource_data['can_prepare_resources'],'table_editable':can_work or resource_data['can_prepare_resources'],
             'plan_add_form':configure_add_form(AddEntryForm(schedule=version,user=request.user),request.user,version) if resource_data['can_prepare_resources'] else None,
-            'plan_can_launch_approval':role_code(request.user) in {'ADMIN','PLANNER'} and version.status in {'DRAFT','REJECTED'} and bool(resource_data.get('resource_preparation')) and resource_data.get('resources_ready',False),
+            'plan_can_launch_approval':preparation.submission_actor_allowed(request.user,version,resource_data.get('resource_preparation')) and version.status in {'DRAFT','REJECTED'} and bool(resource_data.get('resource_preparation')) and resource_data.get('resources_ready',False),
             'plan_add_url':reverse('planning:workspace_edit',args=[version.pk])+'?month='+selected.isoformat(),
             **resource_data, **approval, **path_context(version,{**resource_data,**approval},request.user),
             'object':version,'gpr_single_page':True,'editor_has_errors':request.method=='POST',

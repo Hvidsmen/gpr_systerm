@@ -33,7 +33,8 @@ class WorkspaceMonths(View):
         from .approval_workflow import panel
         from .gpr_ui import path_context
         info={**context(request.user,version),**panel(version,request.user)}
-        can_launch=role_code(request.user) in {'ADMIN','PLANNER'} and version.status in {'DRAFT','REJECTED'} and bool(info.get('resource_preparation')) and info.get('resources_ready',False)
+        from . import preparation
+        can_launch=preparation.submission_actor_allowed(request.user,version,info.get('resource_preparation')) and version.status in {'DRAFT','REJECTED'} and bool(info.get('resource_preparation')) and info.get('resources_ready',False)
         from .work_selection_views import BranchForm
         from .daily_schedule_table_forms import AddEntryForm
         months=data['months'];initial={'months':[m.isoformat() for m in months]}

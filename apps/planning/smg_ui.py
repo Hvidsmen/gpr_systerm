@@ -28,7 +28,7 @@ def editor_context(user,schedule,approval):
         elif sections:instruction='Проверьте свой раздел: '+', '.join(sections)+'. Согласуйте его или верните СМГ на доработку с причиной.'
         else:instruction='СМГ на согласовании. Дневные значения зафиксированы; ожидайте решений участников.'
     elif role in PLAN_ROLES:instruction='Заполните работы, объёмы и дни, организуйте совместное формирование ресурсов. После подтверждения ресурсов можно запустить согласование служб; окончательное утверждение дождётся проверки цен.'
-    elif manager:instruction='Определите базовые ресурсы и передайте профильные разделы СБО, РММ и технической службе. После их подтверждений завершите ресурсную часть. Согласование запускает планировщик.'
+    elif manager:instruction='Определите базовые ресурсы и передайте профильные разделы СБО, РММ и технической службе. После их подтверждений завершите ресурсную часть и запустите согласование.'
     elif role=='TECH_HEAD':instruction='Скорректируйте технику, ГСМ и должности назначенных групп. Остальные строки доступны для просмотра.'
     elif role=='SBO_HEAD':instruction='Скорректируйте должности назначенных групп. Остальные строки доступны для просмотра.'
     elif role=='RMM_SERVICE':instruction='Скорректируйте должности назначенных групп и подтвердите готовность своего раздела.'
@@ -44,6 +44,6 @@ def editor_context(user,schedule,approval):
     return {**catalogue_context(user,schedule),**path,**preparation.task_context(user,schedule),**services,'smg_can_return_applied':role=='ADMIN' and schedule.status=='APPLIED',
         'smg_return_comment':max(rejections,key=lambda d:d.pk).comment if returned and rejections else '',
         'smg_resource_ready':resources,'smg_can_confirm':draft and bool(manager and record) and services['profile_services_current'],'smg_can_handoff':draft and role in PLAN_ROLES,
-        'smg_can_launch_approval':draft and role in PLAN_ROLES and bool(record) and resources,
+        'smg_can_launch_approval':draft and preparation.submission_actor_allowed(user,schedule,record) and bool(record) and resources,
         'smg_handoff_form':HandoffForm(company=user.company,initial={'manager':record.manager_id if record else None,'estimator':latest.assigned_to_id if latest else None}) if draft and role in PLAN_ROLES else None,
         'smg_latest_review':latest if role in {'ADMIN','PLANNER','ESTIMATOR'} else None,'smg_month_choices':list(months.values())}

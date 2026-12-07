@@ -48,7 +48,7 @@ def handoff(estimate):
         assigned=planner(schedule,estimate)
         actor_id=estimate.events.filter(action='APPROVED').order_by('-pk').values_list('actor_id',flat=True).first() or estimate.assigned_to_id
         checked=estimate_review.check_valid(schedule,estimate)
-        description=('Проверка цен завершена. ' if checked else 'Проверка цен выполняется параллельно. ')+('Планировщик проверяет ресурсную часть и маршрут, затем запускает согласование. Финальное утверждение откроется после завершения проверки сметчика.')
+        description=('Проверка цен завершена. ' if checked else 'Проверка цен выполняется параллельно. ')+('Планировщик или назначенный руководитель проверяет ресурсную часть и маршрут, затем запускает согласование. Финальное утверждение откроется после завершения проверки сметчика.')
         task=ensure(estimate.company,key,kind='SUBMISSION',title=next_action(schedule),description=description,assigned_to=assigned,target_role='' if assigned else 'PLANNER',created_by_id=actor_id,schedule=schedule,estimate=estimate,construction_object_id=schedule.construction_object_id,due_date=timezone.localdate()+timedelta(days=1))
         if task.description!=description:task.description=description;task.save(update_fields=['description'])
         if task.title!=next_action(schedule):task.title=next_action(schedule);task.save(update_fields=['title'])

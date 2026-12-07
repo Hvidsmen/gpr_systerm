@@ -1,4 +1,4 @@
-"""Collaborative formation followed by planner-controlled submission."""
+"""Collaborative formation followed by submission by an authorized plan participant."""
 import hashlib,json
 from datetime import timedelta
 from django.core.exceptions import PermissionDenied,ValidationError
@@ -232,7 +232,7 @@ def handoff(user,owner,manager,estimator):
     if worktask is None:
         previous=candidates.order_by('-pk').first()
         task_key=(f'prepare-resources:{preparation.pk}:retry:{uuid4()}' if previous and previous.status=='CLOSED_ADMIN' else previous.key if previous else f'prepare-resources:{preparation.pk}')
-        worktask=ensure(owner.company,task_key,kind='RESOURCES',title='Определить ресурсы для выполнения работ',description='Работы параллельно проверяет сметчик. Совместно подготовьте ресурсную часть; после подтверждения планировщик проверит маршрут и запустит согласование.',assigned_to=manager,created_by=user,construction_object_id=owner.construction_object_id,**key)
+        worktask=ensure(owner.company,task_key,kind='RESOURCES',title='Определить ресурсы для выполнения работ',description='Работы параллельно проверяет сметчик. Совместно подготовьте ресурсную часть; после подтверждения проверьте маршрут и запустите согласование сами либо передайте запуск планировщику.',assigned_to=manager,created_by=user,construction_object_id=owner.construction_object_id,**key)
     worktask.assigned_to=manager;worktask.save(update_fields=['assigned_to'])
     from .task_services import event
     event(worktask,user,'Передано на формирование',f'Ресурсная часть: {manager.full_name}. Работы параллельно переданы сметчику.')
@@ -491,18 +491,30 @@ def ready(user,owner):
 
 
 def require_submission(user,owner):
-    require_roles(user,{'ADMIN','PLANNER'})
+    require_roles(user,{'ADMIN','PLANNER','MANAGER','SITE_CHIEF'})
     if user.company_id!=owner.company_id:raise PermissionDenied
     preparation=record(owner)
     if not preparation:raise ValidationError('Сначала передайте работы руководителю проекта и сметчику.')
+    if not submission_actor_allowed(user,owner,preparation):
+        raise PermissionDenied('Запустить согласование может планировщик или назначенный руководитель проекта / начальник участка.')
     from core.permissions import require_planning_object
-    require_planning_object(user,owner.construction_object_id)
+    if preparation.manager_id!=user.pk:require_planning_object(user,owner.construction_object_id)
     from apps.resources.catalogue_review import require_reviewed
     require_reviewed(owner)
     if not services_current(owner,preparation):raise ValidationError('Профильные службы должны подтвердить актуальные ресурсы.')
     if not preparation.resources_ready_at or preparation.resources_fingerprint!=resource_signature(owner):raise ValidationError('Руководитель проекта или начальник участка должен подтвердить ресурсную часть. После изменений подтвердите ресурсы заново.')
     # Resource and departmental approval may start while the estimator is
     # still checking prices. Final approval remains gated by that check.
+
+
+def submission_actor_allowed(user,owner,preparation=None):
+    """Allow the planner or this plan's appointed project participant to submit."""
+    if user.company_id!=owner.company_id:return False
+    codes=role_codes(user)
+    if not codes.isdisjoint({'ADMIN','PLANNER'}):return True
+    preparation=preparation or record(owner)
+    return bool(preparation and not preparation.returned_to_planner_at
+        and preparation.manager_id==user.pk and not codes.isdisjoint({'MANAGER','SITE_CHIEF'}))
 
 
 def submitted(owner,user):
