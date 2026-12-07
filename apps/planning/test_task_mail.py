@@ -3,7 +3,7 @@ from django.test import TestCase,override_settings
 from django.urls import reverse
 
 from apps.accounts.approval_mail import queue_task as queue_approval
-from apps.accounts.invitation_models import CompanyMailSettings
+from apps.accounts.invitation_models import CompanyMailSettings,SentEmail
 from apps.accounts.models import ApprovalNotice,Company,Role,User
 from .models import TaskEmailNotice,WorkTask
 
@@ -38,6 +38,10 @@ class TaskEmailTests(TestCase):
         self.assertIn('Планировщик Пётр',mail.outbox[0].body)
         self.assertIn('Добавьте технику и должности.',mail.outbox[0].body)
         self.assertIn(reverse('planning:task_detail',args=[task.pk]),mail.outbox[0].body)
+        logged=SentEmail.objects.get(category='TASK')
+        self.assertEqual((logged.status,logged.recipients,logged.intended_user_id),
+            ('SENT',[self.admin.email],self.assignee.pk))
+        self.assertEqual((logged.subject,logged.text_body),(mail.outbox[0].subject,mail.outbox[0].body))
         self.client.force_login(self.admin)
         settings_page=self.client.get(reverse('accounts:approval_settings'))
         self.assertContains(settings_page,'Последние письма по заданиям')
@@ -67,6 +71,9 @@ class TaskEmailTests(TestCase):
             ('SENT',[self.admin.email]))
         self.assertEqual(len(mail.outbox),2)
         self.assertTrue(mail.outbox[1].subject.startswith('Согласование:'))
+        approval_log=SentEmail.objects.get(category='APPROVAL')
+        self.assertEqual((approval_log.recipients,approval_log.intended_user_id),
+            ([self.admin.email],self.assignee.pk))
 
     def test_admin_can_resend_regular_task_email_from_task_card(self):
         with self.captureOnCommitCallbacks(execute=True):

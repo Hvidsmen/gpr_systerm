@@ -15,7 +15,7 @@ from django.utils import timezone
 from core.permissions import require_roles
 from .models import User
 from .invitation_models import InvitationBatch,UserInvitation
-from . import invitation_mail
+from . import email_log,invitation_mail
 
 MAX_RECIPIENTS=5000
 
@@ -207,7 +207,15 @@ def drain(limit=50,seconds=30):
             try:
                 message=EmailMultiAlternatives(item.subject,item.body,invitation_mail.sender(cfg),[item.recipient_email],connection=conn,headers={'Message-ID':'<portal-invitation-'+str(item.pk)+'@'+cfg['from_email'].rsplit('@',1)[-1]+'>'})
                 message.attach_alternative(item.html_body,'text/html')
-                if message.send()!=1:raise smtplib.SMTPException('Backend did not accept message')
+                backend='SMTP' if isinstance(conn,invitation_mail.SMTPBackend) else type(conn).__module__.rsplit('.',1)[-1][:12].upper()
+                entry=email_log.create(message,company,'INVITATION',intended_user=recipient,
+                    intended_name=item.full_name,intended_email=item.recipient_email,backend=backend)
+                try:
+                    if message.send()!=1:raise smtplib.SMTPException('Backend did not accept message')
+                except Exception as exc:
+                    uncertain=isinstance(exc,(socket.timeout,ConnectionError,smtplib.SMTPServerDisconnected)) or (isinstance(exc,OSError) and not isinstance(exc,smtplib.SMTPException))
+                    email_log.failed(entry,safe_mail_error(exc),unknown=uncertain);raise
+                email_log.sent(entry)
                 UserInvitation.objects.filter(pk=item.pk,status='SENDING').update(status='SENT',sent_at=timezone.now(),error='');sent+=1
             except Exception as exc:
                 uncertain=isinstance(exc,(socket.timeout,ConnectionError,smtplib.SMTPServerDisconnected)) or (isinstance(exc,OSError) and not isinstance(exc,smtplib.SMTPException))

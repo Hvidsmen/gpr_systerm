@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block title %}Отправленные письма · ЯДС ОС{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div><h1 class="h3 mb-1">Отправленные письма</h1><p class="text-muted mb-0">Журнал исходящей почты вашей компании. Каждая повторная отправка сохраняется отдельно.</p></div>
+</div>
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-lg-6"><label class="form-label" for="mail-search">Поиск</label><input id="mail-search" class="form-control" name="q" value="{{ q }}" placeholder="Получатель, адрес, тема или текст письма"></div>
+    <div class="col-md-3"><label class="form-label" for="mail-category">Тип письма</label><select id="mail-category" class="form-select" name="category"><option value="">Все типы</option>{% for value,label in categories %}<option value="{{ value }}"{% if selected_category == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="form-label" for="mail-status">Статус</label><select id="mail-status" class="form-select" name="status"><option value="">Все статусы</option>{% for value,label in statuses %}<option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col-md-1 d-grid"><button class="btn btn-primary">Найти</button></div>
+  </div>
+</form>
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead><tr><th>Когда</th><th>Кому отправлено</th><th>Назначено кому</th><th>Тип и тема</th><th>Статус</th><th></th></tr></thead>
+      <tbody>
+      {% for email in page %}
+        <tr>
+          <td class="text-nowrap">{{ email.sent_at|default:email.created_at|date:'d.m.Y H:i:s' }}</td>
+          <td>{% for address in email.recipients %}<div>{{ address }}</div>{% empty %}—{% endfor %}</td>
+          <td>{% if email.intended_name %}<div>{{ email.intended_name }}</div>{% endif %}<small class="text-muted">{{ email.intended_email|default:'—' }}</small></td>
+          <td><span class="badge text-bg-light border">{{ email.get_category_display }}</span><div class="mt-1">{{ email.subject }}</div></td>
+          <td>{% if email.status == 'SENT' %}<span class="badge text-bg-success">{{ email.get_status_display }}</span>{% elif email.status == 'PENDING' %}<span class="badge text-bg-warning">{{ email.get_status_display }}</span>{% else %}<span class="badge text-bg-danger">{{ email.get_status_display }}</span>{% endif %}{% if email.delivery_backend %}<small class="d-block text-muted mt-1">{{ email.delivery_backend }}</small>{% endif %}</td>
+          <td><button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#email-{{ email.pk }}" aria-expanded="false">Содержание</button></td>
+        </tr>
+        <tr><td colspan="6" class="p-0 border-0"><div class="collapse" id="email-{{ email.pk }}"><div class="p-3 border-bottom"><div class="small text-muted mb-2">От: {{ email.sender_email|default:'—' }}{% if email.error %}<br><span class="text-danger">{{ email.error }}</span>{% endif %}</div><pre class="bg-light border rounded p-3 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit">{{ email.text_body }}</pre></div></div></td></tr>
+      {% empty %}<tr><td colspan="6" class="text-center text-muted py-5">Писем по выбранным условиям нет.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% if page.paginator.num_pages > 1 %}<nav aria-label="Страницы журнала"><ul class="pagination">
+  {% if page.has_previous %}<li class="page-item"><a class="page-link" href="?q={{ q|urlencode }}&amp;category={{ selected_category|urlencode }}&amp;status={{ selected_status|urlencode }}&amp;page={{ page.previous_page_number }}">Назад</a></li>{% endif %}
+  <li class="page-item disabled"><span class="page-link">{{ page.number }} / {{ page.paginator.num_pages }}</span></li>
+  {% if page.has_next %}<li class="page-item"><a class="page-link" href="?q={{ q|urlencode }}&amp;category={{ selected_category|urlencode }}&amp;status={{ selected_status|urlencode }}&amp;page={{ page.next_page_number }}">Далее</a></li>{% endif %}
+</ul></nav>{% endif %}
+{% endblock %}

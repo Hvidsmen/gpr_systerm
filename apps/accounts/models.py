@@ -285,6 +285,6 @@ class OneCDiagnosticRun(models.Model):
     report = models.JSONField(default=dict)
     error = models.TextField(blank=True)
 
-from .invitation_models import CompanyMailSettings,InvitationBatch,UserInvitation
+from .invitation_models import CompanyMailSettings,InvitationBatch,SentEmail,UserInvitation
 from .training_models import TrainingCopy, TrainingResetRun, TrainingTicketUse
 from .uat_sync_models import UatDepartment,UatVehicle,UatWaybill,UatWaybillTask,UatRepairSheet

@@ -63,10 +63,11 @@
         </details>{% endif %}
         {% endif %}
         {% if request.user|may:'instructions:index' %}<a class="nav-link" href="{% url 'instructions:index' %}" data-paths="/instructions/"><i class="bi bi-question-circle" aria-hidden="true"></i> Инструкции</a>{% endif %}
-        {% if request.user|may:'accounts:user_list' or request.user|may:'accounts:portal_updates' %}
+        {% if request.user|may:'accounts:user_list' or request.user|may:'accounts:portal_updates' or request.user|may:'accounts:sent_emails' %}
         <details class="nav-group sidebar-admin">
             <summary><i class="bi bi-gear" aria-hidden="true"></i><span>Администрирование</span></summary>
         {% if request.user|may:'accounts:fact_open_periods' %}<a class="nav-link" href="{% url 'accounts:fact_open_periods' %}"><i class="bi bi-calendar-check" aria-hidden="true"></i> Открытые периоды</a>{% endif %}
+        {% if request.user|may:'accounts:sent_emails' %}<a class="nav-link" href="{% url 'accounts:sent_emails' %}" data-paths="/accounts/admin/sent-emails/"><i class="bi bi-envelope-check" aria-hidden="true"></i> Отправленные письма</a>{% endif %}
         {% if request.user|may:'production:work_opening_list' %}<a class="nav-link" href="{% url 'production:work_opening_list' %}" data-paths="/production/work-opening/"><i class="bi bi-box-arrow-in-down" aria-hidden="true"></i> Входящие остатки (ВНО)</a>{% endif %}
             {% if request.user|may:'accounts:one_c' %}
             {% if request.staging %}

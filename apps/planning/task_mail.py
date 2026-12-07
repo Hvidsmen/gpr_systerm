@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.accounts import invitation_mail
 from apps.accounts.approval_mail import admin_delivery_users
+from apps.accounts import email_log
 from apps.accounts.invitations import safe_mail_error
 from .models import TaskEmailNotice
 
@@ -150,7 +151,13 @@ def send_notice(pk):
                     render_to_string('planning/email/task.txt',ctx),invitation_mail.sender(cfg),
                     [recipient.email],connection=conn)
                 message.attach_alternative(render_to_string('planning/email/task.html',ctx),'text/html')
-                if message.send()!=1:raise RuntimeError('Почтовый сервер не принял письмо.')
+                entry=email_log.create(message,notice.company,'TASK',intended_user=notice.intended_user,
+                    intended_name=ctx['intended_name'],intended_email=notice.intended_email,backend=backend)
+                try:
+                    if message.send()!=1:raise RuntimeError('Почтовый сервер не принял письмо.')
+                except Exception as exc:
+                    email_log.failed(entry,safe_mail_error(exc));raise
+                email_log.sent(entry)
                 delivered.append(recipient.email)
         finally:
             try:conn.close()

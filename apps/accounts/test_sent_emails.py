@@ -1,0 +1,46 @@
+from django.test import TestCase
+from django.urls import reverse
+
+from .invitation_models import SentEmail
+from .models import Company,Role,User
+
+
+class SentEmailJournalTests(TestCase):
+    def setUp(self):
+        self.company=Company.objects.create(name='Mail journal company')
+        self.other_company=Company.objects.create(name='Other mail journal company')
+        self.admin=User.objects.create_user(username='mail-journal-admin',company=self.company,
+            role=Role.objects.get(code='ADMIN'))
+        self.planner=User.objects.create_user(username='mail-journal-planner',company=self.company,
+            role=Role.objects.get(code='PLANNER'))
+        self.url=reverse('accounts:sent_emails')
+        self.email=SentEmail.objects.create(company=self.company,category='TASK',
+            intended_user=self.planner,intended_name='Планировщик Пётр',intended_email='planner@example.org',
+            recipients=['admin@example.org'],recipient_emails='admin@example.org',sender_email='portal@example.org',
+            subject='Новое задание: заполнить ГПР',text_body='Полный текст письма о заполнении ГПР.',
+            status='SENT')
+        SentEmail.objects.create(company=self.other_company,category='APPROVAL',
+            recipients=['foreign@example.org'],recipient_emails='foreign@example.org',
+            subject='Чужое письмо',text_body='Чужое содержание',status='SENT')
+
+    def test_administrator_sees_company_mail_and_content(self):
+        self.client.force_login(self.admin)
+        response=self.client.get(self.url)
+        self.assertContains(response,'Отправленные письма')
+        self.assertContains(response,'admin@example.org')
+        self.assertContains(response,'Планировщик Пётр')
+        self.assertContains(response,'Новое задание: заполнить ГПР')
+        self.assertContains(response,'Полный текст письма о заполнении ГПР.')
+        self.assertNotContains(response,'Чужое письмо')
+        self.assertContains(response,'href="'+self.url+'"')
+
+    def test_search_and_filters_are_company_scoped(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(self.url,{'q':'planner@example.org'}),self.email.subject)
+        self.assertContains(self.client.get(self.url,{'q':'Полный текст'}),self.email.subject)
+        self.assertNotContains(self.client.get(self.url,{'category':'APPROVAL'}),self.email.subject)
+        self.assertNotContains(self.client.get(self.url,{'q':'foreign@example.org'}),'Чужое письмо')
+
+    def test_non_administrator_cannot_open_journal(self):
+        self.client.force_login(self.planner)
+        self.assertEqual(self.client.get(self.url).status_code,403)

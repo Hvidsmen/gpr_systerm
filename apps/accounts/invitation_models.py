@@ -50,3 +50,38 @@ class UserInvitation(BaseTimestampedModel):
     class Meta:
         ordering=['created_at','id']
         constraints=[models.UniqueConstraint(fields=['batch','recipient'],condition=models.Q(recipient__isnull=False),name='unique_batch_invitation_recipient')]
+
+
+class SentEmail(BaseTimestampedModel):
+    """Immutable company-scoped snapshot of one outgoing email attempt."""
+    CATEGORIES=[
+        ('TASK','Задание'),
+        ('APPROVAL','Согласование'),
+        ('OBSERVER','Наблюдение за согласованием'),
+        ('INVITATION','Приглашение'),
+    ]
+    STATUSES=[
+        ('PENDING','Отправляется'),
+        ('SENT','Отправлено'),
+        ('FAILED','Ошибка'),
+        ('UNKNOWN','Результат требует проверки'),
+    ]
+    company=models.ForeignKey('accounts.Company',on_delete=models.CASCADE,related_name='sent_emails')
+    category=models.CharField(max_length=12,choices=CATEGORIES)
+    intended_user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,related_name='+')
+    intended_name=models.CharField(max_length=350,blank=True)
+    intended_email=models.CharField(max_length=254,blank=True)
+    recipients=models.JSONField(default=list,blank=True)
+    recipient_emails=models.TextField(blank=True)
+    sender_email=models.CharField(max_length=254,blank=True)
+    subject=models.CharField(max_length=255)
+    text_body=models.TextField(blank=True)
+    html_body=models.TextField(blank=True)
+    status=models.CharField(max_length=10,choices=STATUSES,default='PENDING',db_index=True)
+    delivery_backend=models.CharField(max_length=50,blank=True)
+    error=models.TextField(blank=True)
+    sent_at=models.DateTimeField(null=True,blank=True,db_index=True)
+
+    class Meta:
+        ordering=['-created_at','-pk']
+        indexes=[models.Index(fields=['company','created_at'],name='mail_company_created_idx')]

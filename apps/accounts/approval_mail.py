@@ -10,7 +10,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 
-from . import invitation_mail
+from . import email_log,invitation_mail
 from .invitations import safe_mail_error
 from .models import ApprovalNotice, User
 
@@ -185,7 +185,13 @@ def send_notice(pk):
                 message=EmailMultiAlternatives(subject,render_to_string('accounts/email/approval.txt',ctx),
                     invitation_mail.sender(cfg),[recipient.email],connection=conn)
                 message.attach_alternative(render_to_string('accounts/email/approval.html',ctx),'text/html')
-                if message.send()!=1:raise RuntimeError('Почтовый сервер не принял письмо.')
+                entry=email_log.create(message,notice.company,'APPROVAL',intended_user=notice.intended_user,
+                    intended_email=notice.intended_email,backend=delivery_backend)
+                try:
+                    if message.send()!=1:raise RuntimeError('Почтовый сервер не принял письмо.')
+                except Exception as exc:
+                    email_log.failed(entry,safe_mail_error(exc));raise
+                email_log.sent(entry)
                 delivered.append(recipient.email)
             observer_errors=[]
             for observer in observer_users(notice,recipients):
@@ -196,7 +202,13 @@ def send_notice(pk):
                     message=EmailMultiAlternatives(subject,render_to_string('accounts/email/approval_observer.txt',ctx),
                         invitation_mail.sender(cfg),[observer.email],connection=conn)
                     message.attach_alternative(render_to_string('accounts/email/approval_observer.html',ctx),'text/html')
-                    if message.send()!=1:raise RuntimeError('Почтовый сервер не принял информационное письмо.')
+                    entry=email_log.create(message,notice.company,'OBSERVER',intended_user=observer,
+                        backend=delivery_backend)
+                    try:
+                        if message.send()!=1:raise RuntimeError('Почтовый сервер не принял информационное письмо.')
+                    except Exception as exc:
+                        email_log.failed(entry,safe_mail_error(exc));raise
+                    email_log.sent(entry)
                     delivered.append(observer.email)
                 except Exception as exc:observer_errors.append(f'{observer.email}: {safe_mail_error(exc)}')
         finally:

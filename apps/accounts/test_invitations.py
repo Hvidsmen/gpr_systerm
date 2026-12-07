@@ -10,7 +10,7 @@ from django.core import mail
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.utils import timezone
 from .models import Company,Role,User
-from .invitation_models import CompanyMailSettings,InvitationBatch,UserInvitation
+from .invitation_models import CompanyMailSettings,InvitationBatch,SentEmail,UserInvitation
 from . import invitations,invitation_mail
 
 @override_settings(LDAP_ENABLED=True,INVITATION_ASYNC_ENABLED=False,EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',EMAIL_HOST='smtp.example.org',EMAIL_HOST_USER='sender@example.org',EMAIL_HOST_PASSWORD='synthetic-mail-secret',DEFAULT_FROM_EMAIL='sender@example.org',PORTAL_PUBLIC_URL='http://192.168.70.9:8001/')
@@ -45,6 +45,7 @@ class InvitationTests(TestCase):
             message=next(m for m in mail.outbox if m.to==[item.recipient_email])
             self.assertEqual(message.body,item.body);self.assertEqual(message.alternatives[0].content,item.html_body)
         self.assertEqual(invitations.counts(batch)['sent'],2)
+        self.assertEqual(SentEmail.objects.filter(company=self.company,category='INVITATION',status='SENT').count(),2)
 
     def test_training_invitation_uses_same_reviewed_mail_queue(self):
         from .models import TrainingCopy
@@ -140,6 +141,8 @@ class InvitationTests(TestCase):
         batch=self.confirm(self.batch());invitations.drain();invitations.drain()
         item=batch.items.get();self.assertEqual(item.status,'UNKNOWN');self.assertEqual(send.call_count,1)
         self.assertNotIn('private-value',item.error)
+        logged=SentEmail.objects.get(category='INVITATION')
+        self.assertEqual(logged.status,'UNKNOWN');self.assertNotIn('private-value',logged.error)
     @patch('apps.accounts.invitations.EmailMultiAlternatives.send',side_effect=smtplib.SMTPRecipientsRefused({'ivan@example.org':(550,b'private-detail')}))
     def test_rejected_recipient_fails_without_exposing_response(self,send):
         batch=self.confirm(self.batch());invitations.drain();item=batch.items.get()
