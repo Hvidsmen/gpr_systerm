@@ -25,15 +25,15 @@ def record(owner):
 
 def resource_editor_allowed(user, owner, preparation=None):
     preparation=preparation or record(owner)
-    role=role_code(user)
-    if role=='ADMIN':return True
-    if role not in {'MANAGER','SITE_CHIEF'} or not preparation:return False
+    codes=role_codes(user)
+    if 'ADMIN' in codes:return True
+    if codes.isdisjoint({'MANAGER','SITE_CHIEF'}) or not preparation:return False
     return preparation.manager_id==user.pk and not preparation.returned_to_planner_at
 
 
 def project_approver_allowed(user,owner):
     """Either appointed project manager/site chief may close the shared stage."""
-    return role_code(user) in {'MANAGER','SITE_CHIEF'} and resource_editor_allowed(user,owner)
+    return bool(role_codes(user) & {'MANAGER','SITE_CHIEF'}) and resource_editor_allowed(user,owner)
 
 
 def required_service_roles(owner):
@@ -202,7 +202,7 @@ def handoff(user,owner,manager,estimator):
     require_planning_object(user,owner.construction_object_id)
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Передать можно только черновик плана.')
-    if manager.company_id!=owner.company_id or not manager.is_active or role_code(manager) not in {'MANAGER','SITE_CHIEF'}:raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
+    if manager.company_id!=owner.company_id or not manager.is_active or role_codes(manager).isdisjoint({'MANAGER','SITE_CHIEF'}):raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
     preparation,created=PlanPreparation.objects.get_or_create(**key,defaults={'company':owner.company,'manager':manager,'handed_by':user,'resources_fingerprint':'','resources_ready_at':None,'resources_ready_by':None,'services_round':0,'services_dispatched_at':None,'services_dispatched_by':None,'services_fingerprint':'','returned_to_planner_at':None,'returned_to_planner_by':None,'return_comment':''})
     if not created:

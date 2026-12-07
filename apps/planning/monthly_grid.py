@@ -7,7 +7,7 @@ from hashlib import sha256
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
 from core.sqlite_busy import retry_sqlite_busy
-from core.permissions import role_code,require_planning_object
+from core.permissions import role_codes,require_planning_object
 from .models import GlobalPlanVersion,WorkMonthAllocation,ResourceMonthAllocation
 from .workspace_forms import WorkAllocationForm,ResourceAllocationForm
 from .bulk_add import editable_months
@@ -22,7 +22,7 @@ def identity(row):
 
 def permissions(user,version):
     mutable=version.status in {'DRAFT','REJECTED'} and not version.workspace.is_archived
-    works=mutable and role_code(user) in {'ADMIN','PLANNER'}
+    works=mutable and bool(role_codes(user) & {'ADMIN','PLANNER'})
     resources=False
     if mutable:
         from .formation_access import can_edit_any_resource

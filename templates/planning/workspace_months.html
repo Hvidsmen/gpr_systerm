@@ -4,7 +4,7 @@
 {% block content %}
 {% include 'planning/planning_tabs.html' %}{% include 'planning/_workspace_actions.html' %}{% include 'planning/_gpr_handoff.html' %}
 {% include 'planning/_catalogue_review_panel.html' %}
-<section data-month-grid class="month-grid plan-workbench" data-url="{% url 'planning:workspace_months' version.pk %}" style="--month-count:{{ months|length }};--grid-column-count:{{ months|length|add:'1' }}">
+<section id="work-resources" data-month-grid class="month-grid plan-workbench" data-url="{% url 'planning:workspace_months' version.pk %}" style="--month-count:{{ months|length }};--grid-column-count:{{ months|length|add:'1' }}">
 <form id="allocation-editor" method="post">{% csrf_token %}</form>
 {% include 'planning/_plan_workbench_add.html' with plan_can_add_work=can_work plan_can_add_resources=can_resource plan_add_form=add_resource_form %}
 {% include 'planning/_plan_finance.html' %}

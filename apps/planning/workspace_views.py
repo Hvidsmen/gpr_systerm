@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.views import View
 from django.views.generic import ListView
 from core.mixins import CompanyScopedMixin
-from core.permissions import role_code
+from core.permissions import role_code,role_codes
 from apps.works.forms import ProjectWorkForm
 from apps.works.models import ProjectWork
 from apps.works.services import WorkItemGeneratorService
@@ -411,8 +411,9 @@ class WorkspaceEdit(View):
     def get(self, request, pk):
         from core.permissions import scope_queryset
         version=get_object_or_404(scope_queryset(GlobalPlanVersion.objects.filter(workspace__isnull=False),request.user),pk=pk)
-        from .formation_access import FORMATION_RESOURCE_ROLES
-        if version.status not in {'DRAFT','REJECTED'} or role_code(request.user) not in {'ADMIN','PLANNER'} | FORMATION_RESOURCE_ROLES:
+        from .formation_access import FORMATION_RESOURCE_ROLES,formation_role
+        codes=role_codes(request.user);effective_role=formation_role(request.user,version)
+        if version.status not in {'DRAFT','REJECTED'} or not (codes & {'ADMIN','PLANNER'} or effective_role in FORMATION_RESOURCE_ROLES):
             from .global_views import GlobalDetail
             request.gpr_single_page=True
             return GlobalDetail.as_view()(request,pk=pk)

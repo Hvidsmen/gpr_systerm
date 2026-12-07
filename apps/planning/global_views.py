@@ -79,6 +79,14 @@ class GlobalDetail(CompanyScopedMixin, DetailView):
     model = GlobalPlanVersion
     template_name = "planning/global_detail.html"
 
+    def get(self, request, *args, **kwargs):
+        self.object=self.get_object()
+        if self.object.workspace_id and self.object.status in {'DRAFT','REJECTED'}:
+            from .formation_access import FORMATION_RESOURCE_ROLES,formation_role
+            if formation_role(request.user,self.object) in FORMATION_RESOURCE_ROLES:
+                return redirect('planning:workspace_edit',pk=self.object.pk)
+        return self.render_to_response(self.get_context_data(object=self.object))
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         from .project_plan_views import AssignmentForm

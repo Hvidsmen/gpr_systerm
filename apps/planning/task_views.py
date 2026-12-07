@@ -29,6 +29,14 @@ class CreateForm(forms.Form):
         if remark:self.fields.pop('construction_object')
 
 
+def gpr_link(task):
+    from .models import GlobalPlanVersion
+    workspace_id=GlobalPlanVersion.objects.filter(
+        pk=task.version_id,company_id=task.company_id,
+    ).values_list('workspace_id',flat=True).first()
+    return reverse('planning:workspace_edit' if workspace_id else 'planning:global_detail',args=[task.version_id])
+
+
 def link(task):
     if task.key.startswith(('personnel-movement-batch:','personnel-movement-approval:')):return None
     if task.key.startswith('zup-schedule-change:'):
@@ -39,15 +47,15 @@ def link(task):
         return reverse('accounts:training_enter',args=[task.key.split(':')[1]])
     if task.key.startswith('actuation-reason:'):return reverse('production:actuation_reason_review',args=[int(task.key.rsplit(':',1)[1])])
     if task.catalogue_request_id:return reverse('resources:catalogue_review_detail',args=[task.catalogue_request_id])
-    if task.key.startswith(('prepare-resources:','profile-resources:')):return reverse('planning:daily_schedule_detail',args=[task.schedule_id])+'#smg-matrix' if task.schedule_id else reverse('planning:global_detail',args=[task.version_id])+'#work-resources'
+    if task.key.startswith(('prepare-resources:','profile-resources:')):return reverse('planning:daily_schedule_detail',args=[task.schedule_id])+'#smg-matrix' if task.schedule_id else gpr_link(task)+'#work-resources'
     if task.key.startswith('smg-update:'):
-        return reverse('planning:daily_schedule_detail',args=[task.schedule_id]) if task.schedule_id else reverse('planning:global_detail',args=[task.version_id])
+        return reverse('planning:daily_schedule_detail',args=[task.schedule_id]) if task.schedule_id else gpr_link(task)
     if task.kind=='FACT':return reverse('production:fact_day_workspace')+'?'+urlencode({'construction_object':task.construction_object_id,'date':task.fact_date.isoformat()})
     if task.kind=='SUBMISSION' and task.schedule_id:return reverse('planning:daily_schedule_detail',args=[task.schedule_id])
     if task.estimate_id:return reverse('planning:estimate_review_detail',args=[task.estimate_id])
     if task.carryover_id:return reverse('planning:carryover_task_detail',args=[task.carryover_id])
     if task.schedule_id:return reverse('planning:daily_schedule_detail',args=[task.schedule_id])
-    if task.version_id:return reverse('planning:global_detail',args=[task.version_id])
+    if task.version_id:return gpr_link(task)
     return None
 
 
