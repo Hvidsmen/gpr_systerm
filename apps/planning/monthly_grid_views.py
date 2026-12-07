@@ -124,6 +124,16 @@ class WorkspaceMonths(View):
                 if not is_sqlite_busy(exc):raise
                 messages.error(request,BUSY_MESSAGE)
             return redirect('planning:workspace_months',pk=version.pk)
+        if action=='remove_resource':
+            try:
+                result=monthly_grid.remove_resource(request.user,version,request.POST.get('source'),request.POST.get('key'),request.POST.get('crew_mode'))
+                messages.success(request,f'«{result["label"]}» удалён из текущего ГПР за весь период.')
+            except ValidationError as exc:
+                messages.error(request,'; '.join(exc.messages))
+            except OperationalError as exc:
+                if not is_sqlite_busy(exc):raise
+                messages.error(request,BUSY_MESSAGE)
+            return redirect('planning:workspace_months',pk=version.pk)
         form=self.add_form(request,version,action)
         status=400
         if form.is_valid():

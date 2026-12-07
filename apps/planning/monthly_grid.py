@@ -45,7 +45,11 @@ def matrix(user,version):
     equipment_group_order=order_key(version.company,'equipment')
     from .resource_group_totals import equipment_group
     months=editable_months(version);can_work,can_resource=permissions(user,version)
+    from .formation_access import can_edit_resource
     works,resources=allocations(version);buckets={};sections=[]
+    from .table_resource_crew import recipe
+    crew_brigades={member['brigade_id'] for row in resources if row.kind=='equipment'
+        for member in recipe(version.company,row.equipment_type,row.crew_data)}
     from .plan_finance import gpr_finances,total
     finance=gpr_finances(version,works)
     for row in works+resources:
@@ -69,6 +73,9 @@ def matrix(user,version):
             if source.equipment_number:label+=' · '+source.equipment_number
             fields=[('count','Средняя численность · чел.' if kind=='labor' else 'Среднее количество · ед.',None)] if kind!='fuel' else [('liters','Расход · л',None),('balance','Остаток · л',None)]
         entry={'norms':json.dumps({str(i.pk):str(i.quantity_per_unit) for i in items}) if iswork and work.kind=='COMPOSITE' else '{}','fractional':bool(iswork and work.allow_fractional),'key':key,'source':source.pk,'kind':'work' if iswork else 'resource','label':label,'measures':[]}
+        if not iswork:
+            entry['can_delete']=can_edit_resource(user,version,source.kind,source.brigade,'delete')
+            entry['crew_linked']=source.kind=='labor' and source.brigade_id in crew_brigades
         if iswork:
             from types import SimpleNamespace
             from .plan_workbench import locate_work
@@ -84,7 +91,6 @@ def matrix(user,version):
                 if iswork:
                     allowed=can_work and field!='ready'
                 else:
-                    from .formation_access import can_edit_resource
                     allowed=can_resource and can_edit_resource(user,version,source.kind,source.brigade) and field!='ready'
                 if item and row and row.selected_item_ids and item.pk not in row.selected_item_ids:allowed=False;value=None
                 elif row:value=item_values(row).get(str(item.pk),ZERO) if item else row.quantity if iswork else getattr(row,field)
@@ -172,6 +178,54 @@ def remove_work(user,version,source_id,key):
     from apps.audit.models import AuditLog
     AuditLog.objects.create(user=user,action='DELETE',entity_type='planning.gprwork',entity_id=f'{version.pk}:{source.work_id}',old_value=old_value,comment='Работа удалена из всех месяцев черновика ГПР; справочник работ не изменён')
     return {'count':count,'label':source.work.name}
+
+
+@retry_sqlite_busy
+@transaction.atomic
+def remove_resource(user,version,source_id,key,crew_mode=None):
+    """Remove one manual resource identity from every month of this GPR."""
+    version=GlobalPlanVersion.objects.select_for_update().select_related('workspace').get(pk=version.pk,company=user.company)
+    require_planning_object(user,version.construction_object_id)
+    if version.status not in {'DRAFT','REJECTED'} or version.workspace.is_archived:
+        raise PermissionDenied('Ресурсы изменяются только в активном черновике ГПР.')
+    try:
+        source=ResourceMonthAllocation.objects.select_for_update().select_related('brigade','equipment_type').get(
+            pk=source_id,version=version,company=version.company,
+        )
+    except (ResourceMonthAllocation.DoesNotExist,ValueError,TypeError):
+        raise ValidationError('Строка ресурса изменилась. Обновите таблицу.')
+    if key!=identity(source):raise ValidationError('Строка ресурса изменилась. Обновите таблицу.')
+    from .formation_access import can_edit_resource
+    if not can_edit_resource(user,version,source.kind,source.brigade,'delete'):
+        raise PermissionDenied('Удаление этой строки не разрешено матрицей формирования плана.')
+    fields={name:getattr(source,name) for name in (
+        'kind','brigade_id','equipment_type_id','equipment_number','fuel_type','equipment_ref',
+    )}
+    targets=list(version.resource_allocations.select_for_update().select_related('brigade','equipment_type').filter(**fields).order_by('month','pk'))
+    if not targets:raise ValidationError('Строка ресурса уже удалена. Обновите таблицу.')
+    from .table_resource_crew import sync_monthly,recipe
+    from .crew_removal import monthly as remove_crew
+    affected=[]
+    for target in targets:
+        month=target.month
+        if target.kind=='labor':
+            rows=list(version.resource_allocations.select_for_update().filter(month=month).select_related('brigade','equipment_type'))
+            machines=[row for row in rows if row.kind=='equipment' and any(
+                member['brigade_id']==target.brigade_id for member in recipe(user.company,row.equipment_type,row.crew_data)
+            )]
+            if machines:
+                if crew_mode not in {'detach','remove_equipment'}:
+                    raise ValidationError('Должность входит в экипаж техники. Выберите, оставить технику или удалить её вместе с должностью.')
+                actions={str(target.brigade_id):{'mode':crew_mode,'equipment':{str(machine.pk):'' for machine in machines}}}
+                remove_crew(user,rows,{target.brigade_id},actions)
+        target.delete();affected.append(month)
+        if target.kind in {'labor','equipment'}:sync_monthly(user,version,month)
+    version.snapshot={};version.save(update_fields=['snapshot'])
+    from apps.audit.models import AuditLog
+    AuditLog.objects.create(user=user,action='DELETE',entity_type='planning.gprresource',entity_id=f'{version.pk}:{key}',
+        old_value={'kind':source.kind,'label':str(source.brigade or source.equipment_type or source.get_fuel_type_display()),'months':[str(month) for month in affected]},
+        comment='Ресурс удалён из ГПР за весь период')
+    return {'count':len(targets),'label':str(source.brigade or source.equipment_type or source.get_fuel_type_display())}
 
 
 @retry_sqlite_busy

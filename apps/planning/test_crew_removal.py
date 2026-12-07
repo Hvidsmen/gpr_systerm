@@ -7,6 +7,7 @@ from apps.resources.models import EquipmentType, EquipmentCrewPosition
 from . import test_table_crew_counts as count_tests
 from . import test_work_resources as fixtures
 from .plan_workbench import add_month_resource, remove_smg_entry
+from . import monthly_grid
 from .table_resource_crew import sync_monthly, sync_daily
 from .daily_schedule_table import add_entry, save_table
 
@@ -78,6 +79,14 @@ class CrewRemovalTests(TestCase):
         gear, people = self.monthly()
         self.monthly_post(people)
         self.assertTrue(self.version.resource_allocations.filter(pk=people.pk).exists())
+        self.assertTrue(self.version.resource_allocations.filter(pk=gear.pk).exists())
+
+    def test_period_gpr_delete_uses_the_same_crew_choice(self):
+        gear,people=self.monthly()
+        with self.assertRaisesMessage(ValidationError,'Должность входит в экипаж техники'):
+            monthly_grid.remove_resource(self.planner,self.version,people.pk,monthly_grid.identity(people))
+        monthly_grid.remove_resource(self.planner,self.version,people.pk,monthly_grid.identity(people),'detach')
+        self.assertFalse(self.version.resource_allocations.filter(pk=people.pk).exists())
         self.assertTrue(self.version.resource_allocations.filter(pk=gear.pk).exists())
 
     def test_gpr_multiple_decisions_use_click_order_instead_of_numeric_role_ids(self):

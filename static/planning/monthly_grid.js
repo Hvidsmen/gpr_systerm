@@ -98,6 +98,16 @@
   deleteDialog.showModal();
  }));
  deleteDialog?.querySelector('[data-grid-delete-form]')?.addEventListener('submit',event=>{if(!canLeave())event.preventDefault();});
+ const resourceDeleteDialog=root.querySelector('[data-grid-delete-resource-dialog]');
+ root.querySelectorAll('[data-grid-delete-resource]').forEach(button=>button.addEventListener('click',event=>{
+  event.preventDefault();if(!canLeave()||!resourceDeleteDialog)return;
+  const form=resourceDeleteDialog.querySelector('[data-grid-delete-resource-form]'),crew=form.querySelector('[data-grid-delete-crew-options]'),linked=button.dataset.crewLinked==='1';
+  resourceDeleteDialog.querySelector('[data-grid-delete-resource-name]').textContent=button.dataset.label;
+  form.elements.source.value=button.dataset.source;form.elements.key.value=button.dataset.key;
+  crew.hidden=!linked;crew.querySelectorAll('input').forEach(input=>{input.checked=false;input.required=linked;});
+  resourceDeleteDialog.showModal();
+ }));
+ resourceDeleteDialog?.querySelector('[data-grid-delete-resource-form]')?.addEventListener('submit',event=>{if(!canLeave())event.preventDefault();});
  const resource=root.querySelector('[data-plan-add-dialog]');
  function resourceKind(value){const kind=resource.querySelector('[name=kind]');kind.value=value;const fields={labor:['brigade','rate'],equipment:['equipment','shifts_per_day','add_crew','rate'],fuel:['fuel','rate']}[value]||[];resource.querySelectorAll('[data-add-field]').forEach(field=>field.hidden=!fields.includes(field.dataset.addField));resource.querySelector('#plan-add-title').textContent='Добавить '+{labor:'должность',equipment:'технику',fuel:'ГСМ'}[value];}
  root.querySelectorAll('[data-plan-add-resource]').forEach(button=>button.addEventListener('click',async()=>{if(await flush()){resourceKind(button.dataset.planAddResource);resource.showModal();}}));

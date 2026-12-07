@@ -35,6 +35,7 @@ class MonthlyGridTests(TestCase):
         header=page.content.decode().split('data-grid-header-scroll',1)[1].split('</thead>',1)[0]
         self.assertNotIn(reverse('planning:workspace_edit',args=[self.version.pk]),header)
         self.assertContains(page,'data-grid-delete-work',count=2)
+        self.assertContains(page,'data-grid-delete-resource data-source',count=1)
         self.assertContains(page,'month-grid-delete-work',count=2)
         self.assertContains(page,'Удалить работу из плана?')
         legacy=self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])+'?month=2026-01-01')
@@ -44,6 +45,13 @@ class MonthlyGridTests(TestCase):
         self.assertContains(legacy,'весь период')
         self.assertNotContains(legacy,'Вернуться к плану за весь период')
         self.assertNotContains(legacy,'data-workbench-month-picker')
+
+    def test_remove_resource_deletes_the_same_row_from_every_month(self):
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=FEB,kind='labor',brigade=self.brigade,count=3)
+        response=self.client.post(self.url,{'action':'remove_resource','source':self.people.pk,'key':monthly_grid.identity(self.people)})
+        self.assertEqual(response.status_code,302,response.content)
+        self.assertFalse(self.version.resource_allocations.filter(kind='labor',brigade=self.brigade).exists())
+        self.assertTrue(type(self.brigade).objects.filter(pk=self.brigade.pk).exists())
 
     def test_remove_work_deletes_every_month_but_keeps_catalogue_work(self):
         WorkMonthAllocation.objects.create(company=self.company,version=self.version,work=self.simple,month=FEB,quantity=8)
