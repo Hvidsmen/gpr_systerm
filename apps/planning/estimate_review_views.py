@@ -42,6 +42,17 @@ def tasks(user):
     return q.filter(assigned_to=user) if role_code(user)=='ESTIMATOR' else q
 
 
+def mail_context(user, review):
+    """Expose the active estimator task's repeat-email action on review pages."""
+    from .task_mail import can_resend, notice_for_task
+    task = review.work_tasks.filter(kind='ESTIMATE', status='OPEN').order_by('-pk').first()
+    return {
+        'email_task': task,
+        'can_resend_email': bool(task and can_resend(user, task)),
+        'email_notice': notice_for_task(task) if task else None,
+    }
+
+
 class ReviewList(View):
     def get(self,request):
         query=tasks(request.user)
@@ -50,8 +61,13 @@ class ReviewList(View):
         active_count=query.filter(status='OPEN').count()
         history_count=query.exclude(status='OPEN').count()
         query=query.filter(status='OPEN') if mode=='active' else query.exclude(status='OPEN')
+        query=query.order_by('-pk')
+        for task in query:
+            email = mail_context(request.user, task)
+            task.can_resend_email = email['can_resend_email']
+            task.email_notice = email['email_notice']
         return render(request,'planning/estimate_reviews.html',{
-            'tasks':query.order_by('-pk'),'status':mode,
+            'tasks':query,'status':mode,
             'active_count':active_count,'history_count':history_count})
 
 
@@ -122,11 +138,23 @@ class ReviewDetail(View):
             'review_start':start,'review_end':end,'sections':sorted({work.section.name for work in works}),
             'checked_count':sum(bool(work.review_valid) for work in works),'total_count':len(works),
             'pending_count':sum(not bool(work.review_valid) for work in works),'can_review':editable,
-            'price_batch_form':form,'events':task.events.select_related('actor').order_by('-pk')})
+            'price_batch_form':form,'events':task.events.select_related('actor').order_by('-pk'),
+            **mail_context(request.user, task)})
 
     def post(self,request,pk):
         task=get_object_or_404(tasks(request.user),pk=pk);action=request.POST.get('action');work_id=request.POST.get('work_id')
         ajax=request.headers.get('X-Requested-With')=='XMLHttpRequest'
+        if action=='resend_email':
+            email=mail_context(request.user,task)
+            if not email['can_resend_email']:raise PermissionDenied('Повторная отправка письма недоступна.')
+            try:
+                from .task_mail import resend
+                resend(request.user,email['email_task'])
+            except ValidationError as exc:
+                messages.error(request,'; '.join(exc.messages))
+            else:
+                messages.success(request,'Письмо сметчику поставлено на повторную отправку.')
+            return redirect('planning:estimate_review_detail',pk=task.pk)
         if action not in {'save_prices','bulk_approve','approve','reject','work_approve','work_reject','change'}:
             raise PermissionDenied('В проверке сметчика можно изменять и подтверждать только цены.')
         if request.POST.get('name') or request.POST.get('item_id') or request.POST.get('recommended_work'):

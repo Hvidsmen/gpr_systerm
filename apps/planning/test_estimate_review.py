@@ -9,7 +9,7 @@ from . import test_workspace as fixtures
 from . import estimate_review as service
 from .global_services import GlobalPlanService
 from core.plan_approval import DEPARTMENTS
-from .models import GlobalPlanDecision
+from .models import GlobalPlanDecision,TaskEmailNotice
 
 
 class EstimateReviewTests(TestCase):
@@ -105,6 +105,30 @@ class EstimateReviewTests(TestCase):
         history=self.client.get(url+'?status=history')
         self.assertEqual(list(history.context['tasks'].values_list('pk',flat=True)),[closed.pk])
         self.assertContains(history,'История · 1')
+
+    def test_planner_can_resend_estimator_email_from_review_pages(self):
+        self.prepare()
+        inbox=self.task.work_tasks.get(kind='ESTIMATE')
+        TaskEmailNotice.objects.filter(task=inbox).update(
+            status='SENT',sent_at=None,delivered_to=['previous@example.org'])
+        self.client.force_login(self.planner)
+        list_url=reverse('planning:estimate_review_list')
+        detail_url=reverse('planning:estimate_review_detail',args=[self.task.pk])
+        self.assertContains(self.client.get(list_url),'Отправить повторно')
+        self.assertContains(self.client.get(detail_url),'Повторно отправить письмо сметчику')
+
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response=self.client.post(detail_url,{'action':'resend_email'})
+        self.assertRedirects(response,detail_url)
+        notice=TaskEmailNotice.objects.get(task=inbox)
+        self.assertEqual((notice.status,notice.delivered_to),('PENDING',[]))
+        self.assertEqual(len(callbacks),1)
+        self.assertTrue(inbox.events.filter(
+            action='Запрошена повторная отправка письма',actor=self.planner).exists())
+
+        self.client.force_login(self.estimator)
+        self.assertNotContains(self.client.get(detail_url),'Повторно отправить письмо сметчику')
+        self.assertEqual(self.client.post(detail_url,{'action':'resend_email'}).status_code,403)
 
     def test_replace_duplicate_preserves_monthly_quantities(self):
         from apps.works.models import ProjectWork
