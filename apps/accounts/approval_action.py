@@ -52,7 +52,10 @@ def execute(notice,task,actor,decision,comment,selected=None,comments=None):
         for row in rows:decide(actor,row,approved,row_comments.get(row.pk,''),sync_task=False,step=notice.stage_code)
         sync_approval_task(rows[0],actor);return
     if not approved and not comment.strip():raise ValidationError('При несогласовании комментарий обязателен.')
-    if not authorized(intended,notice.process,notice.stage_code,task.target_role):
+    if notice.process in {'GPR','SMG'}:
+        if task.assigned_to_id != intended.pk:
+            raise ValidationError('Согласующий этапа был заменён. Используйте новое письмо.')
+    elif not authorized(intended,notice.process,notice.stage_code,task.target_role):
         raise ValidationError('Согласующий этапа был заменён. Используйте новое письмо.')
     from core.plan_approval import SECTION_ACTIONS
     command=SECTION_ACTIONS.get(notice.stage_code,'approve') if approved else 'reject'

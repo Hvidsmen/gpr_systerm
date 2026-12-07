@@ -158,8 +158,8 @@ def sync_version(version):
             state(task,'DONE' if decision else 'SUPERSEDED',decision.actor if decision else None,'План уже утвержден.')
         return
     for section,label,role,_ in DEPARTMENTS:
-        from apps.accounts.approval_assignments import assignees
-        owners=assignees(version.company,'GPR',section,role,construction_object=version.construction_object)
+        from .approval_route import assignees
+        owners=assignees(version,section,role)
         base_key=f'approval:{review.pk}:{section}';active_ids=[]
         for index,owner in enumerate(owners):
             key=base_key if index==0 else f'{base_key}:user:{owner.pk}'
@@ -190,8 +190,8 @@ def sync_version(version):
     if not ready(review):
         for old in WorkTask.objects.filter(review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text='Требуются согласования всех служб, включая Службу СБО.')
     if ready(review):
-        from apps.accounts.approval_assignments import assignees
-        owners=assignees(version.company,'GPR','CEO','CEO',construction_object=version.construction_object)
+        from .approval_route import assignees
+        owners=assignees(version,'CEO','CEO')
         base_key=f'approval:{review.pk}:CEO';active_ids=[]
         for index,owner in enumerate(owners):
             key=base_key if index==0 else f'{base_key}:user:{owner.pk}'

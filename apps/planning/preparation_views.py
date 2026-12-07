@@ -148,6 +148,9 @@ class PreparationView(View):
                     if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
                     return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
                 elif action=='submit':
+                    if any(key.startswith('approval_') for key in request.POST):
+                        from .approval_route import save_from_post
+                        save_from_post(request.user,owner,request.POST)
                     if self.kind=='gpr':
                         from .approval_workflow import transition
                         transition(owner,request.user,'submit')

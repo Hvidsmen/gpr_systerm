@@ -1598,6 +1598,10 @@ class PlanPreparation(BaseCompanyModel):
         related_name='returned_plan_preparations',
     )
     return_comment = models.TextField(blank=True)
+    approval_route = models.JSONField(
+        'Маршрут согласования плана', default=dict, blank=True,
+        help_text='Выбранные для этого плана согласующие по этапам.',
+    )
 
     class Meta:
         constraints = [models.CheckConstraint(condition=(models.Q(version__isnull=False,schedule__isnull=True)|models.Q(version__isnull=True,schedule__isnull=False)),name='preparation_exactly_one_plan')]

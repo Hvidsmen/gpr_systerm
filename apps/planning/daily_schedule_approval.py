@@ -83,8 +83,8 @@ def sync(schedule):
     roles=list(SECTIONS)
     if REQUIRED_SECTIONS<=decisions.keys() and checked:roles.append(('CEO','Утверждение СМГ','CEO'))
     for section,label,role in roles:
-        from apps.accounts.approval_assignments import assignees
-        owners=assignees(schedule.company,'SMG',section,role,construction_object=schedule.construction_object)
+        from .approval_route import assignees
+        owners=assignees(schedule,section,role)
         base_key=f'smg-approval:{review.pk}:{section}';active_ids=[]
         for index,owner in enumerate(owners):
             key=base_key if index==0 else f'{base_key}:user:{owner.pk}'
@@ -117,8 +117,8 @@ def transition(user,schedule,action,comment=''):
     if action=='submit':
         from .preparation import require_submission
         require_submission(user,schedule)
-        from apps.accounts.approval_assignments import require_complete_route
-        require_complete_route(schedule.company,'SMG',construction_object=schedule.construction_object)
+        from .approval_route import freeze
+        freeze(schedule)
         if schedule.status!='DRAFT':raise ValidationError('На согласование отправляется только черновик СМГ.')
         if not requires_approval(schedule):raise ValidationError('Месячные итоги совпадают с ГПР: сохраните СМГ как оперативный план без нового согласования.')
         schedule.approval_round+=1
@@ -130,12 +130,14 @@ def transition(user,schedule,action,comment=''):
         allowed={**{a:roles|{'ADMIN'} for a,roles in ACTION_ROLES.items()},'approve':{'CEO','ADMIN'},'reject':DEPARTMENT_ROLES|{'CEO','ADMIN','ESTIMATOR'}}
         require_roles(user,allowed.get(action,set()))
         if role!='ADMIN' and section in {s for s,_,_ in SECTIONS}|{'CEO'}:
-            from apps.accounts.approval_assignments import authorized
+            from .approval_route import authorized
             expected=dict((s,r) for s,_,r in SECTIONS).get(section,'CEO')
-            allowed=authorized(user,'SMG',section,expected,construction_object=schedule.construction_object)
+            allowed=authorized(user,schedule,section,expected)
             if section=='PROJECT':
-                from .preparation import project_approver_allowed
-                allowed=allowed or project_approver_allowed(user,schedule)
+                from .approval_route import is_frozen
+                if not is_frozen(schedule):
+                    from .preparation import project_approver_allowed
+                    allowed=allowed or project_approver_allowed(user,schedule)
             if not allowed:raise PermissionDenied('На этом этапе назначен другой согласующий.')
         late_estimator_reject=schedule.status=='APPROVED' and action=='reject' and role in {'ESTIMATOR','ADMIN'}
         if (schedule.status!='SUBMITTED' and not late_estimator_reject) or not review:raise ValidationError('СМГ не находится на согласовании.')

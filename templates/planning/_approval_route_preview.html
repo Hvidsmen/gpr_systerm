@@ -1,18 +1,18 @@
-<details class="approval-route-preview">
-  <summary class="btn btn-outline-secondary btn-sm">Проверить согласующих</summary>
-  <div class="card card-body mt-2" style="min-width:min(520px,90vw)">
-    <strong class="mb-2">Маршрут согласования</strong>
-    <ul class="mb-2">
-      {% for row in approval_route %}
-        <li class="{% if row.missing %}text-danger{% endif %}">
-          {{ row.label }} — {% if row.owners %}{% for owner in row.owners %}{{ owner.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}<strong>не назначен</strong>{% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-    {% if approval_route_ready %}
-      <p class="small text-success mb-0">Все обязательные согласующие определены. После запуска версия будет зафиксирована.</p>
-    {% else %}
-      <p class="small text-danger mb-0">Запуск заблокирован. Администратор должен назначить отсутствующих согласующих.</p>
-    {% endif %}
-  </div>
-</details>
+<div class="approval-route-fields">
+  <p class="mb-3">Проверьте маршрут перед запуском. Выбранные сотрудники получат задания и письма по своим этапам.</p>
+  {% for row in approval_route %}
+    <div class="mb-3">
+      <label class="form-label" for="approval-{{ row.code }}"><strong>{{ row.label }}</strong></label>
+      {% if row.editable %}
+        <select class="form-select" id="approval-{{ row.code }}" name="approval_{{ row.code }}" multiple required size="{% if row.choices|length > 3 %}4{% else %}{{ row.choices|length|default:1 }}{% endif %}">
+          {% for choice in row.choices %}<option value="{{ choice.user.pk }}"{% if choice.selected %} selected{% endif %}>{{ choice.user.full_name }} · {{ choice.user.role.name }}</option>{% endfor %}
+        </select>
+        <div class="form-text">Можно выбрать одного или нескольких согласующих.</div>
+      {% else %}
+        <div class="form-control bg-light{% if row.missing %} text-danger{% endif %}">{% if row.owners %}{% for owner in row.owners %}{{ owner.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}Не назначен{% endif %}</div>
+      {% endif %}
+    </div>
+  {% endfor %}
+  {% if approval_route_editable %}<p class="small text-muted">Изменения действуют только для этого плана. Общая матрица согласующих компании не изменится.</p>{% endif %}
+  {% if not approval_route_ready and not approval_route_editable %}<p class="small text-danger">Запуск заблокирован: планировщик или администратор должен назначить отсутствующих согласующих.</p>{% endif %}
+</div>

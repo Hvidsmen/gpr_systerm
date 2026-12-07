@@ -580,6 +580,82 @@ class CollaborativeFormationTests(TestCase):
         self.version.refresh_from_db()
         self.assertEqual(self.version.status, 'SUBMITTED')
 
+    def test_planner_confirms_and_changes_plan_local_gpr_approval_route(self):
+        alternate = User.objects.create_user(
+            username='alternate-plan-hr', company=self.company,
+            role=Role.objects.get(code='HR_HEAD'),
+        )
+        alternate_project = User.objects.create_user(
+            username='alternate-plan-project', company=self.company,
+            role=Role.objects.get(code='SITE_CHIEF'),
+        )
+        self.prepare()
+        self.client.force_login(self.planner)
+        url = reverse('planning:workspace_edit', args=[self.version.pk])
+        page = self.client.get(url)
+        self.assertContains(page, 'data-approval-route-dialog')
+        self.assertContains(page, 'Подтвердить маршрут и запустить')
+        route = page.context['approval_route']
+        data = {
+            'approval_' + row['code']: [str(owner.pk) for owner in row['owners']]
+            for row in route
+        }
+        data['approval_HR'] = [str(alternate.pk)]
+        data['approval_PROJECT'] = [str(alternate_project.pk)]
+
+        response = self.client.post(reverse(
+            'planning:global_action', args=[self.version.pk, 'submit'],
+        ), data)
+        self.assertEqual(response.status_code, 302)
+        self.version.refresh_from_db()
+        self.assertEqual(self.version.status, 'SUBMITTED')
+        record = preparation.record(self.version)
+        self.assertEqual(record.approval_route['HR'], [alternate.pk])
+        self.assertEqual(record.approval_route['PROJECT'], [alternate_project.pk])
+        task = self.version.work_tasks.get(review__isnull=False, target_role='HR_HEAD')
+        self.assertEqual(task.assigned_to, alternate)
+        with self.assertRaises(PermissionDenied):
+            GlobalPlanService.transition(self.version, self.manager, 'approve_project')
+        GlobalPlanService.transition(self.version, alternate_project, 'approve_project')
+        from apps.accounts.models import ApprovalAssignment
+        self.assertFalse(ApprovalAssignment.objects.filter(
+            company=self.company, construction_object=self.obj, user=alternate,
+        ).exists())
+
+    def test_planner_confirms_and_changes_plan_local_smg_approval_route(self):
+        from .independent_smg import create
+        from .daily_schedule_table import add_entry
+
+        alternate = User.objects.create_user(
+            username='alternate-smg-tech', company=self.company,
+            role=Role.objects.get(code='TECH_HEAD'),
+        )
+        schedule = create(self.planner, self.obj, JAN)
+        add_entry(self.planner, schedule, {'kind': 'work', 'work': self.simple})
+        self.prepare(schedule)
+        self.client.force_login(self.planner)
+        page = self.client.get(reverse('planning:daily_schedule_detail', args=[schedule.pk]))
+        self.assertContains(page, 'Согласующие СМГ')
+        route = page.context['approval_route']
+        data = {
+            'action': 'submit', 'return_to_smg': '1',
+            **{
+                'approval_' + row['code']: [str(owner.pk) for owner in row['owners']]
+                for row in route
+            },
+        }
+        data['approval_TECH'] = [str(alternate.pk)]
+
+        response = self.client.post(reverse('planning:preparation_smg', args=[schedule.pk]), data)
+        self.assertRedirects(response, reverse('planning:daily_schedule_detail', args=[schedule.pk]))
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.status, 'SUBMITTED')
+        self.assertEqual(preparation.record(schedule).approval_route['TECH'], [alternate.pk])
+        from .models import WorkTask
+        task = WorkTask.objects.get(schedule=schedule, schedule_review__isnull=False,
+            target_role='TECH_HEAD')
+        self.assertEqual(task.assigned_to, alternate)
+
     def test_confirmed_smg_service_edit_reopens_only_its_task(self):
         from .daily_schedule_table import add_entry
         from .formation_access import can_edit_kind

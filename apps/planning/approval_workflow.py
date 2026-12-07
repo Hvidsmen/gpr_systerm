@@ -47,12 +47,14 @@ def transition(version, user, action, comment=''):
     if action in {s[3] for s in SECTIONS}:
         section = {a: s for s, _, _, a in SECTIONS}[action]
     if action in {s[3] for s in SECTIONS} | {'approve','reject'} and role!='ADMIN':
-        from apps.accounts.approval_assignments import authorized
+        from .approval_route import authorized
         expected=dict((s,r) for s,_,r,_ in SECTIONS).get(section,'CEO')
-        allowed=authorized(user,'GPR',section,expected,construction_object=version.construction_object)
+        allowed=authorized(user,version,section,expected)
         if section=='PROJECT':
-            from .preparation import project_approver_allowed
-            allowed=allowed or project_approver_allowed(user,version)
+            from .approval_route import is_frozen
+            if not is_frozen(version):
+                from .preparation import project_approver_allowed
+                allowed=allowed or project_approver_allowed(user,version)
         if not allowed:raise PermissionDenied('На этом этапе назначен другой согласующий.')
     event = 'APPROVE'
     if action == 'submit':
@@ -60,8 +62,8 @@ def transition(version, user, action, comment=''):
             raise ValidationError('На согласование отправляется только черновик или план на доработке.')
         from .preparation import require_submission
         require_submission(user,version)
-        from apps.accounts.approval_assignments import require_complete_route
-        require_complete_route(version.company,'GPR',construction_object=version.construction_object)
+        from .approval_route import freeze
+        freeze(version)
         from .estimate_review import check_valid, signature
         submitted_fingerprint = signature(version)
         estimator_review = version.estimate_reviews.order_by('-pk').first()
@@ -146,21 +148,23 @@ def panel(version, user):
     for section, label, assigned, action in SECTIONS:
         if section in {'SECURITY','SBO'} and version.status in {'APPROVED','COMPLETED'} and section not in approved:continue
         decision = review.decisions.filter(section=section, action='APPROVE').first() if review else None
-        from apps.accounts.approval_assignments import authorized
-        allowed=authorized(user,'GPR',section,assigned,construction_object=version.construction_object)
+        from .approval_route import authorized
+        allowed=authorized(user,version,section,assigned)
         if section=='PROJECT':
-            from .preparation import project_approver_allowed
-            allowed=allowed or project_approver_allowed(user,version)
+            from .approval_route import is_frozen
+            if not is_frozen(version):
+                from .preparation import project_approver_allowed
+                allowed=allowed or project_approver_allowed(user,version)
         sections.append({'label': label, 'decision': decision, 'approved': section in approved and version.status not in ['DRAFT', 'REJECTED'],
                          'action': action, 'can_approve': submitted and allowed and not decision})
-    from apps.accounts.approval_assignments import authorized
-    from apps.accounts.approval_assignments import route_preview
-    route=route_preview(version.company,'GPR',construction_object=version.construction_object)
+    from .approval_route import authorized,preview
+    route=preview(version,user)
     profile_ready=departments_ready(review)
     admin_price_override=submitted and role=='ADMIN' and profile_ready and not estimator_decision
     return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),
             'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),
-            'can_final_approve': submitted and (authorized(user,'GPR','CEO','CEO',construction_object=version.construction_object) and ready(review) or admin_price_override),
+            'approval_route_editable':any(row['editable'] for row in route),
+            'can_final_approve': submitted and (authorized(user,version,'CEO','CEO') and ready(review) or admin_price_override),
             'admin_price_override':admin_price_override,
             'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
             'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'} and bool(estimator_decision),

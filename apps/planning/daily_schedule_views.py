@@ -88,14 +88,14 @@ class DailyScheduleDetail(View):
         latest=schedule.estimate_reviews.order_by('-pk').first()
         checked=check_valid(schedule,latest)
         role=role_code(request.user)
-        from apps.accounts.approval_assignments import authorized
+        from .approval_route import authorized,is_frozen,preview
         from .preparation import project_approver_allowed
-        actions=[{'label':label,'action':SECTION_ACTIONS[section],'done':section in approved,'allowed':schedule.status=='SUBMITTED' and (authorized(request.user,'SMG',section,assigned,construction_object=schedule.construction_object) or section=='PROJECT' and project_approver_allowed(request.user,schedule)) and section not in approved} for section,label,assigned in SECTIONS if not (section in {'SECURITY','SBO'} and schedule.status in {'APPROVED','APPLIED','ARCHIVED'} and section not in approved)]
-        can_return_stage=any(authorized(request.user,'SMG',section,assigned,construction_object=schedule.construction_object) for section,_,assigned in SECTIONS) or project_approver_allowed(request.user,schedule)
-        from apps.accounts.approval_assignments import route_preview
-        route=route_preview(schedule.company,'SMG',construction_object=schedule.construction_object)
+        legacy_project_allowed=not is_frozen(schedule) and project_approver_allowed(request.user,schedule)
+        actions=[{'label':label,'action':SECTION_ACTIONS[section],'done':section in approved,'allowed':schedule.status=='SUBMITTED' and (authorized(request.user,schedule,section,assigned) or section=='PROJECT' and legacy_project_allowed) and section not in approved} for section,label,assigned in SECTIONS if not (section in {'SECURITY','SBO'} and schedule.status in {'APPROVED','APPLIED','ARCHIVED'} and section not in approved)]
+        can_return_stage=any(authorized(request.user,schedule,section,assigned) for section,_,assigned in SECTIONS) or legacy_project_allowed
+        route=preview(schedule,request.user)
         admin_price_override=schedule.status=='SUBMITTED' and ready and not checked and role=='ADMIN'
-        approval={'smg_requires_approval':requires_approval(schedule),'smg_review':review,'smg_decisions':decisions,'smg_actions':actions,'smg_checked':checked,'smg_final_allowed':schedule.status=='SUBMITTED' and ready and (checked and authorized(request.user,'SMG','CEO','CEO',construction_object=schedule.construction_object) or role=='ADMIN'),'smg_admin_price_override':admin_price_override,'smg_return_allowed':schedule.status=='SUBMITTED' and (role=='ADMIN' or can_return_stage or ready and authorized(request.user,'SMG','CEO','CEO',construction_object=schedule.construction_object)),'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route)}
+        approval={'smg_requires_approval':requires_approval(schedule),'smg_review':review,'smg_decisions':decisions,'smg_actions':actions,'smg_checked':checked,'smg_final_allowed':schedule.status=='SUBMITTED' and ready and (checked and authorized(request.user,schedule,'CEO','CEO') or role=='ADMIN'),'smg_admin_price_override':admin_price_override,'smg_return_allowed':schedule.status=='SUBMITTED' and (role=='ADMIN' or can_return_stage or ready and authorized(request.user,schedule,'CEO','CEO')),'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),'approval_route_editable':any(row['editable'] for row in route)}
         from .daily_schedule_table_forms import AddEntryForm
         from .independent_smg_views import ReferenceForm
         reference_form=ReferenceForm(schedule=schedule,user=request.user) if editable and role_code(request.user) in PLAN_ROLES else None
