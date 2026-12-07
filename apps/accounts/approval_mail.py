@@ -10,7 +10,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 
-from . import email_log,invitation_mail
+from . import email_log,email_templates,invitation_mail
 from .invitations import safe_mail_error
 from .models import ApprovalNotice, User
 
@@ -179,12 +179,13 @@ def send_notice(pk):
         try:
             for recipient in recipients:
                 ctx=context(notice,task,recipient,cfg)
-                prefix='[ТЕСТ] ' if getattr(settings,'STAGING_MODE',False) else ''
-                label='Проверить заявки перевахты: ' if ctx['portal_review_only'] else 'Согласование: '
-                subject=(prefix+label+task.title)[:255]
-                message=EmailMultiAlternatives(subject,render_to_string('accounts/email/approval.txt',ctx),
+                template_code='MOVEMENT_APPROVAL' if ctx['portal_review_only'] else 'APPROVAL'
+                template=email_templates.definition(template_code)
+                subject=email_templates.subject(template_code,
+                    title=task.title,staging=getattr(settings,'STAGING_MODE',False))
+                message=EmailMultiAlternatives(subject,render_to_string(template['text_template'],ctx),
                     invitation_mail.sender(cfg),[recipient.email],connection=conn)
-                message.attach_alternative(render_to_string('accounts/email/approval.html',ctx),'text/html')
+                message.attach_alternative(render_to_string(template['html_template'],ctx),'text/html')
                 entry=email_log.create(message,notice.company,'APPROVAL',intended_user=notice.intended_user,
                     intended_email=notice.intended_email,backend=delivery_backend)
                 try:
@@ -197,11 +198,12 @@ def send_notice(pk):
             for observer in observer_users(notice,recipients):
                 try:
                     ctx=context(notice,task,observer,cfg)
-                    prefix='[ТЕСТ] ' if getattr(settings,'STAGING_MODE',False) else ''
-                    subject=(prefix+'Наблюдение за согласованием: '+task.title)[:255]
-                    message=EmailMultiAlternatives(subject,render_to_string('accounts/email/approval_observer.txt',ctx),
+                    template=email_templates.definition('OBSERVER')
+                    subject=email_templates.subject('OBSERVER',title=task.title,
+                        staging=getattr(settings,'STAGING_MODE',False))
+                    message=EmailMultiAlternatives(subject,render_to_string(template['text_template'],ctx),
                         invitation_mail.sender(cfg),[observer.email],connection=conn)
-                    message.attach_alternative(render_to_string('accounts/email/approval_observer.html',ctx),'text/html')
+                    message.attach_alternative(render_to_string(template['html_template'],ctx),'text/html')
                     entry=email_log.create(message,notice.company,'OBSERVER',intended_user=observer,
                         backend=delivery_backend)
                     try:

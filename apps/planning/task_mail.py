@@ -9,7 +9,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.accounts import invitation_mail
+from apps.accounts import email_templates,invitation_mail
 from apps.accounts.approval_mail import admin_delivery_users
 from apps.accounts import email_log
 from apps.accounts.invitations import safe_mail_error
@@ -146,11 +146,12 @@ def send_notice(pk):
         try:
             for recipient in recipients:
                 ctx=context(notice,task,recipient)
-                prefix='[ТЕСТ] ' if getattr(settings,'STAGING_MODE',False) else ''
-                message=EmailMultiAlternatives((prefix+'Новое задание: '+task.title)[:255],
-                    render_to_string('planning/email/task.txt',ctx),invitation_mail.sender(cfg),
+                template=email_templates.definition('TASK')
+                message=EmailMultiAlternatives(email_templates.subject('TASK',title=task.title,
+                    staging=getattr(settings,'STAGING_MODE',False)),
+                    render_to_string(template['text_template'],ctx),invitation_mail.sender(cfg),
                     [recipient.email],connection=conn)
-                message.attach_alternative(render_to_string('planning/email/task.html',ctx),'text/html')
+                message.attach_alternative(render_to_string(template['html_template'],ctx),'text/html')
                 entry=email_log.create(message,notice.company,'TASK',intended_user=notice.intended_user,
                     intended_name=ctx['intended_name'],intended_email=notice.intended_email,backend=backend)
                 try:

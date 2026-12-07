@@ -4,6 +4,7 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div><h1 class="h3 mb-1">Отправленные письма</h1><p class="text-muted mb-0">Журнал исходящей почты вашей компании. Каждая повторная отправка сохраняется отдельно.</p></div>
 </div>
+<nav class="nav nav-tabs mb-3" aria-label="Разделы исходящей почты"><a class="nav-link active" aria-current="page" href="{% url 'accounts:sent_emails' %}">Отправленные письма</a><a class="nav-link" href="{% url 'accounts:email_templates' %}">Шаблоны писем</a></nav>
 <form method="get" class="card card-body mb-3">
   <div class="row g-2 align-items-end">
     <div class="col-lg-6"><label class="form-label" for="mail-search">Поиск</label><input id="mail-search" class="form-control" name="q" value="{{ q }}" placeholder="Получатель, адрес, тема или текст письма"></div>

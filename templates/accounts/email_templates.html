@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}Шаблоны писем · ЯДС ОС{% endblock %}
+{% block content %}
+<div class="mb-3"><h1 class="h3 mb-1">Шаблоны писем</h1><p class="text-muted mb-0">Действующие шаблоны исходящей почты. Переменные в двойных фигурных скобках заменяются данными задания, согласования или получателя при отправке.</p></div>
+<nav class="nav nav-tabs mb-3" aria-label="Разделы исходящей почты"><a class="nav-link" href="{% url 'accounts:sent_emails' %}">Отправленные письма</a><a class="nav-link active" aria-current="page" href="{% url 'accounts:email_templates' %}">Шаблоны писем</a></nav>
+<div class="alert alert-info py-2"><strong>Тестовый портал:</strong> при отправке к теме автоматически добавляется префикс «[ТЕСТ]». Условия внутри шаблона выбирают нужный вариант текста для конкретного процесса и этапа.</div>
+{% regroup email_templates by category as template_groups %}
+{% for group in template_groups %}
+<h2 class="h5 mt-4">{{ group.grouper }}</h2>
+{% for template in group.list %}
+<section class="card mb-3">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2"><span>{{ template.name }}</span><span class="badge text-bg-success">Действует</span></div>
+  <div class="card-body">
+    <p class="text-muted">{{ template.description }}</p>
+    <dl class="row mb-3"><dt class="col-md-2">Тема письма</dt><dd class="col-md-10"><code>{{ template.subject_example }}</code></dd><dt class="col-md-2">Файлы</dt><dd class="col-md-10"><code>{{ template.text_template }}</code><br><code>{{ template.html_template }}</code></dd></dl>
+    <details><summary class="btn btn-outline-primary btn-sm">Текст письма</summary><pre class="bg-light border rounded p-3 mt-2 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit">{{ template.text_source }}</pre></details>
+    <details class="mt-2"><summary class="btn btn-outline-secondary btn-sm">HTML-версия</summary><pre class="bg-light border rounded p-3 mt-2 mb-0 small" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ template.html_source }}</pre></details>
+  </div>
+</section>
+{% endfor %}
+{% endfor %}
+{% endblock %}

@@ -14,6 +14,7 @@ class SentEmailJournalTests(TestCase):
         self.planner=User.objects.create_user(username='mail-journal-planner',company=self.company,
             role=Role.objects.get(code='PLANNER'))
         self.url=reverse('accounts:sent_emails')
+        self.templates_url=reverse('accounts:email_templates')
         self.email=SentEmail.objects.create(company=self.company,category='TASK',
             intended_user=self.planner,intended_name='Планировщик Пётр',intended_email='planner@example.org',
             recipients=['admin@example.org'],recipient_emails='admin@example.org',sender_email='portal@example.org',
@@ -44,3 +45,18 @@ class SentEmailJournalTests(TestCase):
     def test_non_administrator_cannot_open_journal(self):
         self.client.force_login(self.planner)
         self.assertEqual(self.client.get(self.url).status_code,403)
+
+    def test_administrator_sees_active_template_sources(self):
+        self.client.force_login(self.admin)
+        response=self.client.get(self.templates_url)
+        self.assertContains(response,'Шаблоны писем')
+        self.assertContains(response,'Новое задание')
+        self.assertContains(response,'Проверка заявок перевахты')
+        self.assertContains(response,'Приглашение в учебную копию')
+        self.assertContains(response,'planning/email/task.txt')
+        self.assertContains(response,'Назначенный исполнитель:')
+        self.assertEqual(response.content.decode().count('Действует'),6)
+
+    def test_non_administrator_cannot_open_templates(self):
+        self.client.force_login(self.planner)
+        self.assertEqual(self.client.get(self.templates_url).status_code,403)

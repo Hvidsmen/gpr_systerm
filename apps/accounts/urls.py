@@ -14,6 +14,7 @@ from . import invitation_views, training_views
 from .fact_period_views import periods as fact_open_periods
 from . import uat_sync_views
 from .email_log_views import sent_emails
+from .email_template_views import email_templates
 from .approval_views import settings_view as approval_settings
 from .approval_action import action as approval_email_action
 
@@ -25,6 +26,7 @@ urlpatterns = [
     path('approval-settings/mail/',invitation_views.settings_view,name='approval_mail_settings'),
     path('admin/fact-periods/',fact_open_periods,name='fact_open_periods'),
     path('admin/sent-emails/',sent_emails,name='sent_emails'),
+    path('admin/email-templates/',email_templates,name='email_templates'),
     path('training/',training_views.groups,name='training_list'),
     path('training/health/',training_views.health,name='training_health'),
     path('training/consume/',training_views.consume,name='training_consume'),

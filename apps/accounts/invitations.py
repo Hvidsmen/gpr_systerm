@@ -15,7 +15,7 @@ from django.utils import timezone
 from core.permissions import require_roles
 from .models import User
 from .invitation_models import InvitationBatch,UserInvitation
-from . import email_log,invitation_mail
+from . import email_log,email_templates,invitation_mail
 
 MAX_RECIPIENTS=5000
 
@@ -98,11 +98,12 @@ def prepare(actor,ids):
     with transaction.atomic():
         batch=InvitationBatch.objects.create(company=actor.company,created_by=actor,portal_url=portal_url)
         entries=[]
+        template=email_templates.definition('INVITATION')
         for user in users:
             reason=blocked_reason(user)
             if reason.startswith('Не получен') and lookup_error:reason+=' '+lookup_error
             context=message_context(user,portal_url) if not reason else None
-            entries.append(UserInvitation(batch=batch,recipient=user,full_name=user.full_name[:350],recipient_email=user.email,windows_login=user.ldap_login,role_name=user.role.name if user.role_id else '',fingerprint=fingerprint(user),status='BLOCKED' if reason else 'DRAFT',error=reason,subject='Приглашение в портал «ЯДС ОС»' if context else '',body=render_to_string('accounts/email/invitation.txt',context) if context else '',html_body=render_to_string('accounts/email/invitation.html',context) if context else ''))
+            entries.append(UserInvitation(batch=batch,recipient=user,full_name=user.full_name[:350],recipient_email=user.email,windows_login=user.ldap_login,role_name=user.role.name if user.role_id else '',fingerprint=fingerprint(user),status='BLOCKED' if reason else 'DRAFT',error=reason,subject=email_templates.subject('INVITATION') if context else '',body=render_to_string(template['text_template'],context) if context else '',html_body=render_to_string(template['html_template'],context) if context else ''))
         UserInvitation.objects.bulk_create(entries)
     return batch
 
@@ -121,15 +122,16 @@ def prepare_training(actor,group,ids):
         batch=InvitationBatch.objects.create(company=actor.company,created_by=actor,kind='TRAINING',
             training_copy=group,portal_url=portal_url)
         entries=[]
+        template=email_templates.definition('TRAINING_INVITATION')
         for user in users:
             reason=training_blocked_reason(user,group)
             context={'full_name':user.full_name,'group_name':group.name,'portal_url':portal_url} if not reason else None
             entries.append(UserInvitation(batch=batch,recipient=user,full_name=user.full_name[:350],
                 recipient_email=user.email,windows_login='',role_name='',fingerprint=fingerprint(user),
                 status='BLOCKED' if reason else 'DRAFT',error=reason,
-                subject=f'Приглашение в учебную копию «{group.name}»' if context else '',
-                body=render_to_string('accounts/email/training_invitation.txt',context) if context else '',
-                html_body=render_to_string('accounts/email/training_invitation.html',context) if context else ''))
+                subject=email_templates.subject('TRAINING_INVITATION',group_name=group.name) if context else '',
+                body=render_to_string(template['text_template'],context) if context else '',
+                html_body=render_to_string(template['html_template'],context) if context else ''))
         UserInvitation.objects.bulk_create(entries)
     return batch
 
