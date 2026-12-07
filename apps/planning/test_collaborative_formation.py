@@ -148,6 +148,23 @@ class CollaborativeFormationTests(TestCase):
         self.assertTrue(can_edit_resource(tech,schedule,'fuel',action='add'))
         self.assertFalse(can_edit_resource(tech,schedule,'labor',allowed,'edit'))
 
+    def test_secondary_planner_role_keeps_full_resource_actions(self):
+        tech_group=AccessGroup.objects.create(company=self.company,name='Техническая служба и планирование',
+            role=Role.objects.get(code='TECH_HEAD'))
+        planner_group=AccessGroup.objects.create(company=self.company,name='Планировщики и техническая служба',
+            role=Role.objects.get(code='PLANNER'))
+        tech_group.assigned_objects.add(self.obj);planner_group.assigned_objects.add(self.obj)
+        user=User.objects.create_user(username='multi-role-planner',company=self.company)
+        user.access_groups.set([tech_group,planner_group]);user.refresh_from_db()
+        self.assertEqual(user.role.code,'TECH_HEAD')
+        from core.permissions import role_codes
+        self.assertEqual(role_codes(user),{'TECH_HEAD','PLANNER'})
+        from .formation_access import allowed_group_ids,can_edit_kind,can_edit_resource
+        for action in ['add','edit','delete']:
+            self.assertTrue(can_edit_resource(user,self.version,'labor',self.brigade,action))
+            self.assertTrue(can_edit_kind(user,self.version,'equipment',action))
+        self.assertIsNone(allowed_group_ids(user,self.version,'delete'))
+
     def test_rmm_service_adds_only_configured_position_groups(self):
         first=BrigadeGroup.objects.create(company=self.company,name='Ремонтные должности')
         second=BrigadeGroup.objects.create(company=self.company,name='Чужие должности')

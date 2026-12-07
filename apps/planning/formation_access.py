@@ -77,8 +77,8 @@ def _rules(user,owner,kind,action):
 
 def can_edit_resource(user,owner,kind,brigade=None,action='edit'):
     """Check one row and one action against the formation matrix."""
+    if role_codes(user) & {'ADMIN','PLANNER'}:return True
     role=formation_role(user,owner)
-    if role in {'ADMIN','PLANNER'}:return True
     if role not in FORMATION_RESOURCE_ROLES or kind not in {'labor','equipment','fuel'}:return False
     if role in {'MANAGER','SITE_CHIEF'}:
         from .preparation import resource_editor_allowed
@@ -97,8 +97,8 @@ def can_edit_resource(user,owner,kind,brigade=None,action='edit'):
 
 def can_edit_kind(user,owner,kind,action='edit'):
     """Check whether at least one row of a resource kind may be changed."""
+    if role_codes(user) & {'ADMIN','PLANNER'}:return True
     role=formation_role(user,owner)
-    if role in {'ADMIN','PLANNER'}:return True
     if role not in FORMATION_RESOURCE_ROLES:return False
     if role in {'MANAGER','SITE_CHIEF'}:
         from .preparation import resource_editor_allowed
@@ -118,8 +118,8 @@ def can_edit_any_resource(user,owner,action='edit'):
 
 def allowed_group_ids(user,owner=None,action='edit'):
     """Return allowed labor groups; None means all groups."""
+    if role_codes(user) & {'ADMIN','PLANNER'}:return None
     role=formation_role(user,owner)
-    if role in {'ADMIN','PLANNER'}:return None
     if owner is not None and role in {'TECH_HEAD','SBO_HEAD','RMM_SERVICE'} and _configured(owner,role):
         from .preparation import service_editor_allowed
         if not service_editor_allowed(user,owner):return set()
