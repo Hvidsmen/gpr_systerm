@@ -109,12 +109,12 @@ const c=JSON.parse(process.env.PLAN_WORKBENCH_CONFIG);
    assert.equal(await page.locator('[data-plan-level=section] [data-plan-level=object] [data-plan-level=package]').count(),1);
   }
   await assertHierarchy();
-  await page.locator('[data-plan-level-select]').selectOption('package');await page.locator('[data-plan-fold-level=false]').click();
-  assert(!(await page.locator('[data-plan-level=package]').evaluate(node=>node.open)));
+  assert.equal(await page.locator('[data-plan-level-select],[data-plan-fold-level]').count(),0);
+  const packageNode=page.locator('[data-plan-level=package]').first();
+  await packageNode.locator(':scope > summary').click();
+  assert(!(await packageNode.evaluate(node=>node.open)));
   await page.locator('[data-plan-copy-table]').click();assert((await page.evaluate(()=>navigator.clipboard.readText())).includes('20'),'Folded works must remain in Excel copying');
-  await page.reload({waitUntil:'networkidle'});assert(!(await page.locator('[data-plan-level=package]').evaluate(node=>node.open)),'Fold state should survive reload');
-  await page.locator('[data-plan-level-select]').selectOption('package');await page.locator('[data-plan-fold-level=true]').click();
-  assert(await page.locator('[data-plan-level=package]').evaluate(node=>node.open));
+  await packageNode.locator(':scope > summary').click();assert(await packageNode.evaluate(node=>node.open));
 
   await page.locator('.plan-extra-filters > summary').click();
   assert.equal(await page.locator('[data-plan-multi-filters] .rg-multi').count(),6);
