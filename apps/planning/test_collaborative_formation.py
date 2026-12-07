@@ -476,6 +476,66 @@ class CollaborativeFormationTests(TestCase):
         self.assertEqual(record.services_fingerprint,'')
         self.assertIsNone(record.resources_ready_at)
 
+    def test_site_chief_returns_one_or_all_completed_services_with_comment(self):
+        group=BrigadeGroup.objects.create(company=self.company,name='Возврат профильным службам')
+        users={
+            role:User.objects.create_user(username='return-'+role.lower(),company=self.company,
+                role=Role.objects.get(code=role))
+            for role in preparation.PROFILE_SERVICE_ROLES
+        }
+        for role in preparation.PROFILE_SERVICE_ROLES:
+            PlanFormationRule.objects.create(company=self.company,process='GPR',role_code=role,
+                resource_kind='equipment' if role=='TECH_HEAD' else 'labor',
+                group=None if role=='TECH_HEAD' else group)
+        record=preparation.handoff(self.planner,self.version,self.site_chief,self.estimator)
+        preparation.delegate_services(self.site_chief,self.version,users)
+        for actor in users.values():preparation.service_ready(actor,self.version)
+        preparation.ready(self.site_chief,self.version)
+        record.refresh_from_db()
+        self.assertIsNotNone(record.resources_ready_at)
+        tasks={task.target_role:task for task in preparation.service_tasks(self.version,record)}
+        TaskEmailNotice.objects.filter(task__in=tasks.values()).update(status='SENT',sent_at=None)
+
+        with self.assertRaises(PermissionDenied):
+            preparation.return_services(self.planner,self.version,['SBO_HEAD'],'Чужое действие')
+        self.client.force_login(self.site_chief)
+        url=reverse('planning:preparation_gpr',args=[self.version.pk])
+        page=self.client.get(reverse('planning:workspace_edit',args=[self.version.pk]))
+        self.assertContains(page,'Вернуть службам')
+        self.assertContains(page,'Все службы')
+        invalid=self.client.post(url,{'action':'return_services','service_roles':['SBO_HEAD']})
+        self.assertEqual(invalid.status_code,200)
+        self.assertContains(invalid,'Укажите комментарий для профильных служб.')
+        response=self.client.post(url,{
+            'action':'return_services','service_roles':['SBO_HEAD'],
+            'comment':'Проверьте численность комендантов.',
+        })
+        self.assertEqual(response.status_code,302)
+        for role,task in tasks.items():
+            task.refresh_from_db()
+            self.assertEqual(task.status,'OPEN' if role=='SBO_HEAD' else 'DONE')
+            self.assertEqual(TaskEmailNotice.objects.get(task=task).status,
+                'PENDING' if role=='SBO_HEAD' else 'SENT')
+        self.assertIn('Проверьте численность комендантов.',tasks['SBO_HEAD'].description)
+        self.assertTrue(tasks['SBO_HEAD'].events.filter(
+            action='Возвращено на доработку',text='Проверьте численность комендантов.').exists())
+        record.refresh_from_db()
+        self.assertEqual(record.services_fingerprint,'')
+        self.assertIsNone(record.resources_ready_at)
+
+        preparation.service_ready(users['SBO_HEAD'],self.version)
+        TaskEmailNotice.objects.filter(task__in=tasks.values()).update(status='SENT',sent_at=None)
+        response=self.client.post(url,{
+            'action':'return_services','all_services':'1',
+            'comment':'Всем службам повторно проверить расчёт.',
+        })
+        self.assertEqual(response.status_code,302)
+        for task in tasks.values():
+            task.refresh_from_db()
+            self.assertEqual(task.status,'OPEN')
+            self.assertIn('Всем службам повторно проверить расчёт.',task.description)
+            self.assertEqual(TaskEmailNotice.objects.get(task=task).status,'PENDING')
+
     def test_smg_submission_is_also_controlled_by_planner(self):
         from .independent_smg import create
         from .daily_schedule_table import add_entry
@@ -516,3 +576,9 @@ class CollaborativeFormationTests(TestCase):
         self.assertFalse(can_edit_kind(rmm,schedule,'labor','add'))
         with self.assertRaises(PermissionDenied):
             add_entry(rmm,schedule,{'kind':'labor','brigade':brigade,'rate':0})
+        preparation.return_services(self.manager,schedule,['RMM_SERVICE'],'Уточните людей в СМГ.')
+        task.refresh_from_db()
+        self.assertEqual(task.status,'OPEN')
+        self.assertTrue(can_edit_kind(rmm,schedule,'labor','add'))
+        self.assertEqual(set(preparation.service_tasks(schedule,record).exclude(
+            target_role='RMM_SERVICE').values_list('status',flat=True)),{'DONE'})

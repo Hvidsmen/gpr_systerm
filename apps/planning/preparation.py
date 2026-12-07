@@ -17,6 +17,7 @@ PROFILE_SERVICE_LABELS={
     'SBO_HEAD':'Служба СБО',
     'RMM_SERVICE':'Служба РММ',
 }
+SERVICE_TASK_DESCRIPTION='Заполните и проверьте разделы, разрешённые вашей службе матрицей формирования. После заполнения подтвердите готовность своего раздела.'
 
 
 def record(owner):
@@ -314,7 +315,7 @@ def delegate_services(user,owner,assignees):
         if task is None:
             task=ensure(owner.company,f'profile-resources:{preparation.pk}:{preparation.services_round}:{role}',kind='RESOURCES',
             title=f'Заполнить ресурсы: {label}',
-            description='Заполните и проверьте разделы, разрешённые вашей службе матрицей формирования. После заполнения подтвердите готовность своего раздела.',
+            description=SERVICE_TASK_DESCRIPTION,
             assigned_to=selected[role],target_role=role,
             created_by=user,construction_object_id=owner.construction_object_id,parent=parent,**key)
             changed=True
@@ -371,6 +372,47 @@ def repeat_services(user,owner):
     preparation.resources_fingerprint=''
     preparation.save(update_fields=['services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
     return preparation
+
+
+@transaction.atomic
+def return_services(user,owner,roles,comment):
+    """Return only selected completed service sections with a required comment."""
+    comment=(comment or '').strip()
+    if not comment:raise ValidationError('Укажите комментарий для профильных служб.')
+    if len(comment)>4000:raise ValidationError('Комментарий слишком длинный.')
+    if owner.company_id!=user.company_id:raise PermissionDenied
+    owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
+    preparation=require_resource_editor(user,owner)
+    preparation=PlanPreparation.objects.select_for_update().get(pk=preparation.pk)
+    required=required_service_roles(owner)
+    selected=[role for role in required if role in set(roles or [])]
+    if not selected:raise ValidationError('Выберите хотя бы одну службу для возврата.')
+    tasks=list(service_tasks(owner,preparation).select_for_update().filter(
+        target_role__in=selected).select_related('assigned_to'))
+    by_role={task.target_role:task for task in tasks}
+    missing=[PROFILE_SERVICE_LABELS[role] for role in selected if role not in by_role]
+    if missing:raise ValidationError('Задания служб не найдены: '+', '.join(missing)+'.')
+    unavailable=[PROFILE_SERVICE_LABELS[role] for role in selected if by_role[role].status!='DONE']
+    if unavailable:raise ValidationError('Вернуть можно только уже подтверждённые разделы: '+', '.join(unavailable)+'.')
+    from .task_services import state,event
+    from .task_mail import queue_task
+    for role in selected:
+        task=by_role[role]
+        task.description=f'Возвращено на доработку.\nКомментарий: {comment}\n\n{SERVICE_TASK_DESCRIPTION}'
+        task.save(update_fields=['description','updated_at'])
+        state(task,'OPEN',user,comment)
+        event(task,user,'Возвращено на доработку',comment)
+        queue_task(task,repeat=True)
+    preparation.services_dispatched_at=timezone.now()
+    preparation.services_dispatched_by=user
+    preparation.services_fingerprint=''
+    preparation.resources_ready_at=None;preparation.resources_ready_by=None
+    preparation.resources_fingerprint=''
+    preparation.save(update_fields=['services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
+    parent=resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
+    if parent:event(parent,user,'Возвращено профильным службам',
+        ', '.join(PROFILE_SERVICE_LABELS[role] for role in selected)+': '+comment)
+    return [by_role[role] for role in selected]
 
 
 @transaction.atomic
@@ -509,6 +551,10 @@ def service_context(user,owner,preparation=None):
         'profile_services_current':current,
         'can_delegate_services':manager and bool(roles),
         'can_repeat_services':manager and dispatched and bool(tasks),
+        'can_return_services':manager and complete,
+        'service_return_url':reverse('planning:preparation_smg' if isinstance(owner,DailySchedule) else 'planning:preparation_gpr',args=[owner.pk]),
+        'service_return_popover_id':f'{"smg" if isinstance(owner,DailySchedule) else "gpr"}-return-services-{owner.pk}',
+        'service_return_to_smg':isinstance(owner,DailySchedule),
         'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_can_confirm(user,owner,preparation),
         'can_return_to_planner':manager,'preparation_returned':bool(preparation and preparation.returned_to_planner_at),
         'preparation_return_comment':preparation.return_comment if preparation else ''}

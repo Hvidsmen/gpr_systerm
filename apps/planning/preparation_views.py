@@ -123,6 +123,16 @@ class PreparationView(View):
                     messages.success(request,'Задания профильных служб открыты повторно, письма поставлены в отправку.')
                     if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
                     return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
+                elif action=='return_services':
+                    service_data=preparation.service_context(request.user,owner,record)
+                    if not service_data['can_return_services']:raise PermissionDenied
+                    roles=(preparation.required_service_roles(owner) if request.POST.get('all_services')=='1'
+                        else request.POST.getlist('service_roles'))
+                    returned=preparation.return_services(request.user,owner,roles,request.POST.get('comment'))
+                    labels=', '.join(preparation.PROFILE_SERVICE_LABELS[task.target_role] for task in returned)
+                    messages.warning(request,'Возвращено на доработку: '+labels+'.')
+                    if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
+                    return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
                 elif action=='service_ready':
                     preparation.service_ready(request.user,owner)
                     messages.success(request,'Ваш раздел ресурсов подтверждён.')
