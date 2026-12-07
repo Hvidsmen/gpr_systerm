@@ -135,6 +135,23 @@ def matrix(user,version):
             attach_work_hierarchy([adapted])
             section['hierarchy']=adapted.get('hierarchy',[])
             section['hierarchy_by_work']=adapted.get('hierarchy_by_work',[])
+            for root in section['hierarchy_by_work']:
+                for package in root['packages']:
+                    for work in package['works']:
+                        totals=[];caption=''
+                        for index,month in enumerate(months):
+                            value=ZERO
+                            for obj in work['objects']:
+                                for entry in obj['entries']:
+                                    for measure in entry.measures:
+                                        caption=caption or measure.get('caption','')
+                                        cell=measure.get('cells',[{} for _ in months])[index]
+                                        if cell.get('value') is not None:value+=Decimal(str(cell['value']))
+                            totals.append({'month':month,'value':value})
+                        _,separator,unit=caption.rpartition(' · ')
+                        work['totals']=totals
+                        work['period_total']=sum((row['value'] for row in totals),ZERO)
+                        work['unit']=unit if separator else ''
         if section['kind'] in {'labor','equipment'}:
             order=labor_group_order if section['kind']=='labor' else equipment_group_order
             section['groups'].sort(key=lambda group:order(group['label']))

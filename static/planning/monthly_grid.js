@@ -10,7 +10,7 @@
  function periodTotals(entry){
   entry.querySelectorAll('[data-grid-measure]').forEach(row=>{const target=row.querySelector('[data-grid-row-total]'),number=target?.querySelector('[data-grid-total-number]'),control=target?.querySelector('[data-grid-total-input]');if(!number&&!control)return;let total=0;row.querySelectorAll('[data-column]').forEach(cell=>{const value=numeric(cell.querySelector('input')?.value??cell.querySelector('[data-grid-number]')?.textContent??cell.dataset.value);if(Number.isFinite(value))total+=value;});target.dataset.value=String(total);if(number)number.textContent=periodNumber.format(total);if(control&&document.activeElement!==control)control.value=fieldNumber(total,control.step);if(row.dataset.field==='ready'){const heading=root.querySelector('[data-grid-ready-source="'+entry.dataset.workId+'"] [data-grid-ready-total] [data-grid-total-number]');if(heading)heading.textContent=periodNumber.format(total);}});
  }
- function changed(input){input.toggleAttribute('data-dirty',input.value!==input.dataset.initial);if(dirty().length){form.dataset.dirty='true';window.gprSaveUI?.markPlanDirty();scheduleSave();}else form.dataset.dirty='false';const entry=input.closest('[data-grid-entry]');recalculate(entry);periodTotals(entry);resourceTotals();}
+ function changed(input){input.toggleAttribute('data-dirty',input.value!==input.dataset.initial);if(dirty().length){form.dataset.dirty='true';window.gprSaveUI?.markPlanDirty();scheduleSave();}else form.dataset.dirty='false';const entry=input.closest('[data-grid-entry]');recalculate(entry);periodTotals(entry);resourceTotals();workHierarchyTotals();}
  function scheduleSave(delay=700){clearTimeout(saveTimer);if(!dirty().length)return;saveTimer=setTimeout(saveNow,delay);say('Изменения сохранятся автоматически…',false,'dirty');}
  function resourceTotals(){
   root.querySelectorAll('[data-grid-resource-group]').forEach(group=>{
@@ -22,6 +22,16 @@
     target.dataset.value=String(total);target.querySelector('[data-grid-total-number]').textContent=new Intl.NumberFormat('ru-RU').format(Math.max(0,Math.ceil(total-Number.EPSILON*Math.max(1,Math.abs(total))*8)));
    });
    const period=group.querySelector('[data-grid-total-period]');if(period){period.dataset.value=String(periodTotal);period.querySelector('[data-grid-total-number]').textContent=periodNumber.format(periodTotal);}
+  });
+ }
+ function workHierarchyTotals(){
+  root.querySelectorAll('[data-grid-work-summary]').forEach(summary=>{
+   const rows=[...summary.parentElement.querySelectorAll('[data-grid-entry]')].filter(entry=>!entry.hidden);let periodTotal=0;
+   summary.querySelectorAll('[data-grid-work-total-month]').forEach(target=>{
+    let total=0;for(const entry of rows){const cell=entry.querySelector('[data-grid-measure] [data-month="'+target.dataset.gridWorkTotalMonth+'"]');if(cell){const value=numeric(cell.querySelector('input')?.value??cell.querySelector('[data-grid-number]')?.textContent??cell.dataset.value);if(Number.isFinite(value))total+=value;}}
+    periodTotal+=total;target.dataset.value=String(total);target.querySelector('[data-grid-total-number]').textContent=periodNumber.format(total);
+   });
+   const period=summary.querySelector('[data-grid-work-total-period]');if(period){period.dataset.value=String(periodTotal);period.querySelector('[data-grid-total-number]').textContent=periodNumber.format(periodTotal);}
   });
  }
  function recalculate(entry){const norms=JSON.parse(entry.dataset.norms||'{}');if(!Object.keys(norms).length)return;const total=entry.querySelector('[data-field=ready]');if(!total)return;
@@ -59,7 +69,7 @@
      if(input&&value!==undefined)refreshed.push([entry,cell,input,String(value)]);
     })));
    changedInputs.forEach(input=>{if(input.value===submitted.get(input)){input.dataset.initial=input.value;input.removeAttribute('data-dirty');}});totalInputs.forEach(input=>input.dataset.originalTotal=input.value);
-   const refreshedEntries=new Set();refreshed.forEach(([entry,cell,input,value])=>{if(input.value!==input.dataset.initial)return;input.value=value;input.dataset.initial=value;cell.dataset.value=value;input.removeAttribute('data-dirty');refreshedEntries.add(entry);});refreshedEntries.forEach(periodTotals);if(refreshedEntries.size)resourceTotals();
+   const refreshedEntries=new Set();refreshed.forEach(([entry,cell,input,value])=>{if(input.value!==input.dataset.initial)return;input.value=value;input.dataset.initial=value;cell.dataset.value=value;input.removeAttribute('data-dirty');refreshedEntries.add(entry);});refreshedEntries.forEach(periodTotals);if(refreshedEntries.size){resourceTotals();workHierarchyTotals();}
    const warnings=result.warnings||[],stillDirty=dirty().length;form.dataset.dirty=stillDirty?'true':'false';if(!stillDirty)window.gprSaveUI?.markPlanSaved();say(stillDirty?'Сохраняются новые изменения…':warnings.length?'Сохранено с предупреждением: '+warnings.join(' '):'Сохранено',false,stillDirty?'dirty':warnings.length?'warning':'saved');return true;
   }catch(error){say(error.message+' Изменения остались в таблице.',true);return false;}finally{saving=false;activeSave=null;if(saveQueued){saveQueued=false;scheduleSave(300);}}})();
   return activeSave;
@@ -84,7 +94,7 @@
   if(active)root.querySelectorAll('[data-grid-fold]').forEach(node=>{if(!node.hidden)node.open=true;});
   root.querySelectorAll('[data-grid-empty-section]').forEach(section=>section.hidden=Boolean(q)||Boolean(kind&&kind!==section.dataset.gridEmptySection));
   root.querySelector('[data-grid-no-matches]').hidden=!entries.length||entries.some(entry=>!entry.hidden);
-  resourceTotals();
+  resourceTotals();workHierarchyTotals();
  }
  root.querySelector('[data-grid-search]').addEventListener('input',filter);root.querySelector('[data-grid-filter]').addEventListener('change',filter);
  root.querySelector('[data-grid-copy]').addEventListener('click',async()=>{const rows=[['Работа / ресурс','Итого','Показатель',...[...root.querySelectorAll('[data-grid-month]')].map(cell=>cell.innerText)]];

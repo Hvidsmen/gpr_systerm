@@ -102,11 +102,14 @@ class MonthlyGridTests(TestCase):
                 parent=next(parent for root in section['hierarchy_by_work'] for parent in root['packages']
                     if any(work['label']==self.a.name for work in parent['works']))
                 self.assertFalse(parent['is_package'])
+                work=next(work for work in parent['works'] if work['label']==self.a.name)
+                self.assertEqual(work['period_total'],Decimal(20))
             else:
                 branch=next(branch for root in section['hierarchy'] for obj in root['objects']
                     for branch in obj['branches'] if branch['label']==self.a.name)
                 self.assertFalse(branch['is_package']);self.assertTrue(branch['collapsed_package'])
             html=page.content.decode();self.assertNotIn('Комплексная работа</span> '+self.a.name,html)
+            if params:self.assertIn('data-grid-work-total-period',html)
             row=html.split(f'data-work-id="{self.composite.pk}"',1)[1].split('</tbody>',1)[0]
             self.assertIn('data-work-finance',row);self.assertIn('data-grid-delete-work',row)
     def test_atomic_save_of_different_months_creates_only_changed_cells(self):
