@@ -186,6 +186,7 @@ class RoleAccessTests(TestCase):
         from apps.accounts.access_groups import GroupForm
         from apps.accounts.directory_admin import AccessForm
         from apps.accounts.forms import CompanyUserAccessForm
+        from apps.planning.models import WorkTask
         from core.permissions import ASSIGNABLE_ROLES,ROLES
         role=Role.objects.get(code='RMM_SERVICE')
         self.assertEqual(role.name,'Служба РММ')
@@ -195,11 +196,20 @@ class RoleAccessTests(TestCase):
         self.assertIn(role,AccessForm(company=self.company).fields['role'].queryset)
         self.assertIn(role,GroupForm(company=self.company).fields['role'].queryset)
         user=User.objects.create_user(username='rmm-service',company=self.company,role=role)
+        task=WorkTask.objects.create(company=self.company,key='rmm-own-task',kind='MANUAL',title='Задание службы РММ',assigned_to=user)
         self.client.force_login(user)
         self.assertEqual(self.client.get(reverse('accounts:settings')).status_code,200)
         self.assertRedirects(self.client.get(reverse('dashboard:index')),reverse('planning:workspace_list'))
-        self.assertEqual(self.client.get(reverse('planning:workspace_list')).status_code,200)
-        for route in ('production:fact_list','resources:employee_list'):
+        workspace=self.client.get(reverse('planning:workspace_list'))
+        self.assertEqual(workspace.status_code,200)
+        self.assertContains(workspace,'Мои задания')
+        self.assertContains(workspace,reverse('planning:pivot_fact_list'))
+        self.assertContains(workspace,reverse('planning:pivot_report_list'))
+        tasks=self.client.get(reverse('planning:task_list'),{'scope':'incoming','status':'active'})
+        self.assertContains(tasks,task.title)
+        for route in ('planning:pivot_fact_list','planning:pivot_report_list'):
+            with self.subTest(route=route):self.assertEqual(self.client.get(reverse(route)).status_code,200)
+        for route in ('production:fact_list','production:fact_day_workspace','resources:employee_list'):
             with self.subTest(route=route):self.assertEqual(self.client.get(reverse(route)).status_code,403)
 
     def test_manager_and_planner_can_read_but_cannot_post_facts(self):

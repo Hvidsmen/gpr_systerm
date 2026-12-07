@@ -24,9 +24,11 @@ RECRUITMENT_HEAD='RECRUITMENT_HEAD'
 RECRUITMENT_ROLES={RECRUITER,RECRUITMENT_HEAD}
 ROLES |= CATALOG_MANAGER_ROLES | RECRUITMENT_ROLES
 RMM_SERVICE='RMM_SERVICE'
-# The role stays outside the general portal roles: its only work access is the
-# explicitly whitelisted planning flow below, further restricted by the matrix.
+# The role stays outside the general portal roles.  Its operational access is
+# explicitly whitelisted below: its planning flow, own tasks and read-only
+# fact / plan-fact reports.
 ASSIGNABLE_ROLES=ROLES | {RMM_SERVICE}
+RMM_REPORT_ROLES=READ_ROLES | {RMM_SERVICE}
 PERSONNEL_CATALOG_EDIT_ROLES = PLAN_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
 PERSONNEL_CATALOG_READ_ROLES = READ_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
 EQUIPMENT_CATALOG_EDIT_ROLES = PLAN_ROLES | {EQUIPMENT_CATALOG_MANAGER}
@@ -234,9 +236,10 @@ def check_route(user, match, method):
             'daily_schedule_list','daily_schedule_detail','daily_schedule_edit',
             'preparation_gpr','preparation_smg','task_list','task_detail',
         }
-        if own_account or planning_routes:
+        report_routes = namespace == 'planning' and name in {'pivot_report_list','pivot_fact_list'}
+        if own_account or planning_routes or report_routes:
             return
-        raise PermissionDenied('Службе РММ доступно только добавление назначенных групп должностей в ГПР и СМГ.')
+        raise PermissionDenied('Службе РММ доступны назначенные группы должностей в ГПР и СМГ, свои задания и отчёты факта / план-факта.')
     if codes and codes.issubset(RECRUITMENT_ROLES):
         require_roles(user,RECRUITMENT_ROLES)
         own_account = namespace == 'accounts' and (name in {'settings','logout','password_change','access_pending','impersonation_stop'} or name == 'user_detail' and match.kwargs.get('pk') == user.pk)
@@ -384,7 +387,7 @@ def check_route(user, match, method):
         require_roles(user, READ_ROLES if name in {'object_plan_list','object_plan_detail'} and method in {'GET','HEAD'} else PLAN_ROLES)
         return
     if namespace == 'planning' and name in {'pivot_report_list','pivot_fact_list','pivot_gpr_detail','pivot_smg_detail'}:
-        require_roles(user, READ_ROLES)
+        require_roles(user, RMM_REPORT_ROLES if name in {'pivot_report_list','pivot_fact_list'} else READ_ROLES)
         return
     if namespace=='personnel' and name=='camps' and method in {'GET','HEAD'}:
         require_roles(user,READ_ROLES|{'HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST','MECHANIZATION_DISPATCHER','ALL_FACT_DISPATCHER','COMMANDANT'});return

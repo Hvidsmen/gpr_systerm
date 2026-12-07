@@ -1,4 +1,4 @@
-from core.permissions import role_code, role_codes, DISPATCHER_ROLES,RECRUITMENT_ROLES
+from core.permissions import role_code, role_codes, DISPATCHER_ROLES,RECRUITMENT_ROLES,RMM_SERVICE
 
 
 def staging_portal(request):
@@ -27,7 +27,7 @@ def planning_tasks(request):
     if not codes.isdisjoint(CATALOG_MANAGER_ROLES):
         from apps.planning.task_services import visible,filter_scope
         result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user) in {'ADMIN','CEO'} else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
-    if not codes.isdisjoint(ROLES - CATALOG_MANAGER_ROLES - RECRUITMENT_ROLES):
+    if not codes.isdisjoint((ROLES - CATALOG_MANAGER_ROLES - RECRUITMENT_ROLES) | {RMM_SERVICE}):
         from apps.planning.task_services import generate_daily,visible,filter_scope
         generate_daily(user)
         result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user) in {'ADMIN','CEO'} else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())

@@ -11,7 +11,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views import View
-from core.permissions import READ_ROLES, require_roles, scope_queryset
+from core.permissions import RMM_REPORT_ROLES, require_roles, scope_queryset
 from .models import GlobalPlanVersion, DailySchedule, PivotReportPreset
 from .report_forms import MatrixReportForm
 from .report_services import build_matrix, Source
@@ -35,7 +35,7 @@ class PivotReport(View):
         return PivotReportPreset.objects.filter(company=user.company,user=user,section=self.source_kind)
 
     def post(self,request,pk=None):
-        require_roles(request.user,READ_ROLES);self.owner(request,pk)
+        require_roles(request.user,RMM_REPORT_ROLES);self.owner(request,pk)
         query=self.presets(request.user);action=request.POST.get('action')
         try:
             if action not in {'save','default','delete'}:raise ValidationError('Неизвестное действие.')
@@ -70,7 +70,7 @@ class PivotReport(View):
         return redirect(request.path+('?' + urlencode(selection) if selection else ''))
 
     def get(self,request,pk=None):
-        require_roles(request.user,READ_ROLES);owner=self.owner(request,pk)
+        require_roles(request.user,RMM_REPORT_ROLES);owner=self.owner(request,pk)
         params=request.GET.copy();today=timezone.localdate()
         start=today.replace(day=1);end=start.replace(day=monthrange(start.year,start.month)[1])
         if owner:
