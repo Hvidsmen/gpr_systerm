@@ -579,6 +579,28 @@ class MovementReviewRequestTests(TestCase):
         self.assertContains(page,'Открыть заявку')
         self.assertContains(page,checkbox)
 
+    def test_dudinka_location_does_not_require_planned_hub_departure(self):
+        from .departure_workflow import travel_details_complete
+        day=timezone.localdate()
+        dudinka=Camp.objects.create(company=self.company,name='  ОП   Дудинка  ')
+        CampObjectLink.objects.create(company=self.company,camp=dudinka,construction_object=self.site)
+        row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='DEPARTURE',
+            movement_date=day,from_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA',
+            departure_destination='REST')
+        self.client.force_login(self.admin);url=reverse('personnel:movement_review_accept',args=[row.pk])
+        data={'review_action':'complete_details','planning_position_name':'Должность СМГ',
+            'position_name':'Должность сотрудника','construction_object':self.obj.pk,'camp':self.camp.pk,
+            'movement_date':day.isoformat(),'departure_destination':'REST','new_base_city':'Норильск',
+            'phone':'8 900 000-00-00','note':''}
+        missing=self.client.post(url,data)
+        self.assertEqual(missing.status_code,200);self.assertContains(missing,'Обязательное поле')
+        saved=self.client.post(url,{**data,'camp':dudinka.pk})
+        self.assertRedirects(saved,url,fetch_redirect_response=False)
+        row.refresh_from_db();self.assertEqual(row.from_camp,dudinka);self.assertIsNone(row.planned_hub_departure_date)
+        self.assertTrue(travel_details_complete(row))
+        detail=self.client.get(url);self.assertNotContains(detail,'Работает в ОП Дудинка')
+        self.assertContains(detail,'Не требуется — местонахождение ОП Дудинка')
+
     def test_arrival_and_transfer_batches_also_create_single_approval_task(self):
         from apps.planning.models import WorkTask
         second_employee=Employee.objects.create(company=self.company,last_name='Сидоров',first_name='Семён',employee_number='review-3',position=self.position)

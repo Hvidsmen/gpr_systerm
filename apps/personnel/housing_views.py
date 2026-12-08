@@ -931,8 +931,9 @@ def movement_review_accept(request,pk):
         except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
         else:messages.success(request,{'resubmit':'Заявка повторно отправлена руководителю.','arrive_hub':'Прибытие в ОП Дудинка зафиксировано.','hub_documents':'Данные по билетам и обходному листу сохранены.','leave_hub':'Выезд из ОП Дудинка зафиксирован.','arrive_camp':'Фактический заезд в местонахождение подтверждён. Заявка завершена.','register_new_employee':'Сотрудник оформлен. Данные будут связаны с карточкой ЗУП при следующей синхронизации.'}[workflow_action])
         return redirect('personnel:movement_review_accept',pk=row.pk)
-    from .departure_workflow import approval_task_key,travel_details_complete
+    from .departure_workflow import approval_task_key,is_dudinka_location,movement_location,travel_details_complete
     details_complete=travel_details_complete(row)
+    dudinka_work_location=is_dudinka_location(movement_location(row))
     perevakhta_data_stage='PEREVAKHTA_SPECIALIST' in active_route_roles(row) and user_role in {'ADMIN','HR_HEAD','PEREVAKHTA_SPECIALIST'}
     if row.status=='CANCELLED' and request.method=='POST':
         messages.error(request,'Отменённую заявку нельзя редактировать.');return redirect('personnel:movement_review_accept',pk=row.pk)
@@ -1010,7 +1011,7 @@ def movement_review_accept(request,pk):
     from .departure_workflow import route_summary
     return render(request,'personnel/movement_review.html',{'row':row,'form':form,'edit_mode':edit_mode,'perevakhta_data_stage':perevakhta_data_stage,'travel_details_complete':details_complete,'approval_route_steps':route_summary(row),'workflow_today':timezone.localdate(),'can_manage_workflow':can_manage_workflow,'can_cancel_request':can_cancel_request,'can_restore_request':can_restore_request,'can_delete_request':can_delete_request,
         'needs_zup_registration':needs_zup_registration,'can_register_employee':can_register_employee,'registration_form':registration_form,
-        'personnel_section':'reviews','project_camps':{key:sorted(value) for key,value in pairs.items()},
+        'personnel_section':'reviews','project_camps':{key:sorted(value) for key,value in pairs.items()},'dudinka_work_location':dudinka_work_location,
         'back_url':back_url,'back_label':back_label})
 
 

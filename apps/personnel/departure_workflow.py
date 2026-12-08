@@ -1,4 +1,5 @@
 from datetime import timedelta
+import re
 
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
@@ -69,11 +70,20 @@ def route_summary(row):
     route=route_for(row)
     return [{'code':code,'label':label,'status':route[code]['status'],'comment':route[code].get('comment',''),'actor':route[code].get('actor','')} for code,label in ROUTE]
 
+def is_dudinka_location(camp):
+    """The Dudinka workflow is selected by location, not by a separate flag."""
+    name=getattr(camp,'name',camp) or ''
+    normalized=re.sub(r'[^0-9a-zа-я]+',' ',str(name).casefold().replace('ё','е')).strip()
+    return normalized=='оп дудинка'
+
+def movement_location(row):
+    return row.to_camp if row.kind=='ARRIVAL' else row.from_camp
+
 def travel_details_complete(row):
     required=(row.planning_position_name,row.position_name,row.construction_object_id,
               row.from_camp_id if row.kind!='ARRIVAL' else row.to_camp_id,row.movement_date,
               row.base_city,row.phone,row.request_number)
-    required+= (row.planned_hub_departure_date,)
+    if not is_dudinka_location(movement_location(row)):required+= (row.planned_hub_departure_date,)
     return all(required) and (row.kind!='ARRIVAL' or bool(row.employment_kind))
 
 

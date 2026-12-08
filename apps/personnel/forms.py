@@ -294,6 +294,7 @@ class MovementReviewForm(StyledModelForm):
         self.fields['request_number'].help_text='Присваивается системой автоматически.'
         self.fields['travel_time'].required=False
         self.fields['planned_hub_departure_time'].required=False
+        self.fields['planned_hub_departure_date'].help_text='Необязательно, если в поле «Местонахождение» выбрано «ОП Дудинка».'
         if self.instance.kind!='ARRIVAL':
             self.fields['employment_kind'].required=False
             self.fields['employment_kind'].widget=forms.HiddenInput()
@@ -305,7 +306,7 @@ class MovementReviewForm(StyledModelForm):
         self.fields['movement_date'].group_heading='1. '+('Прибытие в ОП Дудинка' if self.instance.kind=='ARRIVAL' else 'Выезд из местонахождения')
         self.fields['movement_date'].group_help='Плановые дата и время первого участка маршрута.'
         self.fields['planned_hub_departure_date'].group_heading='2. Выезд из ОП Дудинка'
-        self.fields['planned_hub_departure_date'].group_help='Плановые дата и время второго участка маршрута.'
+        self.fields['planned_hub_departure_date'].group_help='Плановые дата и время второго участка маршрута. Не требуются для местонахождения «ОП Дудинка».'
         self.fields['note'].group_heading='Комментарий'
         if self.instance.kind=='ARRIVAL':
             self.fields['movement_date'].label='Плановая дата прибытия в ОП Дудинка'
@@ -314,7 +315,11 @@ class MovementReviewForm(StyledModelForm):
             'base_city_choice','new_base_city','phone','request_number','movement_date','travel_time',
             'planned_hub_departure_date','planned_hub_departure_time','note'])
         if confirm:
-            required=['planning_position_name','position_name','construction_object','camp','movement_date','phone','planned_hub_departure_date']
+            from .departure_workflow import is_dudinka_location
+            camp_id=self.data.get('camp') if self.is_bound else self.initial.get('camp')
+            selected_camp=self.fields['camp'].queryset.filter(pk=camp_id).first() if camp_id else None
+            required=['planning_position_name','position_name','construction_object','camp','movement_date','phone']
+            if not is_dudinka_location(selected_camp):required.append('planned_hub_departure_date')
             if self.instance.kind=='ARRIVAL':required.append('employment_kind')
             if self.instance.kind=='DEPARTURE':required.append('departure_destination')
             for name in required:self.fields[name].required=True
