@@ -86,6 +86,12 @@ class SmgPeriodReportTests(TestCase):
         self.assertRegex(response.content.decode(),r'data-report-comment="[^"]+" hidden')
         self.assertNotContains(response,'<summary>Комментарий')
 
+    def test_report_marks_every_comparison_measure_for_hiding(self):
+        self.fact(3)
+        response = self.request()
+        for measure in ('plan', 'actual', 'deviation', 'percent'):
+            self.assertContains(response, f'data-report-measure="{measure}"')
+
     def test_operational_work_outside_smg_is_included(self):
         package = ProjectWork.objects.create(company=self.company, section=self.work.section,
             complex_object=self.work.complex_object, name='Прочее', kind='COMPOSITE')

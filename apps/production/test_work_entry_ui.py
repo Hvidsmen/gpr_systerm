@@ -500,6 +500,16 @@ class WorkEntryPresentationTests(TestCase):
         self.assertIn('function ensureEmptyPersonRow()',positions)
         self.assertIn("total.value=index+1;(containers.get('')||host).append(row)",positions)
 
+    def test_smg_period_has_independent_measure_toggles(self):
+        response = self.page()
+        for measure in ('plan', 'actual', 'deviation', 'percent'):
+            self.assertContains(response, f'value="{measure}" data-report-measure-toggle checked')
+        source = (Path(__file__).resolve().parents[2] / 'static/production/report_filters.js').read_text(encoding='utf-8')
+        self.assertIn("measureToggles.forEach(input=>input.addEventListener('change',apply))", source)
+        self.assertIn("measureToggles.length?measureToggles.filter", source)
+        self.assertIn("element.hidden=!visibleMeasures.has(element.dataset.reportMeasure)", source)
+        self.assertIn("row.hidden=!visibleMeasures.has(row.dataset.reportMeasure)", source)
+
     def test_plan_changes_with_selected_day_and_previous_fact_excludes_this_day(self):
         DailyFact.objects.create(company=self.company, project_work=self.package, work_item=self.camera, date=self.day-timedelta(days=2), actual_quantity=3)
         DailyFact.objects.create(company=self.company, project_work=self.package, work_item=self.camera, date=self.day, actual_quantity=7)
