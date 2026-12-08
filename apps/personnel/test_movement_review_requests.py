@@ -777,6 +777,7 @@ class MovementReviewRequestTests(TestCase):
         page=self.client.get(url)
         self.assertEqual(page.context['back_url'],reverse('personnel:movement_reviews')+'?kind=departure#movement-requests')
         self.assertContains(page,'<dialog class="movement-cancel-dialog" id="cancel-request">')
+        self.assertContains(page,'movement-summary-sticky')
         self.assertContains(self.client.get(url+'?edit=1'),'movement-summary-sticky')
 
     def test_review_filters_apply_to_arrival_and_departure_lists(self):

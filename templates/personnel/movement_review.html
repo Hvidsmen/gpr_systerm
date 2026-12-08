@@ -17,7 +17,7 @@
 <h1>Персонал</h1>{% include 'personnel/_personnel_sections.html' %}
 <p><a href="{{ back_url }}">← {{ back_label }}</a></p>
 <div class="card card-body">
-<div class="movement-summary{% if edit_mode %} movement-summary-sticky{% endif %}">
+<div class="movement-summary movement-summary-sticky">
   <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
     <div>
       <div class="text-muted small mb-1">{{ row.get_kind_display }} сотрудника</div>
