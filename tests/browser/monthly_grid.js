@@ -36,6 +36,10 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   const complex=root.locator('[data-grid-entry][data-kind=work]').filter({has:page.locator(`[data-field="item:${c.item_a}"]`)});
   await cell(complex,'item:'+c.item_a,'2027-02-01').fill('30');await cell(complex,'item:'+c.item_b,'2027-02-01').fill('45');assert.equal(await root.locator('[data-grid-ready-source="'+c.composite+'"] [data-month="2027-02-01"] [data-grid-number]').innerText(),'15');
   await cell(equipment,'count','2026-11-01').fill('2');await cell(equipment,'count','2026-12-01').fill('3');
+  const resourceDialog=page.locator('[data-plan-add-dialog]');
+  await page.locator('[data-plan-add-resource=equipment]').click();await resourceDialog.waitFor({state:'visible'});
+  assert(await resourceDialog.isVisible(),'Equipment dialog must reopen after saving equipment values');
+  await resourceDialog.getByRole('button',{name:'Отмена',exact:true}).click();
   await root.locator('[data-grid-section-heading=equipment]>summary').click();
   const busyRoute=async route=>route.request().method()==='POST'?route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'База занята другим сохранением. Введённые значения остались в форме.',retryable:true})}):route.continue();
   await page.route('**/planning/workspace-versions/*/months/',busyRoute);
