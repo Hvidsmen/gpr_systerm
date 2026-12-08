@@ -153,6 +153,9 @@ class SmgHandoffTests(TestCase):
         self.assertContains(review_list,'Сменить сметчика')
         self.assertContains(review_list,'Отправить повторно')
         review_detail=self.client.get(reverse('planning:estimate_review_detail',args=[estimate.pk]))
+        self.assertTrue(review_detail.context['can_review'])
+        self.assertContains(review_detail,'Сохранить цены')
+        self.assertContains(review_detail,'Завершить проверку цен')
         self.assertContains(review_detail,'Сменить сметчика')
         self.assertContains(review_detail,'Повторно отправить письмо сметчику')
         TaskEmailNotice.objects.filter(task=inbox).update(status='SENT')
@@ -169,6 +172,11 @@ class SmgHandoffTests(TestCase):
         self.assertEqual(inbox.assigned_to,replacement)
         self.assertEqual(len(callbacks),1)
         estimator=replacement
+        self.client.force_login(estimator)
+        estimator_page=self.client.get(reverse('planning:estimate_review_detail',args=[estimate.pk]))
+        self.assertTrue(estimator_page.context['can_review'])
+        self.assertContains(estimator_page,'Сохранить цены')
+        self.assertContains(estimator_page,'Завершить проверку цен')
 
         with patch('django.utils.timezone.localdate',return_value=date(2026,1,1)):
             estimate_review.change(

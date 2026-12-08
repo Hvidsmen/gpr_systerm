@@ -120,7 +120,8 @@ class ReviewAssign(View):
 
 
 def can_review(user,task,obj):
-    return (role_code(user)=='ADMIN' or role_code(user)=='ESTIMATOR' and task.assigned_to_id==user.pk) and task.status=='OPEN' and obj.status in {'DRAFT','REJECTED','SUBMITTED','APPROVED'}
+    codes=role_codes(user)
+    return ('ADMIN' in codes or 'ESTIMATOR' in codes and task.assigned_to_id==user.pk) and task.status=='OPEN' and obj.status in {'DRAFT','REJECTED','SUBMITTED','APPROVED','APPLIED'}
 
 
 def review_rows(task,obj):
