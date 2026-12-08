@@ -467,7 +467,7 @@ class DispatcherDayView(CompanyRequiredMixin,View):
                     elif work_filter=='deviation':
                         from .work_entry_ui import plan_before
                         accumulated=plan_before(obj,day)
-                        previous={(row['project_work_id'],row['work_item_id']):row['quantity'] for row in DailyFact.objects.filter(company=obj.company,project_work__section__construction_object=obj,date__lt=day).values('project_work_id','work_item_id').annotate(quantity=Sum('actual_quantity'))}
+                        previous={(row['project_work_id'],row['work_item_id']):row['quantity'] for row in DailyFact.objects.filter(company=obj.company,project_work__section__construction_object=obj,date__gte=day.replace(day=1),date__lt=day).values('project_work_id','work_item_id').annotate(quantity=Sum('actual_quantity'))}
                         deviated={key for key,plan in accumulated.items() if plan>0 and previous.get(key,Decimal(0))!=plan}
                         saved_rows=[row for row in saved_rows if saved_keys[row[0]] in deviated]
                         initial=[row for row in initial if (row['project_work'],row['work_item']) in deviated]

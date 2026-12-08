@@ -116,7 +116,7 @@ class WorkOpeningTests(TestCase):
         page = self.client.get(fixtures.reverse('production:fact_day_workspace'), {'construction_object': self.obj.pk, 'date': str(self.day), 'section': 'works'})
         forms = page.context['groups'][0]['formset']
         row = next(f for f in forms if f.work_display and f.work_display['title'] == self.work.name)
-        self.assertEqual(row.work_display['previous'], 100)
+        self.assertEqual(row.work_display['previous'], 0)
         self.assertNotContains(page, 'Входящие остатки работ</a>')
 
     def test_composite_stock_uses_norms_and_whole_unit_rounding(self):

@@ -7,11 +7,12 @@ from .models import DailyFact
 
 
 def plan_before(obj,day):
-    """Latest applied revision per month, strictly before the selected fact day."""
+    """Current-month plan from its first day to the day before fact entry."""
     from apps.planning.models import DailySchedule
     from datetime import date
     totals={};seen=set()
-    schedules=DailySchedule.objects.filter(company=obj.company,construction_object=obj,status='APPLIED',month__lte=day.replace(day=1)).prefetch_related('entries').order_by('month','-revision','-pk')
+    month=day.replace(day=1)
+    schedules=DailySchedule.objects.filter(company=obj.company,construction_object=obj,status='APPLIED',month=month).prefetch_related('entries').order_by('-revision','-pk')
     for schedule in schedules:
         if schedule.month in seen:continue
         seen.add(schedule.month)
@@ -41,15 +42,10 @@ def prepare_rows(formset, obj, day, work_plan, catalogue):
     ids = {choice['work'] for choice in catalogue} | {key[0] for key in keys.values()}
     works = {w.pk: w for w in ProjectWork.objects.filter(company=obj.company, section__construction_object=obj, pk__in=ids).select_related('section', 'complex_object')}
     items = {i.pk: i for i in ProjectWorkItem.objects.filter(company=obj.company, project_work_id__in=works)}
+    month_start=day.replace(day=1)
     previous = {(r['project_work_id'], r['work_item_id']): r['quantity'] for r in
-        DailyFact.objects.filter(company=obj.company, project_work__section__construction_object=obj, date__lt=day)
+        DailyFact.objects.filter(company=obj.company, project_work__section__construction_object=obj, date__gte=month_start, date__lt=day)
         .values('project_work_id', 'work_item_id').annotate(quantity=Sum('actual_quantity'))}
-
-    from .work_opening import opening_rows
-    from datetime import timedelta
-    for wid, _, item_id, quantity in opening_rows(obj.company, works, day - timedelta(days=1)):
-        key = (wid, item_id)
-        previous[key] = previous.get(key, Decimal(0)) + quantity
 
     accumulated_plan=plan_before(obj,day)
 
