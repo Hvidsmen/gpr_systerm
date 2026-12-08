@@ -83,6 +83,7 @@
  boxes.forEach(box=>{box.addEventListener('click',event=>event.stopPropagation());box.addEventListener('change',counts);});
  all?.addEventListener('change',()=>{for(const card of cards.filter(card=>!card.hidden)){const box=card.querySelector('.review-select');if(box)box.checked=all.checked;}counts();});
  root.querySelectorAll('[data-review-group-select]').forEach(box=>{box.addEventListener('click',event=>event.stopPropagation());box.addEventListener('change',()=>{cards.filter(card=>!card.hidden&&box.closest('[data-review-group]').contains(card)).forEach(card=>{const child=card.querySelector('.review-select');if(child)child.checked=box.checked;});counts();});});
+ root.querySelectorAll('.review-work-link').forEach(link=>link.addEventListener('click',event=>event.stopPropagation()));
  root.querySelectorAll('[data-review-expand]').forEach(button=>button.addEventListener('click',()=>{const level=button.dataset.reviewExpand;root.querySelectorAll('[data-review-level]').forEach(node=>node.open=level==='all'||level==='objects'&&node.dataset.reviewLevel==='section'||level==='packages'&&['section','object'].includes(node.dataset.reviewLevel));}));
  prices.forEach(input=>{input.addEventListener('click',event=>event.stopPropagation());input.closest('label').addEventListener('click',event=>event.stopPropagation());input.addEventListener('input',()=>{clearErrors();markPrices();message(changed().length?'Есть изменения цен: '+changed().length+'. Сохраните их одной кнопкой.':'Все цены сохранены.');});});
  root.addEventListener('submit',async event=>{
