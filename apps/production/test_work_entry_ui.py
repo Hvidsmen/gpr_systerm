@@ -11,7 +11,7 @@ from apps.projects.models import ConstructionObject,Section
 from apps.planning.models import SubobjectWorkOrigin
 from apps.planning.models import DailyScheduleEntry
 from . import test_dispatch as fixtures
-from .models import DailyFact
+from .models import DailyFact, EmployeeActivity
 from .dispatch_models import WorkFactClaim
 
 
@@ -553,6 +553,30 @@ class WorkEntryPresentationTests(TestCase):
         choice = next(c for c in response.context['production_work_choices'] if c['item']==self.camera.pk)
         self.assertFalse(choice['display']['has_plan']);self.assertIsNone(choice['display']['plan'])
         self.assertContains(response, 'Вне СМГ')
+
+    def test_previous_month_fact_and_person_do_not_add_work_rows(self):
+        from .production_entry import candidate_keys, work_catalogue
+        month_start=self.day.replace(day=1);previous=month_start-timedelta(days=1)
+        old_fact=ProjectWork.objects.create(company=self.company,section=self.work.section,name='Факт прошлого месяца',unit='шт')
+        old_person=ProjectWork.objects.create(company=self.company,section=self.work.section,name='Назначение прошлого месяца',unit='шт')
+        current_fact=ProjectWork.objects.create(company=self.company,section=self.work.section,name='Факт текущего месяца',unit='шт')
+        current_person=ProjectWork.objects.create(company=self.company,section=self.work.section,name='Назначение текущего месяца',unit='шт')
+        DailyFact.objects.create(company=self.company,project_work=old_fact,date=previous,actual_quantity=1,reported_by=self.users['DISPATCHER'])
+        DailyFact.objects.create(company=self.company,project_work=current_fact,date=month_start,actual_quantity=1,reported_by=self.users['DISPATCHER'])
+        EmployeeActivity.objects.create(company=self.company,construction_object=self.obj,date=previous,employee=self.employee,
+            position=self.employee.position,work=old_person,entry_direction='works',reported_by=self.users['DISPATCHER'])
+        EmployeeActivity.objects.create(company=self.company,construction_object=self.obj,date=month_start,employee=self.employee,
+            position=self.employee.position,work=current_person,entry_direction='works',reported_by=self.users['DISPATCHER'])
+        keys=candidate_keys(self.obj,self.day,{},work_catalogue(self.obj),user=self.users['DISPATCHER'])
+        self.assertNotIn((old_fact.pk,None),keys)
+        self.assertNotIn((old_person.pk,None),keys)
+        self.assertIn((current_fact.pk,None),keys)
+        self.assertIn((current_person.pk,None),keys)
+        response=self.page();labels={group['label'] for group in response.context['groups'][0]['work_groups']}
+        self.assertNotIn(old_fact.name,labels)
+        self.assertNotIn(old_person.name,labels)
+        self.assertIn(current_fact.name,labels)
+        self.assertIn(current_person.name,labels)
 
     def test_grouping_preserves_form_names_and_saving_all_leaf_quantities(self):
         data = self.payload('ADMIN', 'works')

@@ -135,10 +135,13 @@ def planned_revision_aliases(catalogue, work_plan):
 def candidate_keys(obj, day, work_plan, catalogue, data=None, user=None, include_legacy=False):
     keys = set(work_plan)
     if include_legacy:keys.update((row['work'],row['item']) for row in catalogue if row.get('legacy'))
-    facts=DailyFact.objects.filter(company=obj.company, project_work__section__construction_object=obj,date__lte=day)
+    month_start=day.replace(day=1)
+    facts=DailyFact.objects.filter(company=obj.company, project_work__section__construction_object=obj,
+        date__gte=month_start,date__lte=day)
     if user:facts=facts.filter(Q(date=day)|Q(reported_by=user)|Q(reported_by=None))
     keys.update(facts.values_list('project_work_id','work_item_id'))
-    people = EmployeeActivity.objects.filter(company=obj.company, construction_object=obj, date__lte=day)
+    people = EmployeeActivity.objects.filter(company=obj.company, construction_object=obj,
+        date__gte=month_start,date__lte=day)
     if user:people=people.filter(Q(date=day)|Q(reported_by=user)|Q(reported_by=None))
     keys.update(people.exclude(work=None).values_list('work_id','work_item_id'))
     keys.update(EmployeeWorkLink.objects.filter(company=obj.company, activity__in=people).values_list('work_id','work_item_id'))
