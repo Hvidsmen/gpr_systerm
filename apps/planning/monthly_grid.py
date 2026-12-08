@@ -2,7 +2,7 @@
 import json
 from copy import deepcopy
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal,ROUND_CEILING
 from hashlib import sha256
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
@@ -13,6 +13,12 @@ from .workspace_forms import WorkAllocationForm,ResourceAllocationForm
 from .bulk_add import editable_months
 
 ZERO=Decimal(0)
+
+
+def rounded_period_average(values,count):
+    """Display resource levels as a whole-number average across the period."""
+    if not count:return ZERO
+    return (sum(values,ZERO)/Decimal(count)).to_integral_value(rounding=ROUND_CEILING)
 
 
 def identity(row):
@@ -99,10 +105,10 @@ def matrix(user,version):
                 measure['cells'].append({'month':month,'value':value,'id':row.pk if row else '', 'revision':row.updated_at.isoformat() if row else 'missing','editable':allowed})
             values=[Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None]
             resource_level=field=='count' and kind in {'labor','equipment'}
-            # A position or machine is a monthly level: its period value is the
-            # highest planned month. Work volume and fuel expense stay additive.
-            measure['total']=None if field=='balance' else max(values,default=ZERO) if resource_level else sum(values,ZERO)
-            measure['total_mode']='peak' if resource_level else 'sum'
+            # Monthly people and equipment values are levels, not additive
+            # volumes. Their period value is the rounded-up monthly average.
+            measure['total']=None if field=='balance' else rounded_period_average(values,len(measure['cells'])) if resource_level else sum(values,ZERO)
+            measure['total_mode']='average' if resource_level else 'sum'
             measure['total_editable']=field!='ready' and any(cell['editable'] for cell in measure['cells']) and (iswork or kind in {'labor','equipment'})
             entry['measures'].append(measure)
         groups[kind][group].append(entry)
@@ -133,8 +139,8 @@ def matrix(user,version):
                 'field':'liters' if kind=='fuel' else 'count',
                 'caption':'Расход · л' if kind=='fuel' else 'Среднее количество',
                 'cells':values,
-                'total':max((value['value'] for value in values),default=ZERO) if resource_level else sum((value['value'] for value in values),ZERO),
-                'total_mode':'peak' if resource_level else 'sum',
+                'total':rounded_period_average([value['value'] for value in values],len(values)) if resource_level else sum((value['value'] for value in values),ZERO),
+                'total_mode':'average' if resource_level else 'sum',
             }]})
     from types import SimpleNamespace
     from .plan_workbench import attach_work_hierarchy
@@ -167,7 +173,7 @@ def matrix(user,version):
             for group in section['groups']:
                 group['unit']='чел.' if section['kind']=='labor' else 'ед.'
                 group['totals']=[{'month':month,'value':sum((Decimal(str(measure['cells'][index]['value'] or 0)) for entry in group['entries'] for measure in entry['measures'] if measure.get('field')=='count'),ZERO)} for index,month in enumerate(months)]
-                group['period_total']=max((row['value'] for row in group['totals']),default=ZERO)
+                group['period_total']=rounded_period_average([row['value'] for row in group['totals']],len(group['totals']))
         section['count']=sum(len(group['entries']) for group in section['groups'])
     return {'months':months,'sections':sections,'can_work':can_work,'can_resource':can_resource,'finance_summary':total(finance.values())}
 

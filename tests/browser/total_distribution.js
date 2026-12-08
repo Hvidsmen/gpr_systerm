@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {distribute,scaleProfile}=require('../../static/planning/total_distribution.js');
+const {distribute,scaleProfile,scaleAverage}=require('../../static/planning/total_distribution.js');
 
 assert.deepEqual(distribute('100',['0','0','0'],'0.001'),['33.334','33.333','33.333']);
 assert.deepEqual(distribute('120',['10','20','30'],'0.001'),['20','40','60']);
@@ -13,4 +13,11 @@ assert.deepEqual(scaleProfile('0',['3','3','2'],'1'),['0','0','0']);
 assert.deepEqual(scaleProfile('3',['0','0'],'1',['2']),['0','0']);
 assert.deepEqual(scaleProfile('4',['2','1'],'1',['3']),['3','1']);
 assert.throws(()=>scaleProfile('2',['3','2'],'1',['3']),/locked/);
-console.log('PASS: work totals distribute by sum and resource totals scale their monthly profile');
+assert.deepEqual(scaleAverage('1',['0','0','0'],'1',[],3),['1','1','1']);
+assert.deepEqual(scaleAverage('2',['3','3','2'],'1',[],3),['2','2','1']);
+assert.deepEqual(scaleAverage('4',['3','3','2'],'1',[],3),['4','4','3']);
+assert.deepEqual(scaleAverage('0',['3','3','2'],'1',[],3),['0','0','0']);
+assert.deepEqual(scaleAverage('3',['0','0'],'1',['2'],3),['3','2']);
+assert.deepEqual(scaleAverage('4',['2','1'],'1',['3'],3),['5','2']);
+assert.throws(()=>scaleAverage('1',['3','2'],'1',['5'],3),/locked/);
+console.log('PASS: work totals distribute by sum and resource totals scale by rounded period average');

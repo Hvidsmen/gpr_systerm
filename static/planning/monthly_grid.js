@@ -8,19 +8,20 @@
  const periodNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:6});
  const fieldNumber=(value,step)=>{const text=String(step),digits=text.includes('.')?text.split('.')[1].length:0;return Number(value.toFixed(digits)).toString();};
  function periodTotals(entry){
-  entry.querySelectorAll('[data-grid-measure]').forEach(row=>{const target=row.querySelector('[data-grid-row-total]'),number=target?.querySelector('[data-grid-total-number]'),control=target?.querySelector('[data-grid-total-input]');if(!number&&!control)return;const values=[];row.querySelectorAll('[data-column]').forEach(cell=>{const value=numeric(cell.querySelector('input')?.value??cell.querySelector('[data-grid-number]')?.textContent??cell.dataset.value);if(Number.isFinite(value))values.push(value);});const total=row.dataset.totalMode==='peak'?Math.max(0,...values):values.reduce((sum,value)=>sum+value,0);target.dataset.value=String(total);if(number)number.textContent=periodNumber.format(total);if(control&&document.activeElement!==control)control.value=fieldNumber(total,control.step);if(row.dataset.field==='ready'){const heading=root.querySelector('[data-grid-ready-source="'+entry.dataset.workId+'"] [data-grid-ready-total] [data-grid-total-number]');if(heading)heading.textContent=periodNumber.format(total);}});
+  entry.querySelectorAll('[data-grid-measure]').forEach(row=>{const target=row.querySelector('[data-grid-row-total]'),number=target?.querySelector('[data-grid-total-number]'),control=target?.querySelector('[data-grid-total-input]');if(!number&&!control)return;const values=[];row.querySelectorAll('[data-column]').forEach(cell=>{const value=numeric(cell.querySelector('input')?.value??cell.querySelector('[data-grid-number]')?.textContent??cell.dataset.value);if(Number.isFinite(value))values.push(value);});const sum=values.reduce((total,value)=>total+value,0),total=row.dataset.totalMode==='peak'?Math.max(0,...values):row.dataset.totalMode==='average'?Math.max(0,Math.ceil(sum/Math.max(1,values.length)-Number.EPSILON*Math.max(1,Math.abs(sum)))):sum;target.dataset.value=String(total);if(number)number.textContent=periodNumber.format(total);if(control&&document.activeElement!==control)control.value=fieldNumber(total,control.step);if(row.dataset.field==='ready'){const heading=root.querySelector('[data-grid-ready-source="'+entry.dataset.workId+'"] [data-grid-ready-total] [data-grid-total-number]');if(heading)heading.textContent=periodNumber.format(total);}});
  }
  function changed(input){input.toggleAttribute('data-dirty',input.value!==input.dataset.initial);if(dirty().length){form.dataset.dirty='true';window.gprSaveUI?.markPlanDirty();scheduleSave();}else form.dataset.dirty='false';const entry=input.closest('[data-grid-entry]');recalculate(entry);periodTotals(entry);resourceTotals();workHierarchyTotals();}
  function scheduleSave(delay=700){clearTimeout(saveTimer);if(!dirty().length)return;saveTimer=setTimeout(saveNow,delay);say('Изменения сохранятся автоматически…',false,'dirty');}
  function resourceTotals(){
   root.querySelectorAll('[data-grid-resource-group]').forEach(group=>{
    const rows=[...group.querySelectorAll('[data-grid-entry]')].filter(entry=>!entry.hidden);
-   let periodTotal=0;
+   let periodSum=0,periodCount=0;
    group.querySelectorAll('[data-grid-total-month]').forEach(target=>{
     let total=0;for(const entry of rows){const cell=entry.querySelector('[data-field="count"] [data-month="'+target.dataset.gridTotalMonth+'"]');if(cell){const value=numeric(cell.querySelector('input')?.value??cell.dataset.value);if(Number.isFinite(value))total+=value;}}
-    periodTotal=Math.max(periodTotal,total);
+    periodSum+=total;periodCount++;
     target.dataset.value=String(total);target.querySelector('[data-grid-total-number]').textContent=new Intl.NumberFormat('ru-RU').format(Math.max(0,Math.ceil(total-Number.EPSILON*Math.max(1,Math.abs(total))*8)));
    });
+   const periodTotal=Math.max(0,Math.ceil(periodSum/Math.max(1,periodCount)-Number.EPSILON*Math.max(1,Math.abs(periodSum))));
    const period=group.querySelector('[data-grid-total-period]');if(period){period.dataset.value=String(periodTotal);period.querySelector('[data-grid-total-number]').textContent=periodNumber.format(periodTotal);}
   });
  }
@@ -47,7 +48,7 @@
   try{
    total.setCustomValidity('');
    if(!total.value||!total.checkValidity())throw new Error('Введите корректный неотрицательный итог.');
-   const values=row.dataset.totalMode==='peak'?window.planTotalDistribution.scaleProfile(total.value,editable.map(input=>input.value||0),total.step,fixedValues):window.planTotalDistribution.distribute(total.value,editable.map(input=>input.value||0),total.step,fixedValues.reduce((sum,value)=>sum+value,0));
+   const values=row.dataset.totalMode==='peak'?window.planTotalDistribution.scaleProfile(total.value,editable.map(input=>input.value||0),total.step,fixedValues):row.dataset.totalMode==='average'?window.planTotalDistribution.scaleAverage(total.value,editable.map(input=>input.value||0),total.step,fixedValues,cells.length):window.planTotalDistribution.distribute(total.value,editable.map(input=>input.value||0),total.step,fixedValues.reduce((sum,value)=>sum+value,0));
    total.setCustomValidity('');editable.forEach((input,index)=>{input.value=values[index];input.dispatchEvent(new Event('input',{bubbles:true}));});
    say('Итог распределён по месяцам. Автосохранение…',false,'dirty');
   }catch(error){total.setCustomValidity(error instanceof RangeError?'Итог не может быть меньше уже зафиксированных месяцев.':error.message);say(total.validationMessage,true);total.reportValidity();}

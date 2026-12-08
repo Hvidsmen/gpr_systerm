@@ -29,7 +29,7 @@
 {% else %}<p class="text-muted ms-3" data-grid-empty-section="{{ section.kind }}">В этом разделе пока нет строк.</p>{% endif %}
 </details>{% endfor %}
 <p class="small text-muted mt-2" data-grid-no-matches hidden>Нет строк по выбранному фильтру.</p>
-<p class="small text-muted mt-2">Люди и техника — средняя численность/количество за месяц; расход ГСМ — за месяц, остаток — на каждый день. Состав экипажа пересчитывается при сохранении количества техники.</p>
+<p class="small text-muted mt-2">Люди и техника — средняя численность/количество за месяц; в колонке «Итого» показано среднее за все месяцы периода с округлением вверх. Расход ГСМ — за месяц, остаток — на каждый день. Состав экипажа пересчитывается при сохранении количества техники.</p>
 {% if can_work %}{% include 'planning/_branch_picker.html' with branch_form=add_work_form %}{% endif %}
 {% if can_resource %}{% include 'planning/_plan_workbench_resource_dialog.html' with plan_add_form=add_resource_form %}{% endif %}
 {% include 'planning/_plan_workbench_excel_help.html' %}
@@ -39,4 +39,4 @@
 <details class="card card-body mt-3" id="gpr-excel-tools"><summary>Excel: импорт, экспорт и шаблон</summary><div class="d-flex flex-wrap gap-2 mt-2"><a class="btn btn-sm btn-outline-primary" href="{% url 'planning:workspace_excel_export' version.pk %}?scope=period">Экспорт всего периода</a><a class="btn btn-sm btn-outline-secondary" href="{% url 'planning:workspace_excel_export' version.pk %}?scope=period&amp;template=1">Шаблон всего периода</a>{% if request.user|may:'planning:workspace_excel_import' %}<a class="btn btn-sm btn-outline-primary" href="{% url 'planning:workspace_excel_import' version.pk %}?scope=period">Импорт всего периода</a>{% endif %}</div></details>
 {% include 'planning/_resource_replace_dialog.html' %}
 {% endblock %}
-{% block extra_js %}<script src="{% static 'planning/graph_multiselect.js' %}" defer></script><script src="{% static 'planning/total_distribution.js' %}?v=20261208-resource-profile" defer></script><script src="{% static 'planning/monthly_grid.js' %}?v=20261208-resource-profile" defer></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'planning/graph_multiselect.js' %}" defer></script><script src="{% static 'planning/total_distribution.js' %}?v=20261208-resource-average" defer></script><script src="{% static 'planning/monthly_grid.js' %}?v=20261208-resource-average" defer></script>{% endblock %}
