@@ -1,0 +1,54 @@
+.movement-table-frame { position: relative; }
+.movement-table-top-scroll {
+    height: 15px;
+    margin-bottom: .35rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+.movement-table-top-scroll > div { height: 1px; }
+.movement-table-scroll { max-height: 68vh; }
+.movement-review-table { min-width: 1500px; table-layout: fixed; }
+.movement-review-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    min-width: 7rem;
+    background: #eaf3f8;
+    vertical-align: middle;
+}
+.movement-review-table th:nth-child(1) { min-width: 3.5rem; width: 3.5rem; }
+.movement-review-table th:last-child { min-width: 12rem; }
+.movement-column-resizer {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    bottom: 0;
+    width: 7px;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 5;
+}
+.movement-column-resizer:hover,
+.movement-column-resizer.is-resizing { background: rgba(7,134,164,.35); }
+.movement-overdue-row > td { background: #fff1f1 !important; }
+.movement-overdue-badge { display: block; margin-top: .3rem; width: max-content; max-width: 12rem; }
+.movement-cancel-dialog {
+    width: min(34rem, calc(100vw - 2rem));
+    border: 0;
+    border-radius: .75rem;
+    padding: 0;
+    box-shadow: 0 1rem 3rem rgba(0,0,0,.25);
+}
+.movement-cancel-dialog::backdrop { background: rgba(21,42,55,.55); }
+.movement-cancel-dialog form { padding: 1.25rem; }
+.movement-cancel-dialog textarea { min-height: 7rem; }
+.movement-summary-sticky {
+    position: sticky;
+    top: calc(var(--navbar-height, 54px) + .75rem);
+    z-index: 15;
+    box-shadow: 0 .45rem 1rem rgba(0,0,0,.08);
+}
+@media (max-width: 767.98px) {
+    .movement-summary-sticky { position: static; }
+    .movement-table-scroll { max-height: none; }
+}

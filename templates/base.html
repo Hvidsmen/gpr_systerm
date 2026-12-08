@@ -227,6 +227,15 @@
             border: none;
             box-shadow: 0 2px 8px rgba(0,0,0,.05);
         }
+        .portal-messages {
+            position: fixed;
+            top: 5.25rem;
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(44rem, calc(100vw - 2rem));
+            z-index: 1090;
+        }
+        .portal-messages .alert { box-shadow: 0 .45rem 1.4rem rgba(0,0,0,.18); }
 
         /* ========== MOBILE TOGGLE ========== */
         .sidebar-toggle {
@@ -412,12 +421,14 @@
 <!-- ========== MAIN CONTENT ========== -->
 <main class="main-content">
     {% if messages %}
+    <div class="portal-messages" aria-live="polite" aria-atomic="true">
     {% for message in messages %}
     <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} alert-dismissible fade show" role="alert">
         {{ message }}
         <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Закрыть"></button>
     </div>
     {% endfor %}
+    </div>
     {% endif %}
     {% if request.acting_admin %}<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center" role="alert"><span>Вы работаете как <strong>{{ user.full_name }}</strong>. Администратор: {{ request.acting_admin.username }}. Действия записываются в историю.</span><form method="post" action="{% url 'accounts:impersonation_stop' %}">{% csrf_token %}<button class="btn btn-warning">Вернуться к администратору</button></form></div>{% endif %}
     {% if full_view_read_only %}<div class="alert alert-info py-2" role="status"><strong>Полный просмотр:</strong> вам доступны все разделы и данные компании. Изменения доступны только в рамках ваших штатных действий, включая итоговое согласование.</div>{% endif %}

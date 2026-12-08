@@ -496,9 +496,11 @@ def review_request_context(request):
     if status not in persisted_statuses and status not in lifecycle_statuses:status=''
     sources=dict(MovementReviewRequest.SOURCES);source=request.GET.get('source','').strip()
     if source not in sources:source=''
+    overdue=request.GET.get('overdue')=='1';today=timezone.localdate()
     base=MovementReviewRequest.objects.filter(company=request.user.company)
     qs=base.filter(kind='ARRIVAL') if tab=='arrival' else base.exclude(kind='ARRIVAL')
-    if filter_date:qs=qs.filter(movement_date=filter_date)
+    if filter_date:
+        qs=qs.filter(Q(requested_movement_date=filter_date)|Q(requested_movement_date__isnull=True,movement_date=filter_date))
     if query:
         qs=qs.filter(Q(person__full_name__icontains=query)|Q(person__employee__last_name__icontains=query)|
             Q(person__employee__first_name__icontains=query)|Q(person__employee__middle_name__icontains=query)|
@@ -507,6 +509,13 @@ def review_request_context(request):
     if project_id:qs=qs.filter(Q(construction_object__project_id=project_id)|Q(site_object__project_id=project_id))
     if camp_id:qs=qs.filter(to_camp_id=camp_id) if tab=='arrival' else qs.filter(from_camp_id=camp_id)
     if source:qs=qs.filter(source=source)
+    overdue_original_date=Q(requested_movement_date__lt=today)|Q(requested_movement_date__isnull=True,movement_date__lt=today)
+    overdue_scope=(
+        Q(status__in=['OPEN','PENDING_APPROVAL','RETURNED','PEREVAKHTA'],hub_arrived_on__isnull=True)&overdue_original_date|
+        Q(status='AT_HUB',planned_hub_departure_date__lt=today,hub_departed_on__isnull=True)|
+        Q(status='EN_ROUTE',kind='ARRIVAL',final_arrived_on__isnull=True)&overdue_original_date
+    )
+    if overdue:qs=qs.filter(overdue_scope)
     # Lifecycle cards split the broad database statuses into the actual steps
     # visible to users.  Keep persisted status parameters working for old links.
     hub_zup=Q(kind='ARRIVAL',employment_kind='NEW',person__employee__isnull=True)
@@ -527,18 +536,27 @@ def review_request_context(request):
     elif status in approval_stages:qs=qs.filter(status='PENDING_APPROVAL')
     elif status in persisted_statuses:qs=qs.filter(status=status)
     from django.db.models import Case,When,Value,IntegerField
+    from django.db.models.functions import Coalesce
     ordering={'created_desc':['-created_at','-pk'],'created_asc':['created_at','pk'],'name_asc':['person__full_name','pk'],'name_desc':['-person__full_name','-pk'],
         'position_asc':['planning_position_name','person__full_name','pk'],'position_desc':['-planning_position_name','person__full_name','pk'],
         'project_asc':['construction_object__name','person__full_name','pk'],'project_desc':['-construction_object__name','person__full_name','pk'],
-        'movement_asc':['movement_date','pk'],'movement_desc':['-movement_date','-pk'],'status_asc':['status','pk'],'status_desc':['-status','-pk']}[sort]
+        'movement_asc':['effective_request_date','pk'],'movement_desc':['-effective_request_date','-pk'],'status_asc':['status','pk'],'status_desc':['-status','-pk']}[sort]
     ordered_rows=qs.select_related('person__employee','from_camp','to_camp','construction_object__project','site_object__project','requested_by','event').annotate(
         cancelled_order=Case(When(status='CANCELLED',then=Value(1)),default=Value(0),output_field=IntegerField()),
-        open_order=Case(When(status='OPEN',then=Value(0)),default=Value(1),output_field=IntegerField())).order_by('cancelled_order','open_order',*ordering)
+        effective_request_date=Coalesce('requested_movement_date','movement_date')).order_by('cancelled_order',*ordering)
     if status in approval_stages:
         rows=[row for row in ordered_rows if row.lifecycle_stage_code()==status][:1000]
     else:rows=list(ordered_rows[:1000])
     user_role=role_code(request.user)
     for row in rows:
+        row.overdue_days=0;effective_date=row.requested_movement_date or row.movement_date
+        if row.status in {'OPEN','PENDING_APPROVAL','RETURNED','PEREVAKHTA'} and not row.hub_arrived_on and effective_date<today:
+            row.overdue_days=(today-effective_date).days
+        elif row.status=='AT_HUB' and not row.hub_departed_on and row.planned_hub_departure_date and row.planned_hub_departure_date<today:
+            row.overdue_days=(today-row.planned_hub_departure_date).days
+        elif row.status=='EN_ROUTE' and row.kind=='ARRIVAL' and not row.final_arrived_on and effective_date<today:
+            row.overdue_days=(today-effective_date).days
+        row.is_overdue=bool(row.overdue_days)
         row.can_cancel=user_role in {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'} and not (user_role=='PERSONNEL_DISPATCHER' and row.has_approved_stage()) and row.status not in {'AT_HUB','EN_ROUTE','COMPLETED','CANCELLED'} and not row.event_id and not row.hub_arrived_on
         row.can_delete=user_role=='ADMIN' and row.status=='CANCELLED' and not row.event_id and not row.hub_arrived_on and not row.hub_departed_on and not row.final_arrived_on
     dispatcher_rows=[row for row in rows if row.source=='DISPATCHER']
@@ -549,7 +567,7 @@ def review_request_context(request):
         departure=Count('pk',filter=~Q(kind='ARRIVAL')&~Q(status='CANCELLED')),
         opened=Count('pk',filter=Q(status='OPEN')))
     filter_values={'q':query,'date':raw_date,'project':raw_project if project_id else '',
-        'camp':raw_camp if camp_id else '','status':status,'source':source}
+        'camp':raw_camp if camp_id else '','status':status,'source':source,'overdue':'1' if overdue else ''}
     filter_query=urlencode({key:value for key,value in filter_values.items() if value})
     summary_query=urlencode({key:value for key,value in filter_values.items() if key in {'date','project','camp','source'} and value})
     stage_counts_raw=status_scope.aggregate(total=Count('pk'),**{
@@ -568,6 +586,7 @@ def review_request_context(request):
             'active':status==code,'url':'?'+params.urlencode()+'#movement-requests'})
     return {'personnel_section':'reviews','movement_review_requests':rows,'dispatcher_review_requests':dispatcher_rows,'excel_review_requests':excel_rows,'excel_history_requests':excel_history,'review_tab':tab,'review_arrival':tab=='arrival','review_date':raw_date,'review_sort':sort,'review_sort_options':sort_options,
         'review_query':query,'review_project':project_id,'review_camp':camp_id,'review_status':status,'review_source':source,
+        'review_overdue':overdue,
         'review_projects':Project.objects.filter(company=request.user.company).order_by('name','pk'),
         'review_camps':Camp.objects.filter(company=request.user.company).order_by('name','pk'),
         'review_statuses':MovementReviewRequest.LIFECYCLE_STAGES,'review_status_cards':status_cards,'review_sources':MovementReviewRequest.SOURCES,
@@ -813,7 +832,9 @@ def movement_review_accept(request,pk):
     back=request.GET.get('back','')
     if back=='mine':back_url=reverse('personnel:my_movement_requests');back_label='В мои заявки'
     elif back=='task' and request.GET.get('task','').isdigit():back_url=reverse('planning:task_detail',args=[request.GET['task']]);back_label='К заданию'
-    else:back_url=reverse('personnel:movement_reviews')+'#movement-requests';back_label='К заявкам перевахты'
+    else:
+        back_url=reverse('personnel:movement_reviews')+('?kind=departure' if row.kind!='ARRIVAL' else '')+'#movement-requests'
+        back_label='К заявкам перевахты'
     referer=request.META.get('HTTP_REFERER','')
     if back=='' and '/planning/tasks/' in referer and referer.startswith(request.build_absolute_uri('/')):
         back_url=referer;back_label='К заданию'
@@ -863,7 +884,7 @@ def movement_review_accept(request,pk):
         with transaction.atomic():
             locked=MovementReviewRequest.objects.select_for_update().get(pk=row.pk,company=request.user.company)
             if locked.status=='ACCEPTED' and confirm:
-                messages.info(request,'Заявка уже подтверждена.');return redirect(reverse('personnel:movement_reviews')+'#movement-requests')
+                messages.info(request,'Заявка уже подтверждена.');return redirect(back_url)
             for name in form._meta.fields:
                 if name in form.cleaned_data:setattr(locked,name,form.cleaned_data[name])
             camp=form.cleaned_data.get('camp')
@@ -909,7 +930,7 @@ def movement_review_accept(request,pk):
             return redirect('personnel:movement_review_accept',pk=row.pk)
         if row.status=='ACCEPTED' and not confirm:return redirect('personnel:movement_review_accept',pk=row.pk)
         if submit_own_draft:return redirect('personnel:my_movement_requests')
-        return redirect(reverse('personnel:movement_reviews')+'#movement-requests')
+        return redirect(back_url)
     from .models import CampObjectLink
     from apps.projects.models import ConstructionObject
     tree={obj.pk:obj.parent_id for obj in ConstructionObject.objects.filter(company=request.user.company)};pairs={}

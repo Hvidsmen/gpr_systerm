@@ -727,12 +727,57 @@ class MovementReviewRequestTests(TestCase):
         departure=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='DEPARTURE',movement_date=second,from_camp=self.camp,requested_by=self.personnel)
         self.client.force_login(self.reviewer);url=reverse('personnel:movement_reviews')
         page=self.client.get(url)
-        self.assertContains(page,'Заезд');self.assertContains(page,'Выезд и увольнение');self.assertContains(page,'Дата заявки')
+        self.assertContains(page,'Заезд');self.assertContains(page,'Выезд');self.assertNotContains(page,'Выезд и увольнение');self.assertContains(page,'Дата заявки')
         self.assertContains(page,f'housing/movement-requests/{arrival.pk}/');self.assertNotContains(page,f'housing/movement-requests/{departure.pk}/')
         page=self.client.get(url,{'kind':'departure','date':second.isoformat()})
         self.assertContains(page,f'housing/movement-requests/{departure.pk}/');self.assertNotContains(page,f'housing/movement-requests/{arrival.pk}/')
         page=self.client.get(url,{'kind':'departure','date':first.isoformat()})
         self.assertNotContains(page,f'housing/movement-requests/{departure.pk}/')
+
+    def test_review_date_uses_original_request_date_and_keeps_filtered_history_open(self):
+        requested=timezone.localdate();route_date=requested+timedelta(days=4)
+        active=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=requested,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA')
+        history=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=requested,
+            to_camp=self.camp,requested_by=self.reviewer,source='EXCEL',status='COMPLETED')
+        MovementReviewRequest.objects.filter(pk__in=[active.pk,history.pk]).update(movement_date=route_date)
+        self.client.force_login(self.reviewer)
+        page=self.client.get(reverse('personnel:movement_reviews'),{'date':requested.isoformat()})
+        self.assertEqual([row.pk for row in page.context['dispatcher_review_requests']],[active.pk])
+        self.assertEqual([row.pk for row in page.context['excel_history_requests']],[history.pk])
+        self.assertContains(page,'<details class="mt-4" open>')
+        changed_date=self.client.get(reverse('personnel:movement_reviews'),{'date':route_date.isoformat()})
+        self.assertNotIn(active,changed_date.context['dispatcher_review_requests'])
+
+    def test_default_order_does_not_force_open_requests_above_newer_statuses(self):
+        day=timezone.localdate()
+        older_open=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='OPEN')
+        newer_dudinka=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA')
+        self.client.force_login(self.reviewer);page=self.client.get(reverse('personnel:movement_reviews'))
+        self.assertEqual([row.pk for row in page.context['dispatcher_review_requests']],[newer_dudinka.pk,older_open.pk])
+
+    def test_overdue_filter_marks_past_active_requests(self):
+        past=timezone.localdate()-timedelta(days=3);future=timezone.localdate()+timedelta(days=2)
+        overdue=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=past,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA')
+        current=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=future,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA')
+        self.client.force_login(self.reviewer);page=self.client.get(reverse('personnel:movement_reviews'),{'overdue':'1'})
+        self.assertEqual([row.pk for row in page.context['dispatcher_review_requests']],[overdue.pk])
+        self.assertTrue(page.context['dispatcher_review_requests'][0].is_overdue)
+        self.assertContains(page,'Просрочено: 3 дн.');self.assertNotContains(page,f'housing/movement-requests/{current.pk}/')
+
+    def test_departure_detail_returns_to_departure_tab_and_uses_cancel_dialog(self):
+        day=timezone.localdate();row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='DEPARTURE',
+            movement_date=day,from_camp=self.camp,requested_by=self.personnel,status='PENDING_APPROVAL')
+        self.complete_trip_details(row)
+        self.client.force_login(self.reviewer);url=reverse('personnel:movement_review_accept',args=[row.pk])
+        page=self.client.get(url)
+        self.assertEqual(page.context['back_url'],reverse('personnel:movement_reviews')+'?kind=departure#movement-requests')
+        self.assertContains(page,'<dialog class="movement-cancel-dialog" id="cancel-request">')
+        self.assertContains(self.client.get(url+'?edit=1'),'movement-summary-sticky')
 
     def test_review_filters_apply_to_arrival_and_departure_lists(self):
         day=timezone.localdate()
