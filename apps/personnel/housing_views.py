@@ -476,7 +476,7 @@ def workspace(request, movements=False, movement_page='new'):
     return response
 
 
-def review_request_context(request):
+def review_request_context(request,row_limit=1000):
     from core.permissions import role_code
     from apps.projects.models import Project
     tab='departure' if request.GET.get('kind')=='departure' else 'arrival'
@@ -545,8 +545,9 @@ def review_request_context(request):
         cancelled_order=Case(When(status='CANCELLED',then=Value(1)),default=Value(0),output_field=IntegerField()),
         effective_request_date=Coalesce('requested_movement_date','movement_date')).order_by('cancelled_order',*ordering)
     if status in approval_stages:
-        rows=[row for row in ordered_rows if row.lifecycle_stage_code()==status][:1000]
-    else:rows=list(ordered_rows[:1000])
+        rows=[row for row in ordered_rows if row.lifecycle_stage_code()==status]
+        if row_limit is not None:rows=rows[:row_limit]
+    else:rows=list(ordered_rows if row_limit is None else ordered_rows[:row_limit])
     user_role=role_code(request.user)
     for row in rows:
         row.overdue_days=0;effective_date=row.requested_movement_date or row.movement_date
@@ -558,6 +559,7 @@ def review_request_context(request):
             row.overdue_days=(today-effective_date).days
         row.is_overdue=bool(row.overdue_days)
         row.can_cancel=user_role in {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'} and not (user_role=='PERSONNEL_DISPATCHER' and row.has_approved_stage()) and row.status not in {'AT_HUB','EN_ROUTE','COMPLETED','CANCELLED'} and not row.event_id and not row.hub_arrived_on
+        row.can_restore=user_role=='ADMIN' and row.status=='CANCELLED' and not row.pool_candidate_id and not row.event_id and not row.hub_arrived_on and not row.hub_departed_on and not row.final_arrived_on
         row.can_delete=user_role=='ADMIN' and row.status=='CANCELLED' and not row.event_id and not row.hub_arrived_on and not row.hub_departed_on and not row.final_arrived_on
     dispatcher_rows=[row for row in rows if row.source=='DISPATCHER']
     excel_rows=[row for row in rows if row.source=='EXCEL' and row.status not in {'COMPLETED','ACCEPTED','CANCELLED'}]
@@ -569,6 +571,7 @@ def review_request_context(request):
     filter_values={'q':query,'date':raw_date,'project':raw_project if project_id else '',
         'camp':raw_camp if camp_id else '','status':status,'source':source,'overdue':'1' if overdue else ''}
     filter_query=urlencode({key:value for key,value in filter_values.items() if value})
+    export_params=request.GET.copy();export_params['kind']=tab;export_params['sort']=sort;export_params['export']='xlsx'
     summary_query=urlencode({key:value for key,value in filter_values.items() if key in {'date','project','camp','source'} and value})
     stage_counts_raw=status_scope.aggregate(total=Count('pk'),**{
         f'stage_{code.lower()}':Count('pk',filter=condition) for code,condition in lifecycle_queries.items()
@@ -591,6 +594,7 @@ def review_request_context(request):
         'review_camps':Camp.objects.filter(company=request.user.company).order_by('name','pk'),
         'review_statuses':MovementReviewRequest.LIFECYCLE_STAGES,'review_status_cards':status_cards,'review_sources':MovementReviewRequest.SOURCES,
         'review_filter_query':filter_query,'review_summary_query':summary_query,'review_has_filters':bool(filter_query),
+        'review_export_query':export_params.urlencode(),'review_can_restore':user_role=='ADMIN',
         'arrival_review_requests':rows if tab=='arrival' else [],'departure_review_requests':rows if tab=='departure' else [],
         'arrival_review_count':counts['arrival'],'departure_review_count':counts['departure'],
         'movement_review_open_count':counts['opened']}
@@ -706,10 +710,11 @@ def movement_position_summary(request):
 
 @login_required
 def movement_reviews(request):
-    from core.permissions import require_roles
+    from core.permissions import require_roles,role_code
     require_roles(request.user,{'ADMIN','HR_HEAD','PEREVAKHTA_SPECIALIST'})
     result=None
-    if request.method=='POST' and request.POST.get('review_action')=='import_excel':
+    action=request.POST.get('review_action','') if request.method=='POST' else ''
+    if action=='import_excel':
         uploaded=request.FILES.get('movement_excel')
         if not uploaded:messages.error(request,'Выберите Excel-файл перевахты.')
         else:
@@ -718,7 +723,63 @@ def movement_reviews(request):
                 result=apply(request.user,uploaded.read())
                 messages.success(request,f"Импорт завершён. Создано заявок: {result['created']}; по таблице участков заполнено: {result['site_mapped']}; сразу в историю: {result['archived']}; повторов пропущено: {result['duplicates']}; не сопоставлено сотрудников: {len(result['unmatched'])}.")
             except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
-    return render(request,'personnel/movement_reviews.html',{**review_request_context(request),'movement_import_result':result})
+    elif action in {'bulk_export','bulk_cancel','bulk_restore'}:
+        try:
+            rows=selected_movement_review_rows(request)
+            if action=='bulk_export':return movement_review_workbook(rows,'movement-selected.xlsx')
+            stages={row.lifecycle_stage_code() for row in rows}
+            if len(stages)!=1:raise ValidationError('Выберите заявки одного этапа.')
+            reason=request.POST.get('bulk_reason','') if action=='bulk_cancel' else request.POST.get('restore_comment','')
+            with transaction.atomic():
+                if action=='bulk_cancel':
+                    from .departure_workflow import cancel_request
+                    for row in rows:cancel_request(request.user,row,reason)
+                else:
+                    if role_code(request.user)!='ADMIN':raise PermissionDenied('Восстановление доступно только администратору.')
+                    from .departure_workflow import restore_cancelled_request
+                    for row in rows:restore_cancelled_request(request.user,row,reason)
+        except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
+        else:
+            messages.success(request,('Отменено' if action=='bulk_cancel' else 'Восстановлено')+f' заявок: {len(rows)}.')
+        return redirect(movement_review_return_url(request))
+    context=review_request_context(request,row_limit=None if request.GET.get('export')=='xlsx' else 1000)
+    if request.GET.get('export')=='xlsx':
+        direction='arrival' if context['review_arrival'] else 'departure'
+        return movement_review_workbook(context['movement_review_requests'],f'movement-{direction}.xlsx')
+    return render(request,'personnel/movement_reviews.html',{**context,'movement_import_result':result})
+
+
+def selected_movement_review_rows(request):
+    selected=[]
+    for raw in request.POST.getlist('selected'):
+        if raw.isdigit() and int(raw) not in selected:selected.append(int(raw))
+    if not selected:raise ValidationError('Выберите хотя бы одну заявку.')
+    if len(selected)>1000:raise ValidationError('За один раз можно обработать не более 1000 заявок.')
+    found={row.pk:row for row in MovementReviewRequest.objects.filter(company=request.user.company,pk__in=selected).select_related(
+        'person__employee','from_camp','to_camp','construction_object','site_object','requested_by','event')}
+    if len(found)!=len(selected):raise ValidationError('Одна из выбранных заявок недоступна. Обновите страницу.')
+    return [found[pk] for pk in selected]
+
+
+def movement_review_return_url(request):
+    from django.utils.http import url_has_allowed_host_and_scheme
+    target=request.POST.get('next','')
+    if target and url_has_allowed_host_and_scheme(target,allowed_hosts={request.get_host()},require_https=request.is_secure()):return target
+    return reverse('personnel:movement_reviews')+'#movement-requests'
+
+
+def movement_review_workbook(rows,filename):
+    values=[['№','Направление','ФИО','Штат / новый / перевод','Должность ГПР/СМГ','Должность сотрудника',
+        'Участок','Проект','Местонахождение','Базовый город','Телефон','№ заявки','Исходная дата заявки',
+        'Маршрутная дата','Время','Выезд из ОП Дудинка','Статус','Источник','Комментарий','Создана']]
+    for number,row in enumerate(rows,start=1):
+        values.append([number,row.get_kind_display(),row.person.display_name,row.get_employment_kind_display(),
+            row.planning_position_name,row.position_name,row.site,str(row.construction_object or ''),
+            str((row.to_camp if row.kind=='ARRIVAL' else row.from_camp) or ''),row.base_city,row.phone,row.request_number,
+            row.requested_movement_date or row.movement_date,row.movement_date,row.travel_time,row.planned_hub_departure_date,
+            row.workflow_status_label(),row.get_source_display(),row.cancellation_reason if row.status=='CANCELLED' else row.note,
+            row.created_at])
+    return workbook_response(filename,'Заявки перевахты',values)
 
 
 @login_required
@@ -939,6 +1000,7 @@ def movement_review_accept(request,pk):
         while current and current not in seen:
             seen.add(current);pairs.setdefault(str(current),set()).add(camp_id);current=tree.get(current)
     can_cancel_request=user_role in {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'} and not (user_role=='PERSONNEL_DISPATCHER' and row.has_approved_stage()) and row.status not in {'AT_HUB','EN_ROUTE','COMPLETED','CANCELLED'} and not row.event_id and not row.hub_arrived_on
+    can_restore_request=user_role=='ADMIN' and row.status=='CANCELLED' and not row.pool_candidate_id and not row.event_id and not row.hub_arrived_on and not row.hub_departed_on and not row.final_arrived_on
     can_delete_request=user_role=='ADMIN' and row.status=='CANCELLED' and not row.event_id and not row.hub_arrived_on and not row.hub_departed_on and not row.final_arrived_on
     can_manage_workflow=(user_role in {'ADMIN','HR_HEAD','PEREVAKHTA_SPECIALIST'} or
         user_role=='PERSONNEL_DISPATCHER' and row.kind=='ARRIVAL' and row.status=='EN_ROUTE') and not (row.status=='PEREVAKHTA' and not details_complete)
@@ -946,7 +1008,7 @@ def movement_review_accept(request,pk):
     registration_form=NewEmployeeRegistrationForm(company=request.user.company,initial={'phone':row.phone}) if needs_zup_registration else None
     can_register_employee=needs_zup_registration and user_role in {'ADMIN','HR_HEAD','PERSONNEL_SPECIALIST','PEREVAKHTA_SPECIALIST'}
     from .departure_workflow import route_summary
-    return render(request,'personnel/movement_review.html',{'row':row,'form':form,'edit_mode':edit_mode,'perevakhta_data_stage':perevakhta_data_stage,'travel_details_complete':details_complete,'approval_route_steps':route_summary(row),'workflow_today':timezone.localdate(),'can_manage_workflow':can_manage_workflow,'can_cancel_request':can_cancel_request,'can_delete_request':can_delete_request,
+    return render(request,'personnel/movement_review.html',{'row':row,'form':form,'edit_mode':edit_mode,'perevakhta_data_stage':perevakhta_data_stage,'travel_details_complete':details_complete,'approval_route_steps':route_summary(row),'workflow_today':timezone.localdate(),'can_manage_workflow':can_manage_workflow,'can_cancel_request':can_cancel_request,'can_restore_request':can_restore_request,'can_delete_request':can_delete_request,
         'needs_zup_registration':needs_zup_registration,'can_register_employee':can_register_employee,'registration_form':registration_form,
         'personnel_section':'reviews','project_camps':{key:sorted(value) for key,value in pairs.items()},
         'back_url':back_url,'back_label':back_label})
@@ -991,6 +1053,17 @@ def movement_review_cancel(request,pk):
     try:cancel_request(request.user,row,request.POST.get('reason',''))
     except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
     else:messages.success(request,'Заявка отменена и сохранена в истории.')
+    return redirect(request.POST.get('next') or reverse('personnel:movement_review_accept',args=[pk]))
+
+
+@login_required
+@require_http_methods(['POST'])
+def movement_review_restore(request,pk):
+    from .departure_workflow import restore_cancelled_request
+    row=get_object_or_404(MovementReviewRequest,company=request.user.company,pk=pk)
+    try:restore_cancelled_request(request.user,row,request.POST.get('comment',''))
+    except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
+    else:messages.success(request,'Заявка восстановлена на этап, который был до отмены.')
     return redirect(request.POST.get('next') or reverse('personnel:movement_review_accept',args=[pk]))
 
 

@@ -27,6 +27,7 @@ urlpatterns=[
     path('housing/movement-requests/<int:pk>/ticket/',housing_views.movement_review_ticket,name='movement_review_ticket'),
     path('housing/movement-requests/<int:pk>/clearance/',housing_views.movement_review_clearance,name='movement_review_clearance'),
     path('housing/movement-requests/<int:pk>/cancel/',housing_views.movement_review_cancel,name='movement_review_cancel'),
+    path('housing/movement-requests/<int:pk>/restore/',housing_views.movement_review_restore,name='movement_review_restore'),
     path('housing/movement-requests/<int:pk>/delete/',housing_views.movement_review_delete,name='movement_review_delete'),
     path('camps/',housing_views.camps,name='camps'),
     path('camps/create/',housing_views.camp_edit,name='camp_create'),

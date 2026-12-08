@@ -163,12 +163,51 @@ def cancel_request(user,row,reason):
         raise ValidationError('Заявку нельзя отменить после начала фактического маршрута или повторно.')
     reason=reason.strip()
     if not reason:raise ValidationError('Укажите причину отмены заявки.')
+    row.cancelled_from_status=row.status;row.cancelled_from_travel_status=row.travel_status
     row.status='CANCELLED';row.cancellation_reason=reason;row.cancelled_by=user;row.cancelled_at=timezone.now();row.travel_status='Отменено'
-    row.save(update_fields=['status','cancellation_reason','cancelled_by','cancelled_at','travel_status','updated_at'])
+    row.save(update_fields=['status','cancellation_reason','cancelled_from_status','cancelled_from_travel_status',
+        'cancelled_by','cancelled_at','travel_status','updated_at'])
     restore_recommendation(row)
     log(row,user,'Заявка отменена',reason)
     task=sync_approval_task(row,user)
     if task and not approval_rows(row).exclude(status='CANCELLED').exists() and task.status!='SUPERSEDED':state(task,'SUPERSEDED',user,reason)
+    return row
+
+
+def cancelled_restore_status(row):
+    if row.cancelled_from_status in {'OPEN','PENDING_APPROVAL','RETURNED','PEREVAKHTA'}:
+        return row.cancelled_from_status
+    route=row.approval_route or {};states={data.get('status') for data in route.values()}
+    if 'RETURNED' in states:return 'RETURNED'
+    if states&{'PENDING','WAITING'}:return 'PENDING_APPROVAL'
+    if row.approved_at or row.reviewed_at or row.source=='EXCEL':return 'PEREVAKHTA'
+    return 'OPEN'
+
+
+@transaction.atomic
+def restore_cancelled_request(user,row,comment):
+    row=MovementReviewRequest.objects.select_for_update().get(pk=row.pk,company=user.company)
+    if role_code(user)!='ADMIN':raise PermissionDenied('Восстановление отменённой заявки доступно только администратору.')
+    if row.status!='CANCELLED':raise ValidationError('Восстановить можно только отменённую заявку.')
+    if row.event_id or row.hub_arrived_on or row.hub_departed_on or row.final_arrived_on:
+        raise ValidationError('Нельзя восстановить заявку, по которой уже зафиксировано фактическое движение.')
+    if row.pool_candidate_id:
+        raise ValidationError('Заявка связана с подбором. Восстановите заезд из карточки кандидата.')
+    comment=' '.join(comment.split())
+    if not comment:raise ValidationError('Укажите комментарий к восстановлению заявки.')
+    previous_reason=row.cancellation_reason;target_status=cancelled_restore_status(row)
+    row.status=target_status;row.travel_status=row.cancelled_from_travel_status
+    row.cancellation_reason='';row.cancelled_by=None;row.cancelled_at=None
+    row.cancelled_from_status='';row.cancelled_from_travel_status=''
+    row.save(update_fields=['status','travel_status','cancellation_reason','cancelled_by','cancelled_at',
+        'cancelled_from_status','cancelled_from_travel_status','updated_at'])
+    if row.recommendation_planned_on:
+        camp=row.to_camp if row.kind=='ARRIVAL' else row.from_camp
+        MovementRecommendationOverride.objects.update_or_create(company=row.company,person=row.person,camp=camp,
+            kind=row.kind,planned_on=row.recommendation_planned_on,
+            defaults={'action':'EXCLUDE','recorded_by':user})
+    log(row,user,'Отменённая заявка восстановлена',f'{comment}\nПричина предыдущей отмены: {previous_reason}')
+    sync_approval_task(row,user)
     return row
 
 

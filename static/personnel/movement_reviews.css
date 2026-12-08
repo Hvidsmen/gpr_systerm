@@ -28,9 +28,21 @@
     background: #eaf3f8;
     vertical-align: middle;
 }
-.movement-review-table th:nth-child(1) { width: 2.5rem; }
+.movement-review-table th:nth-child(1),
+.movement-review-table th:nth-child(2) { width: 2.5rem; }
 .movement-review-table th:last-child { width: 8.5rem; }
 .movement-review-table td:last-child .d-flex { flex-wrap: wrap; }
+.movement-bulk-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .55rem;
+    padding: .65rem .75rem;
+    border: 1px solid #d7e3e9;
+    border-radius: .55rem;
+    background: #f7fbfd;
+}
+.movement-bulk-toolbar [data-movement-selection-hint] { margin-right: auto; }
 .movement-column-resizer {
     position: absolute;
     top: 0;

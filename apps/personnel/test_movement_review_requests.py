@@ -302,6 +302,76 @@ class MovementReviewRequestTests(TestCase):
         self.assertRedirects(response,reverse('personnel:movement_reviews')+'#movement-requests',fetch_redirect_response=False)
         self.assertFalse(MovementReviewRequest.objects.filter(pk=row.pk).exists())
 
+    def test_admin_restores_cancelled_request_to_previous_stage_with_history(self):
+        day=timezone.localdate();row=MovementReviewRequest.objects.create(company=self.company,person=self.person,
+            kind='ARRIVAL',movement_date=day,to_camp=self.camp,requested_by=self.personnel,
+            status='PENDING_APPROVAL',travel_status='Ожидается')
+        self.client.force_login(self.reviewer)
+        self.client.post(reverse('personnel:movement_review_cancel',args=[row.pk]),{'reason':'Отменили по ошибке'})
+        row.refresh_from_db();self.assertEqual(row.cancelled_from_status,'PENDING_APPROVAL')
+        self.assertEqual(row.cancelled_from_travel_status,'Ожидается')
+        self.assertEqual(self.client.post(reverse('personnel:movement_review_restore',args=[row.pk]),
+            {'comment':'Вернуть в работу'}).status_code,403)
+        self.client.force_login(self.admin)
+        missing=self.client.post(reverse('personnel:movement_review_restore',args=[row.pk]),{'comment':''})
+        self.assertEqual(missing.status_code,302);row.refresh_from_db();self.assertEqual(row.status,'CANCELLED')
+        restored=self.client.post(reverse('personnel:movement_review_restore',args=[row.pk]),{'comment':'Подтверждено диспетчером'})
+        self.assertEqual(restored.status_code,302);row.refresh_from_db()
+        self.assertEqual(row.status,'PENDING_APPROVAL');self.assertEqual(row.travel_status,'Ожидается')
+        self.assertEqual(row.cancellation_reason,'');self.assertIsNone(row.cancelled_at);self.assertIsNone(row.cancelled_by)
+        event=row.workflow_events.latest('pk');self.assertEqual(event.action,'Отменённая заявка восстановлена')
+        self.assertIn('Подтверждено диспетчером',event.comment);self.assertIn('Отменили по ошибке',event.comment)
+
+    def test_admin_restores_legacy_cancelled_request_after_completed_approval(self):
+        row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',
+            movement_date=timezone.localdate(),to_camp=self.camp,requested_by=self.personnel,status='CANCELLED',
+            approved_at=timezone.now(),cancellation_reason='Старая отмена',cancelled_at=timezone.now())
+        self.client.force_login(self.admin)
+        self.client.post(reverse('personnel:movement_review_restore',args=[row.pk]),{'comment':'Вернуть старую заявку'})
+        row.refresh_from_db();self.assertEqual(row.status,'PEREVAKHTA')
+
+    def test_bulk_cancel_and_restore_require_one_stage(self):
+        day=timezone.localdate()
+        first=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='OPEN')
+        second=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='OPEN')
+        other=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA')
+        url=reverse('personnel:movement_reviews');self.client.force_login(self.reviewer)
+        mixed=self.client.post(url,{'review_action':'bulk_cancel','selected':[first.pk,other.pk],
+            'bulk_reason':'Общая причина'})
+        self.assertEqual(mixed.status_code,302);first.refresh_from_db();other.refresh_from_db()
+        self.assertEqual(first.status,'OPEN');self.assertEqual(other.status,'PEREVAKHTA')
+        cancelled=self.client.post(url,{'review_action':'bulk_cancel','selected':[first.pk,second.pk],
+            'bulk_reason':'Общая причина'})
+        self.assertEqual(cancelled.status_code,302)
+        first.refresh_from_db();second.refresh_from_db();self.assertEqual({first.status,second.status},{'CANCELLED'})
+        self.assertEqual(first.cancellation_reason,'Общая причина');self.assertEqual(second.cancellation_reason,'Общая причина')
+        self.client.force_login(self.admin)
+        restored=self.client.post(url,{'review_action':'bulk_restore','selected':[first.pk,second.pk],
+            'restore_comment':'Ошибочная массовая отмена'})
+        self.assertEqual(restored.status_code,302);first.refresh_from_db();second.refresh_from_db()
+        self.assertEqual({first.status,second.status},{'OPEN'})
+
+    def test_review_excel_export_honours_filters_and_selected_rows(self):
+        from openpyxl import load_workbook
+        day=timezone.localdate()
+        target=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='OPEN',request_number='EXPORT-ONE',planning_position_name='Экспортируемая должность')
+        MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='OPEN',request_number='SKIP-ME')
+        self.client.force_login(self.reviewer);url=reverse('personnel:movement_reviews')
+        response=self.client.get(url,{'q':'EXPORT-ONE','status':'OPEN','source':'DISPATCHER','export':'xlsx'})
+        self.assertEqual(response.status_code,200);book=load_workbook(BytesIO(response.content),read_only=True);sheet=book.active
+        self.assertEqual(sheet.max_row,2);self.assertEqual(sheet.cell(1,12).value,'№ заявки');self.assertEqual(sheet.cell(2,12).value,'EXPORT-ONE')
+        self.assertEqual(sheet.cell(2,5).value,'Экспортируемая должность');book.close()
+        selected=self.client.post(url,{'review_action':'bulk_export','selected':[target.pk]})
+        self.assertEqual(selected.status_code,200);book=load_workbook(BytesIO(selected.content),read_only=True);sheet=book.active
+        self.assertEqual(sheet.max_row,2);self.assertEqual(sheet.cell(2,12).value,'EXPORT-ONE');book.close()
+        page=self.client.get(url);self.assertContains(page,'Выгрузить Excel');self.assertContains(page,'Выгрузить выбранные')
+        self.assertContains(page,'data-movement-select-all')
+
     def test_request_cannot_be_cancelled_after_actual_route_started(self):
         from .departure_workflow import arrive_hub,decide
         manager=User.objects.create_user(username='cancel-manager',company=self.company,role=Role.objects.get(code='MANAGER'))

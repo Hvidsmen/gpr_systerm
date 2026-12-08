@@ -368,6 +368,8 @@ class MovementReviewRequest(PersonnelModel):
     clearance_document=models.FileField('Обходной лист',upload_to='personnel/clearance/%Y/%m/',blank=True)
     clearance_uploaded_at=models.DateTimeField(null=True,blank=True)
     cancellation_reason=models.TextField('Причина отмены',blank=True)
+    cancelled_from_status=models.CharField('Статус до отмены',max_length=20,blank=True,editable=False)
+    cancelled_from_travel_status=models.CharField('Статус поездки до отмены',max_length=80,blank=True,editable=False)
     cancelled_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,related_name='+')
     cancelled_at=models.DateTimeField(null=True,blank=True)
     recommendation_planned_on=models.DateField('Исходная дата рекомендации',null=True,blank=True)
