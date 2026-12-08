@@ -54,7 +54,11 @@ def tasks(user):
 def mail_context(user, review):
     """Expose the active estimator task's repeat-email action on review pages."""
     from .task_mail import can_resend, notice_for_task
-    task = review.work_tasks.filter(kind='ESTIMATE', status='OPEN').order_by('-pk').first()
+    if review.status=='OPEN':
+        from .task_services import estimate_task
+        task=estimate_task(review)
+    else:
+        task=review.work_tasks.filter(kind='ESTIMATE').order_by('-pk').first()
     return {
         'email_task': task,
         'can_resend_email': bool(task and can_resend(user, task)),
@@ -75,6 +79,7 @@ class ReviewList(View):
             email = mail_context(request.user, task)
             task.can_resend_email = email['can_resend_email']
             task.email_notice = email['email_notice']
+            task.can_reassign_estimator = 'ADMIN' in role_codes(request.user) and task.status=='OPEN'
         return render(request,'planning/estimate_reviews.html',{
             'tasks':query,'status':mode,
             'active_count':active_count,'history_count':history_count})

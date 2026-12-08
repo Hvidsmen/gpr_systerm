@@ -124,7 +124,8 @@ def estimate_task(estimate,*,restart_closed=False):
     object_id=estimate.version.construction_object_id if estimate.version_id else estimate.schedule.construction_object_id
     active=estimate.work_tasks.filter(kind='ESTIMATE',status__in=ACTIVE).order_by('-pk').first()
     previous=estimate.work_tasks.filter(kind='ESTIMATE').order_by('-pk').first()
-    key=active.key if active else previous.key if previous and estimate.status!='OPEN' else f'estimate:{estimate.pk}:phase:{obj.approval_round if estimate.version_id else obj.revision}:{obj.status}'
+    late_applied_review=estimate.status=='OPEN' and obj.status=='APPLIED'
+    key=active.key if active else previous.key if previous and (estimate.status!='OPEN' or late_applied_review) else f'estimate:{estimate.pk}:phase:{obj.approval_round if estimate.version_id else obj.revision}:{obj.status}'
     defaults=dict(kind='ESTIMATE',title='Проверить цены работ',assigned_to=estimate.assigned_to,created_by=estimate.created_by,version_id=estimate.version_id,schedule_id=estimate.schedule_id,estimate=estimate,construction_object_id=object_id,due_date=timezone.localdate()+timedelta(days=1))
     task=ensure(estimate.company,key,**defaults)
     if task.status in ACTIVE and task.title!=defaults['title']:
@@ -136,8 +137,9 @@ def estimate_task(estimate,*,restart_closed=False):
         task.assigned_to_id=estimate.assigned_to_id;task.started_at=None
         task.save(update_fields=['assigned_to','started_at','updated_at']);event(task,None,'Переназначено')
     desired='OPEN' if estimate.status=='OPEN' else 'DONE'
-    if obj.status in {'COMPLETED','APPLIED','ARCHIVED'} and estimate.status=='OPEN':desired='SUPERSEDED'
-    if desired=='OPEN' and task.status=='DONE':state(task,'OPEN',text='Повторная проверка')
+    if obj.status in {'COMPLETED','ARCHIVED'} and estimate.status=='OPEN':desired='SUPERSEDED'
+    if desired=='OPEN' and task.status in {'DONE','SUPERSEDED'}:
+        state(task,'OPEN',text='Проверка цен продолжается после досрочного утверждения плана.' if late_applied_review else 'Повторная проверка')
     elif desired!='OPEN':state(task,desired,text=estimate.comment)
     return task
 

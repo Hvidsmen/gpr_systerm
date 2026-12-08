@@ -8,7 +8,7 @@ from . import test_daily_schedule as fixtures,daily_schedule as daily
 from .approval_test_helpers import estimator_check
 from .daily_schedule_approval import transition,requires_approval
 from .task_services import sync_company
-from .models import WorkTask,DailyScheduleReview
+from .models import WorkTask,DailyScheduleReview,TaskEmailNotice
 from core.plan_approval import DEPARTMENTS
 
 
@@ -132,8 +132,9 @@ class SmgHandoffTests(TestCase):
         estimate=self.schedule.estimate_reviews.get()
         self.schedule=transition(self.planner,self.schedule,'submit')
         review=self.schedule.approval_reviews.get()
-        for _section,_label,role,action in DEPARTMENTS:
-            self.schedule=transition(self.approvers[role],self.schedule,action)
+        from .approval_route import assignees
+        for section,_label,role,action in DEPARTMENTS:
+            self.schedule=transition(assignees(self.schedule,section,role)[0],self.schedule,action)
         with self.assertRaises(ValidationError):
             transition(self.approvers['CEO'],self.schedule,'approve')
         self.client.force_login(admin)
@@ -142,6 +143,32 @@ class SmgHandoffTests(TestCase):
         self.schedule=transition(admin,self.schedule,'approve')
         frozen=review.snapshot
         self.assertEqual(self.schedule.status,'APPLIED')
+
+        # Administrative approval must not close the still-pending price task.
+        sync_company(self.company)
+        inbox=estimate.work_tasks.filter(kind='ESTIMATE').order_by('-pk').first()
+        self.assertEqual(inbox.status,'OPEN')
+        self.client.force_login(admin)
+        review_list=self.client.get(reverse('planning:estimate_review_list'))
+        self.assertContains(review_list,'Сменить сметчика')
+        self.assertContains(review_list,'Отправить повторно')
+        review_detail=self.client.get(reverse('planning:estimate_review_detail',args=[estimate.pk]))
+        self.assertContains(review_detail,'Сменить сметчика')
+        self.assertContains(review_detail,'Повторно отправить письмо сметчику')
+        TaskEmailNotice.objects.filter(task=inbox).update(status='SENT')
+        replacement=User.objects.create_user(
+            username='admin-override-smg-replacement',company=self.company,
+            role=Role.objects.get(code='ESTIMATOR'))
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response=self.client.post(reverse('planning:estimate_review_detail',args=[estimate.pk]),{
+                'action':'reassign_estimator','estimator':replacement.pk,
+            })
+        self.assertRedirects(response,reverse('planning:estimate_review_detail',args=[estimate.pk]))
+        estimate.refresh_from_db();inbox.refresh_from_db()
+        self.assertEqual(estimate.assigned_to,replacement)
+        self.assertEqual(inbox.assigned_to,replacement)
+        self.assertEqual(len(callbacks),1)
+        estimator=replacement
 
         with patch('django.utils.timezone.localdate',return_value=date(2026,1,1)):
             estimate_review.change(
