@@ -3,6 +3,7 @@ import json
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError, PermissionDenied
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
@@ -80,9 +81,20 @@ class ReviewList(View):
             task.can_resend_email = email['can_resend_email']
             task.email_notice = email['email_notice']
             task.can_reassign_estimator = 'ADMIN' in role_codes(request.user) and task.status=='OPEN'
+            task.can_delete_review = task.can_reassign_estimator
         return render(request,'planning/estimate_reviews.html',{
             'tasks':query,'status':mode,
             'active_count':active_count,'history_count':history_count})
+
+    @transaction.atomic
+    def post(self,request):
+        if request.POST.get('action')!='delete_review' or 'ADMIN' not in role_codes(request.user):
+            raise PermissionDenied('Удалить задание проверки сметчика может только администратор.')
+        review=get_object_or_404(tasks(request.user).select_for_update(),pk=request.POST.get('review_id'),status='OPEN')
+        review.work_tasks.all().delete()
+        review.delete()
+        messages.success(request,'Задание проверки сметчика удалено. План и его данные сохранены.')
+        return redirect('planning:estimate_review_list')
 
 
 class ReviewAssign(View):

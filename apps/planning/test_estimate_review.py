@@ -9,7 +9,7 @@ from . import test_workspace as fixtures
 from . import estimate_review as service
 from .global_services import GlobalPlanService
 from core.plan_approval import DEPARTMENTS
-from .models import GlobalPlanDecision,TaskEmailNotice
+from .models import GlobalPlanDecision,TaskEmailNotice,WorkTask
 
 
 class EstimateReviewTests(TestCase):
@@ -164,6 +164,31 @@ class EstimateReviewTests(TestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(detail_url).status_code,200)
         self.assertNotContains(self.client.get(detail_url),'Сменить сметчика')
+
+    def test_only_admin_can_delete_open_estimator_check_from_list(self):
+        self.prepare()
+        review_id=self.task.pk
+        inbox=self.task.work_tasks.get(kind='ESTIMATE')
+        notice=TaskEmailNotice.objects.get(task=inbox)
+        list_url=reverse('planning:estimate_review_list')
+
+        self.client.force_login(self.planner)
+        self.assertNotContains(self.client.get(list_url),'Удалить задание')
+        self.assertEqual(self.client.post(list_url,{
+            'action':'delete_review','review_id':review_id,
+        }).status_code,403)
+
+        self.client.force_login(self.catalogue_admin)
+        self.assertContains(self.client.get(list_url),'Удалить задание')
+        response=self.client.post(list_url,{
+            'action':'delete_review','review_id':review_id,
+        },follow=True)
+        self.assertRedirects(response,list_url)
+        self.assertContains(response,'Задание проверки сметчика удалено')
+        self.assertFalse(self.version.estimate_reviews.filter(pk=review_id).exists())
+        self.assertFalse(WorkTask.objects.filter(pk=inbox.pk).exists())
+        self.assertFalse(TaskEmailNotice.objects.filter(pk=notice.pk).exists())
+        self.assertTrue(type(self.version).objects.filter(pk=self.version.pk).exists())
 
     def test_replace_duplicate_preserves_monthly_quantities(self):
         from apps.works.models import ProjectWork
