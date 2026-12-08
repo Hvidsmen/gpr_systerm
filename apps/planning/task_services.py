@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from core.permissions import ROLES,ASSIGNABLE_ROLES,role_code,role_codes,require_roles,DISPATCHER_ROLES
+from core.permissions import ROLES,ASSIGNABLE_ROLES,role_code,role_codes,require_roles,DISPATCHER_ROLES,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from core.plan_approval import DEPARTMENTS,ROLE_SECTIONS
 from apps.accounts.models import User
 from .models import WorkTask,WorkTaskEvent,DailyTaskCursor,EstimateReviewTask,GlobalPlanVersion,CarryoverReviewTask
@@ -20,7 +20,8 @@ def filter_scope(query, user, scope):
         return query
     codes=role_codes(user)
     movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
-    return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role__in=codes) | movement)
+    estimate_team=Q(kind='ESTIMATE') if ESTIMATOR_HEAD in codes else Q(pk__in=[])
+    return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role__in=codes) | movement | estimate_team)
 
 
 def filter_role(query, code):
@@ -105,7 +106,8 @@ def visible(user):
     codes=role_codes(user)
     if codes.isdisjoint({'ADMIN','OBSERVER','CEO'}):
         movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
-        q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role__in=codes)|movement)
+        estimate_team=Q(kind='ESTIMATE') if ESTIMATOR_HEAD in codes else Q(pk__in=[])
+        q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role__in=codes)|movement|estimate_team)
     return q
 
 
@@ -116,7 +118,8 @@ def is_executor(user,task):
         from apps.accounts.approval_assignments import authorized
         return any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
             for row in task_route_rows(task) for stage in active_route_roles(row))
-    return task.assigned_to_id==user.pk or (not task.assigned_to_id and task.target_role in role_codes(user)) or 'ADMIN' in role_codes(user)
+    codes=role_codes(user)
+    return task.assigned_to_id==user.pk or (not task.assigned_to_id and task.target_role in codes) or 'ADMIN' in codes or ESTIMATOR_HEAD in codes and task.kind=='ESTIMATE'
 
 
 def estimate_task(estimate,*,restart_closed=False):
@@ -304,7 +307,7 @@ def create_remark(user,estimate,planner,title,text,*,work_id=None,due=None):
 
 @transaction.atomic
 def claim_estimate(user,task):
-    require_roles(user,{'ESTIMATOR','ADMIN'})
+    require_roles(user,{'ADMIN'} | ESTIMATOR_ROLES)
     task=WorkTask.objects.select_for_update().get(pk=task.pk,company=user.company)
     if task.kind!='ESTIMATE' or task.status!='OPEN' or task.estimate_id or not is_executor(user,task):raise PermissionDenied
     version=GlobalPlanVersion.objects.select_for_update().defer('snapshot').get(pk=task.version_id,company=user.company)

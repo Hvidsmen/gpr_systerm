@@ -9,7 +9,7 @@ from django.core import signing
 from decimal import InvalidOperation
 from django.db import transaction
 from django.utils import timezone
-from core.permissions import require_roles, PLAN_ROLES, role_code
+from core.permissions import require_roles, PLAN_ROLES, role_code,role_codes,ESTIMATOR,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from apps.works.models import ProjectWork, ProjectWorkItem, WorkPrice
 from .models import EstimateReviewTask, EstimateReviewEvent, GlobalPlanVersion, DailySchedule, WorkMonthAllocation
 
@@ -181,9 +181,9 @@ def check_valid(obj,task):
 
 @transaction.atomic
 def assign(user,obj,estimator):
-    require_roles(user,PLAN_ROLES)
+    require_roles(user,PLAN_ROLES | {ESTIMATOR_HEAD})
     if obj.company_id!=user.company_id:raise PermissionDenied
-    if not estimator.is_active or estimator.company_id!=user.company_id or role_code(estimator)!='ESTIMATOR':raise ValidationError('Выберите действующего сметчика своей компании.')
+    if not estimator.is_active or estimator.company_id!=user.company_id or ESTIMATOR not in role_codes(estimator):raise ValidationError('Выберите действующего сметчика своей компании.')
     if isinstance(obj,DailySchedule):DailySchedule.objects.select_for_update().get(pk=obj.pk)
     else:GlobalPlanVersion.objects.select_for_update().only('pk').get(pk=obj.pk)
     task=obj.estimate_reviews.filter(status='OPEN').order_by('-pk').first()
@@ -210,9 +210,10 @@ def event(task,user,action,details):
 
 
 def lock_task(user,task,*,editing=False,price_only=False):
-    require_roles(user,{'ESTIMATOR','ADMIN'})
+    require_roles(user,{'ADMIN'} | ESTIMATOR_ROLES)
     task=EstimateReviewTask.objects.select_for_update().select_related('version','schedule__source').defer('version__snapshot','schedule__source__snapshot').get(pk=task.pk,company=user.company)
-    if role_code(user)!='ADMIN' and task.assigned_to_id!=user.pk:raise PermissionDenied('Задание назначено другому сметчику.')
+    codes=role_codes(user)
+    if codes.isdisjoint({'ADMIN',ESTIMATOR_HEAD}) and task.assigned_to_id!=user.pk:raise PermissionDenied('Задание назначено другому сметчику.')
     editable(target(task),task)
     if task.status!='OPEN':raise ValidationError('Для дальнейших исправлений планировщик должен повторно назначить проверку.')
     obj=target(task)
@@ -262,7 +263,7 @@ def decision_signature(work,obj=None):
 
 @transaction.atomic
 def change(user,task,work_id,*,name=None,price=None,effective_from=None,reason='',item_data=None):
-    if role_code(user)=='ESTIMATOR':
+    if 'ADMIN' not in role_codes(user) and not role_codes(user).isdisjoint(ESTIMATOR_ROLES):
         if name is not None or item_data is not None:raise PermissionDenied('Сметчик изменяет только цену. Название и состав доступны только для просмотра.')
         if price is None:raise ValidationError('Укажите новую цену.')
     price_only=price is not None and name is None and item_data is None

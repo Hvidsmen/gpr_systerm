@@ -7,7 +7,7 @@ from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
-from core.permissions import require_roles,role_code,role_codes
+from core.permissions import require_roles,role_code,role_codes,ESTIMATOR,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from apps.accounts.models import User
 from apps.works.models import ProjectWork
 from .models import EstimateReviewTask, GlobalPlanVersion, DailySchedule
@@ -45,11 +45,12 @@ class PriceBatchForm(forms.Form):
 
 
 def tasks(user):
-    require_roles(user,{'ADMIN','PLANNER','ESTIMATOR'})
+    require_roles(user,{'ADMIN','PLANNER'} | ESTIMATOR_ROLES)
     q=EstimateReviewTask.objects.filter(company=user.company).select_related('assigned_to','version__construction_object__parent','schedule__construction_object__parent','schedule__source__construction_object').defer('version__snapshot','schedule__source__snapshot')
     from core.permissions import scope_queryset
     q=scope_queryset(q,user)
-    return q.filter(assigned_to=user) if role_code(user)=='ESTIMATOR' else q
+    codes=role_codes(user)
+    return q.filter(assigned_to=user) if ESTIMATOR in codes and ESTIMATOR_HEAD not in codes and codes.isdisjoint({'ADMIN','PLANNER'}) else q
 
 
 def mail_context(user, review):
@@ -70,6 +71,7 @@ def mail_context(user, review):
 class ReviewList(View):
     def get(self,request):
         query=tasks(request.user)
+        codes=role_codes(request.user)
         mode=request.GET.get('status','active')
         if mode not in {'active','history'}:mode='active'
         active_count=query.filter(status='OPEN').count()
@@ -80,8 +82,8 @@ class ReviewList(View):
             email = mail_context(request.user, task)
             task.can_resend_email = email['can_resend_email']
             task.email_notice = email['email_notice']
-            task.can_reassign_estimator = 'ADMIN' in role_codes(request.user) and task.status=='OPEN'
-            task.can_delete_review = task.can_reassign_estimator
+            task.can_reassign_estimator = not codes.isdisjoint({'ADMIN',ESTIMATOR_HEAD}) and task.status=='OPEN'
+            task.can_delete_review = 'ADMIN' in codes and task.status=='OPEN'
         return render(request,'planning/estimate_reviews.html',{
             'tasks':query,'status':mode,
             'active_count':active_count,'history_count':history_count})
@@ -121,7 +123,8 @@ class ReviewAssign(View):
 
 def can_review(user,task,obj):
     codes=role_codes(user)
-    return ('ADMIN' in codes or 'ESTIMATOR' in codes and task.assigned_to_id==user.pk) and task.status=='OPEN' and obj.status in {'DRAFT','REJECTED','SUBMITTED','APPROVED','APPLIED'}
+    allowed='ADMIN' in codes or ESTIMATOR_HEAD in codes or ESTIMATOR in codes and task.assigned_to_id==user.pk
+    return allowed and task.status=='OPEN' and obj.status in {'DRAFT','REJECTED','SUBMITTED','APPROVED','APPLIED'}
 
 
 def review_rows(task,obj):
@@ -160,7 +163,8 @@ class ReviewDetail(View):
         from .estimate_review_tree import hierarchy
         editable=can_review(request.user,task,obj)
         form=PriceBatchForm(initial={'effective_from':start,'snapshot':service.price_edit_token(request.user,task) if editable else ''})
-        can_reassign='ADMIN' in role_codes(request.user) and task.status=='OPEN'
+        codes=role_codes(request.user)
+        can_reassign=not codes.isdisjoint({'ADMIN',ESTIMATOR_HEAD}) and task.status=='OPEN'
         if can_reassign and estimator_form is None:
             estimator_form=EstimatorReassignForm(company=request.user.company,initial={'estimator':task.assigned_to_id})
         return render(request,'planning/estimate_review_detail.html',{
@@ -169,6 +173,7 @@ class ReviewDetail(View):
             'checked_count':sum(bool(work.review_valid) for work in works),'total_count':len(works),
             'pending_count':sum(not bool(work.review_valid) for work in works),'can_review':editable,
             'can_reassign_estimator':can_reassign,'estimator_reassign_form':estimator_form,
+            'reviewing_as_estimator_head':ESTIMATOR_HEAD in codes and task.assigned_to_id!=request.user.pk,
             'price_batch_form':form,'events':task.events.select_related('actor').order_by('-pk'),
             **mail_context(request.user, task)})
 
@@ -187,8 +192,8 @@ class ReviewDetail(View):
                 messages.success(request,'Письмо сметчику поставлено на повторную отправку.')
             return redirect('planning:estimate_review_detail',pk=task.pk)
         if action=='reassign_estimator':
-            if 'ADMIN' not in role_codes(request.user) or task.status!='OPEN':
-                raise PermissionDenied('Сменить ответственного сметчика может администратор активной проверки.')
+            if role_codes(request.user).isdisjoint({'ADMIN',ESTIMATOR_HEAD}) or task.status!='OPEN':
+                raise PermissionDenied('Сменить ответственного сметчика может администратор или руководитель сметчиков активной проверки.')
             form=EstimatorReassignForm(request.POST,company=request.user.company)
             if not form.is_valid():return self.show(request,task,form)
             previous=task.assigned_to

@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
 from django.utils import timezone
-from core.permissions import require_roles,PLAN_ROLES,role_code
+from core.permissions import require_roles,PLAN_ROLES,role_code,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from apps.accounts.models import User
 from .models import DailySchedule,DailyScheduleReview,DailyScheduleDecision,WorkTask
 from . import estimate_review
@@ -125,9 +125,9 @@ def transition(user,schedule,action,comment=''):
         review=DailyScheduleReview.objects.create(company=user.company,schedule=schedule,number=schedule.approval_round,fingerprint=estimate_review.signature(schedule),snapshot=list(schedule.entries.values('id','key','kind','label','metadata','original','rows','revision')),submitted_by=user)
         schedule.status='SUBMITTED'
     else:
-        section={**ROLE_SECTIONS,'CEO':'CEO','ESTIMATOR':'ESTIMATE'}.get(role)
+        section={**ROLE_SECTIONS,'CEO':'CEO','ESTIMATOR':'ESTIMATE',ESTIMATOR_HEAD:'ESTIMATE'}.get(role)
         if role=='ADMIN':section={**{a:s for s,a in SECTION_ACTIONS.items()},'approve':'CEO'}.get(action,'ADMIN')
-        allowed={**{a:roles|{'ADMIN'} for a,roles in ACTION_ROLES.items()},'approve':{'CEO','ADMIN'},'reject':DEPARTMENT_ROLES|{'CEO','ADMIN','ESTIMATOR'}}
+        allowed={**{a:roles|{'ADMIN'} for a,roles in ACTION_ROLES.items()},'approve':{'CEO','ADMIN'},'reject':DEPARTMENT_ROLES|{'CEO','ADMIN'}|ESTIMATOR_ROLES}
         require_roles(user,allowed.get(action,set()))
         if role!='ADMIN' and section in {s for s,_,_ in SECTIONS}|{'CEO'}:
             from .approval_route import authorized
@@ -139,7 +139,7 @@ def transition(user,schedule,action,comment=''):
                     from .preparation import project_approver_allowed
                     allowed=allowed or project_approver_allowed(user,schedule)
             if not allowed:raise PermissionDenied('На этом этапе назначен другой согласующий.')
-        late_estimator_reject=schedule.status=='APPROVED' and action=='reject' and role in {'ESTIMATOR','ADMIN'}
+        late_estimator_reject=schedule.status=='APPROVED' and action=='reject' and role in ESTIMATOR_ROLES|{'ADMIN'}
         if (schedule.status!='SUBMITTED' and not late_estimator_reject) or not review:raise ValidationError('СМГ не находится на согласовании.')
         approved=set(review.decisions.filter(action='APPROVE').values_list('section',flat=True))
         if role=='CEO' and not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу РММ и Службу СБО.')

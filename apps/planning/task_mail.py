@@ -33,9 +33,10 @@ def notice_for_task(task, *, lock=False):
 
 
 def can_resend(user, task):
-    from core.permissions import role_code
+    from core.permissions import role_code,role_codes,ESTIMATOR_HEAD
+    estimate_head=ESTIMATOR_HEAD in role_codes(user) and task.kind=='ESTIMATE'
     allowed = user.company_id == task.company_id and (
-        user.is_superuser or role_code(user) == 'ADMIN' or task.created_by_id == user.pk)
+        user.is_superuser or role_code(user) == 'ADMIN' or task.created_by_id == user.pk or estimate_head)
     return bool(allowed and task.status == 'OPEN' and (
         task.kind != 'APPROVAL' or notice_for_task(task)))
 
@@ -43,12 +44,13 @@ def can_resend(user, task):
 @transaction.atomic
 def resend(user, task):
     """Queue the active task's current notice again and keep an audit event."""
-    from core.permissions import role_code
+    from core.permissions import role_code,role_codes,ESTIMATOR_HEAD
     from .models import WorkTask
     task = WorkTask.objects.select_for_update().select_related('assigned_to').get(
         pk=task.pk, company=user.company)
-    if not (user.is_superuser or role_code(user) == 'ADMIN' or task.created_by_id == user.pk):
-        raise PermissionDenied('Повторно отправить письмо может автор задания или администратор.')
+    estimate_head=ESTIMATOR_HEAD in role_codes(user) and task.kind=='ESTIMATE'
+    if not (user.is_superuser or role_code(user) == 'ADMIN' or task.created_by_id == user.pk or estimate_head):
+        raise PermissionDenied('Повторно отправить письмо может автор задания, администратор или руководитель сметчиков.')
     if task.status != 'OPEN':
         raise ValidationError('Повторная отправка доступна только для активного задания.')
     notice = notice_for_task(task, lock=True)

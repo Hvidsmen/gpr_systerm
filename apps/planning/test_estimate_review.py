@@ -18,6 +18,7 @@ class EstimateReviewTests(TestCase):
         fixtures.WorkspaceTests.setUpTestData.__func__(cls)
         cls.estimator=User.objects.create_user(username='estimate-reviewer',company=cls.company,role=Role.objects.get(code='ESTIMATOR'))
         cls.other=User.objects.create_user(username='other-estimate-reviewer',company=cls.company,role=Role.objects.get(code='ESTIMATOR'))
+        cls.estimator_head=User.objects.create_user(username='estimate-review-head',company=cls.company,role=Role.objects.get(code='ESTIMATOR_HEAD'))
         cls.catalogue_admin=User.objects.create_user(username='estimate-catalogue-admin',company=cls.company,role=Role.objects.get(code='ADMIN'))
     create=fixtures.WorkspaceTests.create
 
@@ -164,6 +165,44 @@ class EstimateReviewTests(TestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(detail_url).status_code,200)
         self.assertNotContains(self.client.get(detail_url),'Сменить сметчика')
+
+    def test_estimator_head_completes_another_estimators_review(self):
+        self.prepare();detail_url=reverse('planning:estimate_review_detail',args=[self.task.pk])
+        self.client.force_login(self.estimator_head)
+        self.assertContains(self.client.get(reverse('planning:estimate_review_list')),str(self.version))
+        page=self.client.get(detail_url)
+        self.assertContains(page,'Вы выполняете проверку как руководитель сметчиков')
+        self.assertContains(page,'Завершить проверку цен')
+        response=self.client.post(detail_url,{'action':'work_approve','work_id':self.simple.pk})
+        self.assertRedirects(response,detail_url)
+        self.task.refresh_from_db();self.assertTrue(self.task.decisions[str(self.simple.pk)]['approved'])
+        response=self.client.post(detail_url,{'action':'approve','comment':'Проверено руководителем'})
+        self.assertRedirects(response,detail_url)
+        self.task.refresh_from_db();self.assertEqual(self.task.status,'APPROVED')
+        self.assertTrue(self.task.events.filter(actor=self.estimator_head,action='APPROVED').exists())
+        self.version=GlobalPlanService.transition(self.version,self.planner,'submit')
+        decision=self.version.review_rounds.get().decisions.get(section='ESTIMATE',action='APPROVE')
+        self.assertEqual((decision.actor,decision.actor_role),(self.estimator_head,'ESTIMATOR_HEAD'))
+
+    def test_estimator_head_reassigns_review_and_sees_its_inbox_task(self):
+        from .task_services import visible,is_executor
+        self.prepare();inbox=self.task.work_tasks.get(kind='ESTIMATE')
+        notice=TaskEmailNotice.objects.get(task=inbox);notice.status='SENT';notice.save(update_fields=['status'])
+        self.assertIn(inbox,list(visible(self.estimator_head)))
+        self.assertTrue(is_executor(self.estimator_head,inbox))
+        self.client.force_login(self.estimator_head)
+        detail_url=reverse('planning:estimate_review_detail',args=[self.task.pk])
+        self.assertContains(self.client.get(detail_url),'Сменить сметчика')
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response=self.client.post(detail_url,{'action':'reassign_estimator','estimator':self.other.pk})
+        self.assertRedirects(response,detail_url)
+        self.task.refresh_from_db();inbox.refresh_from_db();notice.refresh_from_db()
+        self.assertEqual(self.task.assigned_to,self.other)
+        self.assertEqual(inbox.assigned_to,self.other)
+        self.assertEqual((notice.intended_user,notice.status),(self.other,'PENDING'))
+        self.assertEqual(len(callbacks),1)
+        self.assertTrue(self.task.events.filter(actor=self.estimator_head,action='REASSIGN').exists())
+        self.assertContains(self.client.get(detail_url),'Вы выполняете проверку как руководитель сметчиков')
 
     def test_only_admin_can_delete_open_estimator_check_from_list(self):
         self.prepare()

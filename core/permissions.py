@@ -9,12 +9,15 @@ ALL_FACT_DISPATCHER = 'ALL_FACT_DISPATCHER'
 UAT_INTEGRATION_ROLES = {'ADMIN', 'MECHANIZATION_DISPATCHER', ALL_FACT_DISPATCHER}
 FUEL_WAREHOUSE = 'FUEL_WAREHOUSE'
 TRANSPORT_DISPATCHER='TRANSPORT_DISPATCHER'
+ESTIMATOR='ESTIMATOR'
+ESTIMATOR_HEAD='ESTIMATOR_HEAD'
+ESTIMATOR_ROLES={ESTIMATOR,ESTIMATOR_HEAD}
 DISPATCHER_ROLES = {FUEL_WAREHOUSE,'DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER',ALL_FACT_DISPATCHER}
-ROLES = DISPATCHER_ROLES | {TRANSPORT_DISPATCHER,'ADMIN', 'PLANNER', 'MANAGER', 'FOREMAN', 'DISPATCHER', 'OBSERVER', 'ESTIMATOR','COMMANDANT'} | (GLOBAL_APPROVAL_ROLES - {'RMM_SERVICE'})
+ROLES = DISPATCHER_ROLES | {TRANSPORT_DISPATCHER,'ADMIN', 'PLANNER', 'MANAGER', 'FOREMAN', 'DISPATCHER', 'OBSERVER','COMMANDANT'} | ESTIMATOR_ROLES | (GLOBAL_APPROVAL_ROLES - {'RMM_SERVICE'})
 MOVEMENT_APPROVAL_ROLES={'SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'}
 ROLES |= MOVEMENT_APPROVAL_ROLES
 PEREVAKHTA_SPECIALIST='PEREVAKHTA_SPECIALIST'
-READ_ROLES = {'ADMIN', 'PLANNER', 'MANAGER', 'SITE_CHIEF', 'OBSERVER', 'ESTIMATOR'} | GLOBAL_APPROVAL_ROLES
+READ_ROLES = {'ADMIN', 'PLANNER', 'MANAGER', 'SITE_CHIEF', 'OBSERVER'} | ESTIMATOR_ROLES | GLOBAL_APPROVAL_ROLES
 PLAN_ROLES = {'ADMIN', 'PLANNER'}
 PERSONNEL_CATALOG_MANAGER = 'PERSONNEL_CATALOG_MANAGER'
 EQUIPMENT_CATALOG_MANAGER = 'EQUIPMENT_CATALOG_MANAGER'
@@ -377,7 +380,7 @@ def check_route(user, match, method):
         # This endpoint also receives department approval decisions.  The
         # view/service performs the object, assignee and action checks; the
         # route guard must not reject an appointed approver beforehand.
-        require_roles(user,PLAN_ROLES | GLOBAL_APPROVAL_ROLES | {'ESTIMATOR'});return
+        require_roles(user,PLAN_ROLES | GLOBAL_APPROVAL_ROLES | ESTIMATOR_ROLES);return
     if namespace == 'planning' and name=='smg_cancel_approval':
         require_roles(user,{'ADMIN','CEO'});return
     if namespace == 'planning' and name=='smg_compare':
@@ -503,7 +506,7 @@ def check_route(user, match, method):
             require_roles(user,READ_ROLES if method in {'GET','HEAD'} else {'ADMIN','PLANNER','MANAGER','SITE_CHIEF'})
             return
         if name.startswith('estimate_review_'):
-            require_roles(user, {'ADMIN','PLANNER','ESTIMATOR'})
+            require_roles(user, {'ADMIN','PLANNER'} | ESTIMATOR_ROLES)
             return
         if name == 'daily_schedule_edit':
             require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES | {'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE})

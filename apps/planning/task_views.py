@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.views import View
 from django.db import transaction
 from django.utils import timezone
-from core.permissions import role_code,role_codes,ROLES,ASSIGNABLE_ROLES,require_roles,scope_queryset,DISPATCHER_ROLES
+from core.permissions import role_code,role_codes,ROLES,ASSIGNABLE_ROLES,require_roles,scope_queryset,DISPATCHER_ROLES,ESTIMATOR,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from apps.accounts.models import User
 from apps.projects.models import ConstructionObject
 from .models import WorkTask,EstimateReviewTask
@@ -102,9 +102,10 @@ class TaskCreate(View):
         require_roles(request.user,ROLES-{'OBSERVER'})
         estimate=None;work_id=None
         if request.GET.get('estimate'):
-            require_roles(request.user,{'ESTIMATOR','ADMIN'})
+            require_roles(request.user,{'ADMIN'} | ESTIMATOR_ROLES)
             query=EstimateReviewTask.objects.select_related('version','schedule').defer('version__snapshot').filter(company=request.user.company,status='OPEN')
-            if role_code(request.user)!='ADMIN':query=query.filter(assigned_to=request.user)
+            codes=role_codes(request.user)
+            if codes.isdisjoint({'ADMIN',ESTIMATOR_HEAD}):query=query.filter(assigned_to=request.user)
             estimate=get_object_or_404(query,pk=request.GET['estimate'])
             from .estimate_review import work_ids,target
             if request.GET.get('work'):

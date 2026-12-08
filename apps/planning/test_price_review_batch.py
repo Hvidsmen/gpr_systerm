@@ -59,6 +59,15 @@ class PriceReviewBatchTests(TestCase):
         result=self.client.post(self.url,{'action':'approve'},HTTP_X_REQUESTED_WITH='XMLHttpRequest').json()
         self.assertEqual(result['review']['task_status'],'APPROVED');self.assertFalse(result['review']['can_review'])
 
+    def test_estimator_head_can_save_prices_in_assigned_estimators_review(self):
+        self.client.force_login(self.estimator_head)
+        payload=self.data([{'work_id':self.simple.pk,'price':'18.75'}])
+        payload['snapshot']=service.price_edit_token(self.estimator_head,self.task)
+        response=self.client.post(self.url,payload,HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertTrue(response.json()['ok'])
+        self.assertEqual(WorkPrice.objects.filter(work=self.simple,effective_from=self.day).latest('pk').price,Decimal('18.75'))
+
     def test_open_review_can_refresh_a_price_changed_in_another_tab(self):
         from apps.works.prices import change_price
         change_price(self.planner,self.simple.pk,Decimal('3269.35'),self.day,'Цена изменена в справочнике')

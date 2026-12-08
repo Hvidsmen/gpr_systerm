@@ -2,7 +2,7 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
-from core.permissions import approval_role, require_global_action
+from core.permissions import approval_role, require_global_action, role_code
 from .approval_context import authorized_transition
 from .models import GlobalPlanVersion, GlobalPlanReview, GlobalPlanDecision
 from core.plan_approval import DEPARTMENTS as SECTIONS, REQUIRED_SECTIONS, DEPARTMENT_ROLES, ROLE_SECTIONS
@@ -74,10 +74,12 @@ def transition(version, user, action, comment=''):
         review = GlobalPlanReview.objects.create(company=version.company, version=version,
             number=version.approval_round, snapshot=version.snapshot, submitted_by=user, input_fingerprint=submitted_fingerprint)
         if estimator_review:
+            approved_event=estimator_review.events.filter(action='APPROVED').select_related('actor').order_by('-pk').first()
+            estimator_actor=approved_event.actor if approved_event else estimator_review.assigned_to
             GlobalPlanDecision.objects.create(company=version.company, review=review, section='ESTIMATE',
-                action='APPROVE', actor=estimator_review.assigned_to,
-                actor_name=estimator_review.assigned_to.get_full_name() or estimator_review.assigned_to.username,
-                actor_role='ESTIMATOR', comment=estimator_review.comment or 'Цены, названия и состав работ проверены.')
+                action='APPROVE', actor=estimator_actor,
+                actor_name=estimator_actor.get_full_name() or estimator_actor.username,
+                actor_role=role_code(estimator_actor), comment=estimator_review.comment or 'Цены, названия и состав работ проверены.')
         version.status = 'SUBMITTED'
         version.approved_by = None
         version.approved_at = None

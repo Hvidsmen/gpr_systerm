@@ -1,4 +1,4 @@
-from core.permissions import role_code, role_codes, DISPATCHER_ROLES,RECRUITMENT_ROLES,RMM_SERVICE
+from core.permissions import role_code, role_codes, DISPATCHER_ROLES,RECRUITMENT_ROLES,RMM_SERVICE,ESTIMATOR_ROLES,ESTIMATOR_HEAD
 
 
 def staging_portal(request):
@@ -31,9 +31,9 @@ def planning_tasks(request):
         from apps.planning.task_services import generate_daily,visible,filter_scope
         generate_daily(user)
         result.update(task_inbox_access=True,task_inbox_count=filter_scope(visible(user),user,'all' if role_code(user) in {'ADMIN','CEO'} else 'incoming').filter(status__in=['OPEN','IN_REVIEW']).count())
-    if not codes.isdisjoint({'ADMIN','PLANNER','ESTIMATOR','CEO'}):
+    if not codes.isdisjoint({'ADMIN','PLANNER','CEO'} | ESTIMATOR_ROLES):
         from apps.planning.models import EstimateReviewTask
         reviews=EstimateReviewTask.objects.filter(company_id=user.company_id,status='OPEN')
-        if codes == {'ESTIMATOR'}:reviews=reviews.filter(assigned_to=user)
+        if ESTIMATOR_HEAD not in codes and codes.isdisjoint({'ADMIN','PLANNER','CEO'}):reviews=reviews.filter(assigned_to=user)
         result.update(estimate_review_access=True,estimate_reviews_due=reviews.count())
     return result

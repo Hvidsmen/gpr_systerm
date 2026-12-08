@@ -6,7 +6,7 @@ from copy import deepcopy
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
-from core.permissions import PLAN_ROLES, require_roles, role_code
+from core.permissions import PLAN_ROLES, require_roles, role_code,role_codes,ESTIMATOR_ROLES
 
 
 def can_backdate_price(user):
@@ -59,7 +59,8 @@ def freeze_prices(snapshot, company, *, in_place=False):
 def change_price(user, work_id, price, effective_from, reason="", corrects=None, review_task=None):
     from .models import ProjectWork, WorkPrice
 
-    if role_code(user) == 'ESTIMATOR':
+    codes=role_codes(user)
+    if 'ADMIN' not in codes and not codes.isdisjoint(ESTIMATOR_ROLES):
         if review_task is None:
             from django.core.exceptions import PermissionDenied
             raise PermissionDenied('Изменение цены доступно только в назначенном задании.')

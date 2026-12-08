@@ -1,6 +1,6 @@
 """SMG presentation using the same workflow vocabulary as the GPR editor."""
 from types import SimpleNamespace
-from core.permissions import role_code,PLAN_ROLES
+from core.permissions import role_code,role_codes,PLAN_ROLES,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from . import preparation
 from .gpr_ui import path_context
 from .models import DailySchedule
@@ -32,7 +32,7 @@ def editor_context(user,schedule,approval):
     elif role=='TECH_HEAD':instruction='Скорректируйте технику, ГСМ и должности назначенных групп. Остальные строки доступны для просмотра.'
     elif role=='SBO_HEAD':instruction='Скорректируйте должности назначенных групп. Остальные строки доступны для просмотра.'
     elif role=='RMM_SERVICE':instruction='Скорректируйте должности назначенных групп и подтвердите готовность своего раздела.'
-    elif role=='ESTIMATOR':instruction='Проверьте состав работ и цены в задании сметчика. Ресурсная часть формируется параллельно.'
+    elif role in ESTIMATOR_ROLES:instruction='Проверьте состав работ и цены в задании сметчика. Ресурсная часть формируется параллельно.'
     else:instruction='Просмотрите дневной план, связи и текущий этап согласования.'
     path['gpr_instruction']=('СМГ возвращён. Исправьте замечания в истории согласования. ' if returned else '')+instruction
     months={}
@@ -46,4 +46,6 @@ def editor_context(user,schedule,approval):
         'smg_resource_ready':resources,'smg_can_confirm':draft and bool(manager and record) and services['profile_services_current'],'smg_can_handoff':draft and role in PLAN_ROLES,
         'smg_can_launch_approval':draft and preparation.submission_actor_allowed(user,schedule,record) and bool(record) and resources,
         'smg_handoff_form':HandoffForm(company=user.company,initial={'manager':record.manager_id if record else None,'estimator':latest.assigned_to_id if latest else None}) if draft and role in PLAN_ROLES else None,
-        'smg_latest_review':latest if role in {'ADMIN','PLANNER','ESTIMATOR'} else None,'smg_month_choices':list(months.values())}
+        'smg_latest_review':latest if not role_codes(user).isdisjoint({'ADMIN','PLANNER'}|ESTIMATOR_ROLES) else None,
+        'smg_can_open_estimate_review':bool(latest and (ESTIMATOR_HEAD in role_codes(user) or latest.assigned_to_id==user.pk)),
+        'smg_month_choices':list(months.values())}
