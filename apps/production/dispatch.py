@@ -378,9 +378,10 @@ class DispatcherDayView(CompanyRequiredMixin,View):
         context['production_reset_epoch']=reset_epoch(obj,day)
         status,_=FactSectionDay.objects.get_or_create(company=obj.company,construction_object=obj,date=day,section=section)
         work_plan,resource_plan=plans(obj,day)
-        from .production_entry import ProductionPersonForm, candidate_keys, previous_people, work_catalogue, inherit_parent_works, GENERAL_PATH
+        from .production_entry import ProductionPersonForm, candidate_keys, previous_people, work_catalogue, inherit_parent_works, planned_revision_aliases, GENERAL_PATH
         if section=='works':inherit_parent_works(obj,request.user)
         catalogue=work_catalogue(obj)
+        revision_aliases=planned_revision_aliases(catalogue,work_plan)
         own_entry=section=='works' and role_code(request.user)=='DISPATCHER'
         activity_keys=candidate_keys(obj,day,work_plan,catalogue,request.POST if bound else None,user=request.user if own_entry else None,
             include_legacy=role_code(request.user)=='PERSONNEL_DISPATCHER')
@@ -440,7 +441,7 @@ class DispatcherDayView(CompanyRequiredMixin,View):
             if prefix=='works':
                 existing=set(DailyFact.objects.filter(company=obj.company,project_work__section__construction_object=obj,date=day).values_list('project_work_id','work_item_id'))
                 available=set(ProjectWork.objects.filter(company=obj.company,section__construction_object=obj,merged_source__isnull=True).values_list('pk',flat=True))
-                initial=[{'project_work':row['work'],'work_item':row['item'],'actual_quantity':None} for row in catalogue if (row['work'],row['item']) in activity_keys and (row['work'],row['item']) not in existing and row['work'] in available]
+                initial=[{'project_work':row['work'],'work_item':row['item'],'actual_quantity':None} for row in catalogue if (row['work'],row['item']) in activity_keys and (row['work'],row['item']) not in existing and (row['work'],row['item']) not in revision_aliases and row['work'] in available]
                 source=request.POST if bound else request.GET
                 work_query=' '.join(source.get('work_q','').split())[:200]
                 work_filter=source.get('work_filter','all')

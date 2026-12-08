@@ -48,6 +48,12 @@ def prepare_rows(formset, obj, day, work_plan, catalogue):
         .values('project_work_id', 'work_item_id').annotate(quantity=Sum('actual_quantity'))}
 
     accumulated_plan=plan_before(obj,day)
+    from .production_entry import planned_revision_aliases
+    revision_aliases=planned_revision_aliases(catalogue,work_plan)
+    display_previous=previous.copy();display_plan=accumulated_plan.copy()
+    for source,target in revision_aliases.items():
+        display_previous[target]=display_previous.get(target,Decimal(0))+previous.get(source,Decimal(0))
+        if source in accumulated_plan:display_plan[target]=display_plan.get(target,Decimal(0))+accumulated_plan[source]
 
     def display(key, row=None):
         work = works.get(key[0]); item = items.get(key[1]) if key[1] else None
@@ -60,11 +66,11 @@ def prepare_rows(formset, obj, day, work_plan, catalogue):
         if work.complex_object_id: path.append(work.complex_object.name)
         # For a composite row the item itself is the summary work.  The parent
         # ProjectWork is an internal catalogue container, not a visible level.
-        planned_before=accumulated_plan.get(key)
-        actual_before=previous.get(key,Decimal(0))
+        planned_before=display_plan.get(key)
+        actual_before=display_previous.get(key,Decimal(0))
         deviation=((actual_before/planned_before-1)*100).quantize(Decimal('.01')) if planned_before is not None and planned_before>0 else None
         return {'plan_before':None if operational_name else planned_before,'deviation':None if operational_name else deviation,'title': title, 'path': ' → '.join(path), 'unit': operational_unit or (item.unit if item else work.unit),
-            'has_plan': False if operational_name else key in work_plan, 'plan': None if operational_name else work_plan.get(key), 'previous': Decimal(0) if operational_name else previous.get(key, Decimal(0)), 'operational':bool(operational_name)}
+            'has_plan': False if operational_name else key in work_plan, 'plan': None if operational_name else work_plan.get(key), 'previous': Decimal(0) if operational_name else actual_before, 'operational':bool(operational_name)}
 
     catalogue_by_key={(choice['work'],choice['item']):choice for choice in catalogue}
     for choice in catalogue:

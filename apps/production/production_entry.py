@@ -113,6 +113,25 @@ def work_catalogue(obj):
     return choices
 
 
+def planned_revision_aliases(catalogue, work_plan):
+    """Map obsolete catalogue revisions to the sole matching row planned today."""
+    def normalized(value):return ' '.join(str(value or '').split()).casefold()
+    def signature(choice):
+        return (choice.get('section_id'),choice.get('complex_id') or 0,choice.get('kind'),
+            normalized(choice.get('title')),normalized(choice.get('unit')))
+    groups={}
+    for choice in catalogue:groups.setdefault(signature(choice),[]).append(choice)
+    aliases={}
+    for choices in groups.values():
+        planned=[(choice['work'],choice['item']) for choice in choices if (choice['work'],choice['item']) in work_plan]
+        if len(planned)!=1:continue
+        target=planned[0]
+        for choice in choices:
+            key=(choice['work'],choice['item'])
+            if key!=target and choice.get('legacy'):aliases[key]=target
+    return aliases
+
+
 def candidate_keys(obj, day, work_plan, catalogue, data=None, user=None, include_legacy=False):
     keys = set(work_plan)
     if include_legacy:keys.update((row['work'],row['item']) for row in catalogue if row.get('legacy'))

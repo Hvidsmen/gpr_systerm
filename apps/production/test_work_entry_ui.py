@@ -103,6 +103,28 @@ class WorkEntryPresentationTests(TestCase):
         self.assertEqual(row['actual_quantity'].value(),'10')
         self.assertNotContains(response,'value="1E+1"')
 
+    def test_planned_current_revision_replaces_duplicate_legacy_candidate(self):
+        legacy=ProjectWork.objects.create(company=self.company,section=self.work.section,complex_object=self.complex_object,
+            name=self.package.name,kind='COMPOSITE',unit='компл',is_legacy_structure=True)
+        old_item=ProjectWorkItem.objects.create(company=self.company,project_work=legacy,name=self.camera.name,
+            unit=self.camera.unit,quantity_per_unit=1,is_legacy_structure=True)
+        previous=self.day-timedelta(days=1)
+        DailyScheduleEntry.objects.create(schedule=self.schedule,key=f'work:{legacy.pk}',kind='work',label=legacy.name,
+            metadata={'id':legacy.pk,'kind':'COMPOSITE'},rows=[{'date':str(previous),'item_id':old_item.pk,'quantity':'40'}])
+        DailyFact.objects.create(company=self.company,date=previous,project_work=legacy,work_item=old_item,actual_quantity=9)
+
+        from .dispatch import plans
+        from .production_entry import planned_revision_aliases,work_catalogue
+        work_plan,_=plans(self.obj,self.day);catalogue=work_catalogue(self.obj)
+        self.assertEqual(planned_revision_aliases(catalogue,work_plan),{(legacy.pk,old_item.pk):(self.package.pk,self.camera.pk)})
+        response=self.page();self.assertEqual(response.status_code,200)
+        group=next(group for group in response.context['groups'][0]['work_groups'] if group['label']==self.camera.name)
+        rows=group['objects'][0]['rows']
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0].work_choice['token'],f'item:{self.package.pk}:{self.camera.pk}')
+        self.assertEqual(rows[0].work_display['previous'],9)
+        self.assertEqual(rows[0].work_display['plan_before'],40)
+
     def test_dispatcher_creates_item_only_in_enabled_other_object(self):
         self.complex_object.allow_dispatcher_work_items=True
         self.complex_object.save(update_fields=['allow_dispatcher_work_items'])
