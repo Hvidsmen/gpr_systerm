@@ -1,23 +1,36 @@
 .movement-table-frame { position: relative; }
 .movement-table-top-scroll {
-    height: 15px;
-    margin-bottom: .35rem;
+    height: 0;
+    margin-bottom: 0;
     overflow-x: auto;
     overflow-y: hidden;
 }
+.movement-table-top-scroll.is-scrollable {
+    height: 15px;
+    margin-bottom: .35rem;
+}
 .movement-table-top-scroll > div { height: 1px; }
 .movement-table-scroll { max-height: 68vh; }
-.movement-review-table { min-width: 1500px; table-layout: fixed; }
+.movement-review-table {
+    width: 100%;
+    min-width: 64rem;
+    table-layout: fixed;
+}
+.movement-review-table th,
+.movement-review-table td {
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
 .movement-review-table thead th {
     position: sticky;
     top: 0;
     z-index: 3;
-    min-width: 7rem;
     background: #eaf3f8;
     vertical-align: middle;
 }
-.movement-review-table th:nth-child(1) { min-width: 3.5rem; width: 3.5rem; }
-.movement-review-table th:last-child { min-width: 12rem; }
+.movement-review-table th:nth-child(1) { width: 2.5rem; }
+.movement-review-table th:last-child { width: 8.5rem; }
+.movement-review-table td:last-child .d-flex { flex-wrap: wrap; }
 .movement-column-resizer {
     position: absolute;
     top: 0;
