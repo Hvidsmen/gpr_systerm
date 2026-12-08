@@ -348,7 +348,7 @@ class ApprovalAssignmentTests(TestCase):
 
     @override_settings(STAGING_MODE=False,EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
         PORTAL_PUBLIC_URL='http://main.portal.example.org/')
-    def test_plan_notice_goes_only_to_administrators_and_links_to_plan_without_actions(self):
+    def test_plan_notice_goes_to_approver_and_links_to_plan_without_actions(self):
         CompanyMailSettings.objects.create(company=self.company,host='smtp.example.org',port=25,security='NONE',
             from_email='portal@example.org',portal_url='http://portal.example.org/')
         version=GlobalPlanVersion.objects.create(company=self.company,construction_object=self.parent,
@@ -360,11 +360,12 @@ class ApprovalAssignmentTests(TestCase):
         notice=ApprovalNotice.objects.create(company=self.company,process='GPR',stage_code='HR',task_id=task.pk,
             intended_user=self.first,intended_email=self.first.email)
         send_notice(notice.pk);notice.refresh_from_db()
-        self.assertEqual(notice.status,'SENT');self.assertEqual(notice.delivered_to,[self.admin.email])
-        self.assertEqual(mail.outbox[0].to,[self.admin.email]);self.assertNotIn(self.first.email,mail.outbox[0].to)
+        self.assertEqual(notice.status,'SENT');self.assertEqual(notice.delivered_to,[self.first.email])
+        self.assertEqual(mail.outbox[0].to,[self.first.email]);self.assertNotIn(self.admin.email,mail.outbox[0].to)
         html=mail.outbox[0].alternatives[0].content
         self.assertNotIn('<form',html);self.assertNotIn('<textarea',html);self.assertNotIn('<button',html)
-        self.assertIn('Открыть план',html);self.assertIn('Назначенный согласующий',html)
+        self.assertIn('Открыть план',html);self.assertIn('Согласующий',html)
+        self.assertNotIn('Временная отправка администраторам',html)
         self.assertIn('http://main.portal.example.org'+reverse('planning:global_detail',args=[version.pk]),html)
         self.assertNotIn('http://portal.example.org/',html)
         for content in [html,mail.outbox[0].body]:
@@ -386,7 +387,7 @@ class ApprovalAssignmentTests(TestCase):
             intended_user=self.first,intended_email=self.first.email)
         send_notice(notice.pk);notice.refresh_from_db()
         self.assertEqual(notice.status,'SENT')
-        self.assertEqual({message.to[0] for message in mail.outbox},{self.admin.email,self.second.email})
+        self.assertEqual({message.to[0] for message in mail.outbox},{self.first.email,self.second.email})
         observer_message=next(message for message in mail.outbox if message.to==[self.second.email])
         observer_html=observer_message.alternatives[0].content
         self.assertIn('Информационное письмо общему наблюдателю',observer_html)

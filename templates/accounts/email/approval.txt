@@ -1,4 +1,6 @@
-{% if admin_delivery %}{% if test_mode %}ТЕСТОВОЕ ПИСЬМО. {% endif %}Временная отправка администраторам. Назначенный согласующий: {{ notice.intended_user.full_name }}.
+{% if test_mode %}ТЕСТОВОЕ ПИСЬМО.
+
+{% endif %}{% if admin_delivery %}Временная отправка администраторам. Назначенный согласующий: {{ notice.intended_user.full_name }}.
 
 {% endif %}{% if plan_link_only %}ТРЕБУЕТСЯ РЕШЕНИЕ ПО ПЛАНУ: {{ task.title }}
 

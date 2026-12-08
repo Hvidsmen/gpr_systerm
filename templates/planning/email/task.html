@@ -1,5 +1,5 @@
 <!doctype html><html lang="ru"><body style="font-family:Arial,sans-serif;color:#17324d;line-height:1.45">
-<p style="padding:12px;background:#fff3cd;border:1px solid #ffe69c"><strong>{% if test_mode %}ТЕСТОВОЕ ПИСЬМО. {% endif %}Временная отправка администраторам.</strong> Задание остаётся назначенным указанному исполнителю.</p>
+{% if test_mode %}<p style="padding:12px;background:#fff3cd;border:1px solid #ffe69c"><strong>ТЕСТОВОЕ ПИСЬМО.</strong></p>{% endif %}
 <h1 style="font-size:22px;margin-bottom:12px">{{ task.title }}</h1>
 <p><a href="{{ portal_url }}" style="display:inline-block;padding:12px 20px;background:#087f9b;color:white;text-decoration:none;border-radius:6px;font-weight:bold">Открыть задание в портале</a></p>
 <table cellpadding="7" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:960px">

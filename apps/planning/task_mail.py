@@ -10,7 +10,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts import email_templates,invitation_mail
-from apps.accounts.approval_mail import admin_delivery_users
 from apps.accounts import email_log
 from apps.accounts.invitations import safe_mail_error
 from .models import TaskEmailNotice
@@ -123,6 +122,19 @@ def context(notice,task,recipient):
     }
 
 
+def delivery_users(notice,task):
+    """Deliver a planning task to its person, or to every active holder of its role."""
+    from apps.accounts.models import User
+    if task.assigned_to_id:
+        user=notice.intended_user
+        return [user] if user and user.company_id==notice.company_id and user.is_active and not user.archived_at and user.email else []
+    if not task.target_role:return []
+    from core.permissions import role_codes
+    users=User.objects.filter(company=notice.company,is_active=True,archived_at__isnull=True).exclude(email='').select_related(
+        'role','access_group__role').prefetch_related('access_groups__role').order_by('pk')
+    return [user for user in users if task.target_role in role_codes(user)]
+
+
 def send_notice(pk):
     try:
         notice=TaskEmailNotice.objects.select_related('company','task__assigned_to__role',
@@ -132,10 +144,11 @@ def send_notice(pk):
         if task.status!='OPEN':
             TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(
                 status='FAILED',error='Задание уже не активно.');return
-        recipients=admin_delivery_users(notice.company)
+        recipients=delivery_users(notice,task)
         if not recipients:
             TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(
-                status='FAILED',error='У активных администраторов компании не указан email.');return
+                status='FAILED',error='У назначенного исполнителя не указан email или его учётная запись неактивна.'
+                if task.assigned_to_id else f'Для роли «{task.role_label}» не найдены активные пользователи с email.');return
         cfg,error=invitation_mail.ready(notice.company)
         if error:
             TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(status='FAILED',error=error);return

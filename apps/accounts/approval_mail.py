@@ -19,15 +19,19 @@ TOKEN_MAX_AGE=7*24*60*60
 
 
 def admin_delivery_users(company):
-    # Temporary rollout rule: workflow mail is delivered to company
-    # administrators. Intended executors and approvers remain unchanged and
-    # are shown in their messages.
+    # Movement approval mail remains on the temporary administrator route.
+    # GPR/SMG mail is delivered directly by delivery_users().
     return list(User.objects.filter(company=company,is_active=True,archived_at__isnull=True).filter(
         Q(role__code='ADMIN')|Q(is_superuser=True)).exclude(email='').order_by('pk'))
 
 
 def delivery_users(notice):
-    return admin_delivery_users(notice.company)
+    if notice.process not in {'GPR','SMG'}:
+        return admin_delivery_users(notice.company)
+    user=notice.intended_user
+    if not user or user.company_id!=notice.company_id or not user.is_active or user.archived_at or not user.email:
+        return []
+    return [user]
 
 
 def observer_users(notice,action_recipients):
@@ -152,7 +156,7 @@ def context(notice,task,recipient,cfg):
         'action_url':action,
         'approve_url':action+'?decision=approve','reject_url':action+'?decision=reject',
         'portal_url':portal,'plan_url':plan,'plan_link_only':plan_link_only,'portal_review_only':portal_review_only,
-        'test_mode':getattr(settings,'STAGING_MODE',False),'admin_delivery':True}
+        'test_mode':getattr(settings,'STAGING_MODE',False),'admin_delivery':notice.process not in {'GPR','SMG'}}
 
 
 def send_notice(pk):
@@ -168,7 +172,8 @@ def send_notice(pk):
         recipients=delivery_users(notice)
         if not recipients:
             ApprovalNotice.objects.filter(pk=pk,status='PENDING').update(
-                status='FAILED',error='У активных администраторов компании не указан email.');return
+                status='FAILED',error='У назначенного согласующего не указан email или его учётная запись неактивна.'
+                if notice.process in {'GPR','SMG'} else 'У активных администраторов компании не указан email.');return
         cfg,error=invitation_mail.ready(notice.company)
         if error:
             ApprovalNotice.objects.filter(pk=pk,status='PENDING').update(status='FAILED',error=error);return
