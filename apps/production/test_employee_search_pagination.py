@@ -2,6 +2,7 @@ from uuid import uuid4
 from django.test import TestCase
 from django.urls import reverse
 
+from apps.accounts.models import Role, User
 from apps.resources.models import Employee
 from apps.works.models import ProjectWork
 from apps.planning.models import DailyScheduleEntry
@@ -153,6 +154,17 @@ class ProductionEmployeeSearchPaginationTests(TestCase):
         result=response.json()
         self.assertEqual(result['employees'],205)
         self.assertGreater(result['missing'],100)
+
+    def test_day_summary_is_available_to_planner_and_observer(self):
+        for code in ['PLANNER', 'OBSERVER']:
+            user=User.objects.create_user(username=f'day-summary-{code.lower()}',company=self.company,role=Role.objects.get(code=code))
+            user.assigned_objects.add(self.obj)
+            self.client.force_login(user)
+            response=self.client.get(reverse('production:production_day_summary'),{
+                'construction_object':self.obj.pk,'date':self.day,
+            })
+            self.assertEqual(response.status_code,200,(code,response.content))
+            self.assertEqual(response.json()['employees'],205)
 
     def test_new_saved_rows_can_be_focused_on_their_server_page(self):
         person=EmployeeActivity.objects.order_by('pk').last()
