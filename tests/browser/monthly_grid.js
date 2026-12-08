@@ -39,7 +39,10 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   const resourceDialog=page.locator('[data-plan-add-dialog]');
   await page.locator('[data-plan-add-resource=equipment]').click();await resourceDialog.waitFor({state:'visible'});
   assert(await resourceDialog.isVisible(),'Equipment dialog must reopen after saving equipment values');
-  await resourceDialog.getByRole('button',{name:'Отмена',exact:true}).click();
+  const equipmentName=(await resourceDialog.locator(`[name=equipment] option[value="${c.equipment}"]`).textContent()).trim();
+  await resourceDialog.locator('[data-add-field=equipment] .search-select-button').click();
+  await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),resourceDialog.locator('.search-select-popup:not([hidden])').getByRole('option',{name:equipmentName,exact:true}).click()]);
+  assert.equal(await page.locator('[data-plan-add-dialog]').isVisible(),false,'One equipment choice must submit the add form');
   await root.locator('[data-grid-section-heading=equipment]>summary').click();
   const busyRoute=async route=>route.request().method()==='POST'?route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'База занята другим сохранением. Введённые значения остались в форме.',retryable:true})}):route.continue();
   await page.route('**/planning/workspace-versions/*/months/',busyRoute);

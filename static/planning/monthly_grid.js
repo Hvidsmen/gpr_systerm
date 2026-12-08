@@ -125,6 +125,11 @@
  const resource=root.querySelector('[data-plan-add-dialog]');
  function resourceKind(value){const kind=resource.querySelector('[name=kind]');kind.value=value;const fields={labor:['brigade','rate'],equipment:['equipment','shifts_per_day','add_crew','rate'],fuel:['fuel','rate']}[value]||[];resource.querySelectorAll('[data-add-field]').forEach(field=>field.hidden=!fields.includes(field.dataset.addField));resource.querySelector('#plan-add-title').textContent='Добавить '+{labor:'должность',equipment:'технику',fuel:'ГСМ'}[value];}
  root.querySelectorAll('[data-plan-add-resource]').forEach(button=>button.addEventListener('click',async()=>{if(await flush()){resourceKind(button.dataset.planAddResource);if(!resource.open)resource.showModal();}}));
+ const resourceForm=resource?.querySelector('form'),resourceSubmit=resourceForm?.querySelector('[data-plan-add-submit]');
+ resourceForm?.querySelectorAll('[name=brigade],[name=equipment]').forEach(select=>select.addEventListener('change',()=>{
+  if(!select.value||select.closest('[data-add-field]')?.hidden)return;
+  requestAnimationFrame(()=>{if(select.value)resourceForm.requestSubmit(resourceSubmit);});
+ }));
  root.querySelectorAll('[data-plan-close-dialog]').forEach(button=>button.addEventListener('click',()=>button.closest('dialog').close()));
  root.querySelector('[data-plan-excel-help]').addEventListener('click',()=>root.querySelector('[data-plan-excel-dialog]').showModal());
  if(resource?.querySelector('.errorlist')){resourceKind(resource.querySelector('[name=kind]').value||'labor');if(!resource.open)resource.showModal();}
