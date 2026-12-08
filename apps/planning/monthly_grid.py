@@ -49,6 +49,8 @@ def matrix(user,version):
     from apps.resources.group_order import order_key
     labor_group_order=order_key(version.company)
     equipment_group_order=order_key(version.company,'equipment')
+    from .resource_catalogue_links import catalogue_links
+    catalogue=catalogue_links(version.company)
     from .resource_group_totals import equipment_group
     months=editable_months(version);can_work,can_resource=permissions(user,version)
     from .formation_access import can_edit_resource
@@ -82,6 +84,8 @@ def matrix(user,version):
         if not iswork:
             entry['can_delete']=can_edit_resource(user,version,source.kind,source.brigade,'delete')
             entry['crew_linked']=source.kind=='labor' and source.brigade_id in crew_brigades
+            resource_id=source.brigade_id if kind=='labor' else source.equipment_type_id if kind=='equipment' else None
+            entry.update(catalogue(kind,resource_id))
         if iswork:
             from types import SimpleNamespace
             from .plan_workbench import locate_work
@@ -135,13 +139,15 @@ def matrix(user,version):
             group=next((g for g in section['groups'] if g['label']==label_group),None)
             if not group:group={'label':label_group,'entries':[]};section['groups'].append(group)
             resource_level=kind in {'labor','equipment'}
-            group['entries'].append({'label':label,'assignment':True,'measures':[{
+            assignment_entry={'label':label,'assignment':True,'measures':[{
                 'field':'liters' if kind=='fuel' else 'count',
                 'caption':'Расход · л' if kind=='fuel' else 'Среднее количество',
                 'cells':values,
                 'total':rounded_period_average([value['value'] for value in values],len(values)) if resource_level else sum((value['value'] for value in values),ZERO),
                 'total_mode':'average' if resource_level else 'sum',
-            }]})
+            }]}
+            resource_id=first.get('brigade_id') if kind=='labor' else first.get('equipment_type_id') if kind=='equipment' else None
+            assignment_entry.update(catalogue(kind,resource_id));group['entries'].append(assignment_entry)
     from types import SimpleNamespace
     from .plan_workbench import attach_work_hierarchy
     for section in sections:

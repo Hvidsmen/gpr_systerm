@@ -46,6 +46,12 @@ class MonthlyGridTests(TestCase):
         self.assertNotContains(legacy,'Вернуться к плану за весь период')
         self.assertNotContains(legacy,'data-workbench-month-picker')
 
+    def test_people_and_equipment_open_the_catalogue_in_a_new_tab(self):
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=1)
+        page=self.client.get(self.url);self.assertEqual(page.status_code,200)
+        for route,pk in [('brigade_update',self.brigade.pk),('equipment_type_update',self.equipment.pk)]:
+            self.assertContains(page,'href="'+reverse('resources:'+route,args=[pk])+'" target="_blank" rel="noopener noreferrer" data-resource-catalogue')
+
     def test_remove_resource_deletes_the_same_row_from_every_month(self):
         ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=FEB,kind='labor',brigade=self.brigade,count=3)
         response=self.client.post(self.url,{'action':'remove_resource','source':self.people.pk,'key':monthly_grid.identity(self.people)})
