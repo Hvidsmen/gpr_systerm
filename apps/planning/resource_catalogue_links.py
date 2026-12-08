@@ -5,13 +5,27 @@ from django.urls import reverse
 from apps.resources.models import Brigade, EquipmentType
 
 
-def catalogue_links(company):
+def catalogue_links(company, resources=()):
+    prefetched={}
+    resource_rows=list(resources)
+    for kind,model,field in (
+        ('labor',Brigade,'brigade_id'),
+        ('equipment',EquipmentType,'equipment_type_id'),
+    ):
+        ids={getattr(resource,field,None) for resource in resource_rows}
+        ids.discard(None)
+        if ids:
+            rows=model.objects.filter(company=company,pk__in=ids).select_related('merge_source__target','catalogue_review')
+            prefetched.update({(kind,row.pk):row for row in rows})
+
     @lru_cache(maxsize=None)
     def resolve(kind, resource_id):
         if kind not in {'labor','equipment'} or not resource_id:
             return {}
         model, stem = (Brigade,'brigade') if kind=='labor' else (EquipmentType,'equipment_type')
-        row=model.objects.filter(company=company,pk=resource_id).select_related('merge_source__target','catalogue_review').first()
+        row=prefetched.get((kind,resource_id))
+        if row is None:
+            row=model.objects.filter(company=company,pk=resource_id).select_related('merge_source__target','catalogue_review').first()
         if row is None:
             return {}
         alias=getattr(row,'merge_source',None)

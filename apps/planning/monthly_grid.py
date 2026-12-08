@@ -49,12 +49,13 @@ def matrix(user,version):
     from apps.resources.group_order import order_key
     labor_group_order=order_key(version.company)
     equipment_group_order=order_key(version.company,'equipment')
-    from .resource_catalogue_links import catalogue_links
-    catalogue=catalogue_links(version.company)
     from .resource_group_totals import equipment_group
     months=editable_months(version);can_work,can_resource=permissions(user,version)
-    from .formation_access import can_edit_resource
+    from .formation_access import resource_permission_checker
+    resource_allowed=resource_permission_checker(user,version)
     works,resources=allocations(version);buckets={};sections=[]
+    from .resource_catalogue_links import catalogue_links
+    catalogue=catalogue_links(version.company,resources)
     from .table_resource_crew import recipe
     crew_brigades={member['brigade_id'] for row in resources if row.kind=='equipment'
         for member in recipe(version.company,row.equipment_type,row.crew_data)}
@@ -82,7 +83,7 @@ def matrix(user,version):
             fields=[('count','Средняя численность · чел.' if kind=='labor' else 'Среднее количество · ед.',None)] if kind!='fuel' else [('liters','Расход · л',None),('balance','Остаток · л',None)]
         entry={'norms':json.dumps({str(i.pk):str(i.quantity_per_unit) for i in items}) if iswork and work.kind=='COMPOSITE' else '{}','fractional':bool(iswork and work.allow_fractional),'key':key,'source':source.pk,'kind':'work' if iswork else 'resource','label':label,'measures':[]}
         if not iswork:
-            entry['can_delete']=can_edit_resource(user,version,source.kind,source.brigade,'delete')
+            entry['can_delete']=resource_allowed(source.kind,source.brigade,'delete')
             entry['crew_linked']=source.kind=='labor' and source.brigade_id in crew_brigades
             resource_id=source.brigade_id if kind=='labor' else source.equipment_type_id if kind=='equipment' else None
             entry.update(catalogue(kind,resource_id))
@@ -102,7 +103,7 @@ def matrix(user,version):
                 if iswork:
                     allowed=can_work and field!='ready'
                 else:
-                    allowed=can_resource and can_edit_resource(user,version,source.kind,source.brigade) and field!='ready'
+                    allowed=can_resource and resource_allowed(source.kind,source.brigade) and field!='ready'
                 if item and row and row.selected_item_ids and item.pk not in row.selected_item_ids:allowed=False;value=None
                 elif row:value=item_values(row).get(str(item.pk),ZERO) if item else row.quantity if iswork else getattr(row,field)
                 else:value=None

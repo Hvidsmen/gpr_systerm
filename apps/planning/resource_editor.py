@@ -145,6 +145,7 @@ def workflow_state(owner):
 
 
 def context(user,owner,month=None,snapshot=None):
+    record=preparation.record(owner)
     allowed=True
     try:work_resources.editable(user,owner)
     except (PermissionDenied,ValidationError):allowed=False
@@ -155,7 +156,6 @@ def context(user,owner,month=None,snapshot=None):
     if month:
         start=max(start,month);end=min(end,month.replace(day=monthrange(month.year,month.month)[1]))
     targets=work_plan_volumes(owner,planned_targets(owner),snapshot)
-    record=preparation.record(owner)
     latest=owner.estimate_reviews.order_by('-pk').first()
     from core.permissions import role_code
     from .preparation_views import HandoffForm
@@ -167,7 +167,7 @@ def context(user,owner,month=None,snapshot=None):
         'inline_resource_form':InlineAssignmentForm(owner=owner,initial={'start_date':start,'end_date':end,'count':1,'shifts_per_day':1,'hours_per_shift':8,'include_crew':True}),
         'resource_editor_data':{'table_mode':True,'targets':targets,'assignments':[serialize(a) for a in work_resources.owner_rows(owner)],
             'start_date':start.isoformat(),'end_date':end.isoformat(),'can_edit':allowed},
-        'resource_targets':targets,'resource_preparation':record,**preparation.task_context(user,owner)}
+        'resource_targets':targets,'resource_preparation':record,**preparation.task_context(user,owner,record)}
 
 
 @login_required

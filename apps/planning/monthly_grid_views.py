@@ -28,6 +28,8 @@ class WorkspaceMonths(View):
         return self.display(request,version)
 
     def display(self,request,version,add_form=None,add_kind=None,status=200):
+        from .formation_access import prime_resource_permissions
+        prime_resource_permissions(request.user,version)
         data=monthly_grid.matrix(request.user,version)
         from .resource_editor import context
         from .approval_workflow import panel

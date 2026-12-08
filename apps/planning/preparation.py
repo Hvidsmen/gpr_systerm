@@ -528,9 +528,9 @@ def submitted(owner,user):
             state(task,'DONE',user,'ГПР отправлен на согласование.')
 
 
-def task_context(user,owner):
+def task_context(user,owner,preparation=None):
     """Show actual task state after handing a plan over, without recreating tasks."""
-    preparation=record(owner)
+    preparation=preparation or record(owner)
     manager_task=resource_tasks(owner,preparation).order_by('-pk').first() if preparation else None
     latest=owner.estimate_reviews.order_by('-pk').first()
     estimator_task=latest.work_tasks.filter(kind='ESTIMATE').order_by('-pk').first() if latest else None
