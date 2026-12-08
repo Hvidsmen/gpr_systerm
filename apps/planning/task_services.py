@@ -133,7 +133,8 @@ def estimate_task(estimate,*,restart_closed=False):
         if not restart_closed:return task
         task=ensure(estimate.company,f'{key}:retry:{uuid4()}',**defaults)
     if task.assigned_to_id!=estimate.assigned_to_id:
-        task.assigned_to_id=estimate.assigned_to_id;task.save(update_fields=['assigned_to']);event(task,None,'Переназначено')
+        task.assigned_to_id=estimate.assigned_to_id;task.started_at=None
+        task.save(update_fields=['assigned_to','started_at','updated_at']);event(task,None,'Переназначено')
     desired='OPEN' if estimate.status=='OPEN' else 'DONE'
     if obj.status in {'COMPLETED','APPLIED','ARCHIVED'} and estimate.status=='OPEN':desired='SUPERSEDED'
     if desired=='OPEN' and task.status=='DONE':state(task,'OPEN',text='Повторная проверка')

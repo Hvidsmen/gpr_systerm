@@ -183,19 +183,24 @@ def check_valid(obj,task):
 def assign(user,obj,estimator):
     require_roles(user,PLAN_ROLES)
     if obj.company_id!=user.company_id:raise PermissionDenied
-    editable(obj)
     if not estimator.is_active or estimator.company_id!=user.company_id or role_code(estimator)!='ESTIMATOR':raise ValidationError('Выберите действующего сметчика своей компании.')
     if isinstance(obj,DailySchedule):DailySchedule.objects.select_for_update().get(pk=obj.pk)
     else:GlobalPlanVersion.objects.select_for_update().only('pk').get(pk=obj.pk)
     task=obj.estimate_reviews.filter(status='OPEN').order_by('-pk').first()
+    editable(obj,task)
+    previous_estimator_id=task.assigned_to_id if task else None
     if task:
         task.assigned_to=estimator;task.save(update_fields=['assigned_to','updated_at'])
     else:
         task=EstimateReviewTask.objects.create(company=user.company,created_by=user,assigned_to=estimator,**({'schedule':obj} if isinstance(obj,DailySchedule) else {'version':obj}))
-    event(task,user,'ASSIGN',{'estimator':estimator.pk})
+    event(task,user,'REASSIGN' if previous_estimator_id and previous_estimator_id!=estimator.pk else 'ASSIGN',
+        {'previous_estimator':previous_estimator_id,'estimator':estimator.pk})
     from .task_services import estimate_task,sync_version
     list(task.work_tasks.filter(kind='ESTIMATE').select_for_update().order_by('pk'))
-    estimate_task(task,restart_closed=True)
+    work_task=estimate_task(task,restart_closed=True)
+    if previous_estimator_id and previous_estimator_id!=estimator.pk:
+        from .task_mail import queue_task
+        queue_task(work_task,repeat=True)
     if task.version_id:sync_version(obj)
     return task
 

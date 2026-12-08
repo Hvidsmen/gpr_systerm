@@ -46,7 +46,9 @@ class EstimateReviewTests(TestCase):
         with self.assertRaises(ValidationError):GlobalPlanService.transition(self.version,self.approvers['CEO'],'approve')
         self.checked()
         for section,_label,role,action in DEPARTMENTS:
-            if section!='PRODUCTION':self.version=GlobalPlanService.transition(self.version,self.approvers[role],action)
+            if section!='PRODUCTION':
+                actor=self.manager if section=='PROJECT' else self.approvers[role]
+                self.version=GlobalPlanService.transition(self.version,actor,action)
         self.assertTrue(GlobalPlanDecision.objects.filter(review__version=self.version,section='ESTIMATE',action='APPROVE').exists())
         approved=GlobalPlanService.transition(self.version,self.approvers['CEO'],'approve')
         self.assertEqual(approved.status,'APPROVED')
@@ -129,6 +131,39 @@ class EstimateReviewTests(TestCase):
         self.client.force_login(self.estimator)
         self.assertNotContains(self.client.get(detail_url),'Повторно отправить письмо сметчику')
         self.assertEqual(self.client.post(detail_url,{'action':'resend_email'}).status_code,403)
+
+    def test_admin_reassigns_open_estimator_check_from_review_page(self):
+        self.prepare()
+        inbox=self.task.work_tasks.get(kind='ESTIMATE')
+        notice=TaskEmailNotice.objects.get(task=inbox)
+        notice.status='SENT';notice.save(update_fields=['status'])
+        old_task_id=self.task.pk
+        self.client.force_login(self.catalogue_admin)
+        detail_url=reverse('planning:estimate_review_detail',args=[self.task.pk])
+        page=self.client.get(detail_url)
+        self.assertContains(page,'Ответственный сметчик')
+        self.assertContains(page,'Сменить сметчика')
+
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response=self.client.post(detail_url,{
+                'action':'reassign_estimator','estimator':self.other.pk,
+            })
+        self.assertRedirects(response,detail_url)
+        self.task.refresh_from_db();inbox.refresh_from_db();notice.refresh_from_db()
+        self.assertEqual(self.task.pk,old_task_id)
+        self.assertEqual(self.task.assigned_to,self.other)
+        self.assertEqual(inbox.assigned_to,self.other)
+        self.assertIsNone(inbox.started_at)
+        self.assertEqual(notice.intended_user,self.other)
+        self.assertEqual(notice.status,'PENDING')
+        self.assertEqual(len(callbacks),1)
+        self.assertTrue(self.task.events.filter(action='REASSIGN',actor=self.catalogue_admin).exists())
+
+        self.client.force_login(self.estimator)
+        self.assertEqual(self.client.get(detail_url).status_code,404)
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(detail_url).status_code,200)
+        self.assertNotContains(self.client.get(detail_url),'Сменить сметчика')
 
     def test_replace_duplicate_preserves_monthly_quantities(self):
         from apps.works.models import ProjectWork

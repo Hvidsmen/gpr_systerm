@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError, PermissionDenied
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
-from core.permissions import require_roles,role_code
+from core.permissions import require_roles,role_code,role_codes
 from apps.accounts.models import User
 from apps.works.models import ProjectWork
 from .models import EstimateReviewTask, GlobalPlanVersion, DailySchedule
@@ -20,6 +20,15 @@ class AssignForm(forms.Form):
         super().__init__(*args,**kwargs)
         self.fields['manager'].queryset=User.objects.filter(company=company,is_active=True,role__code__in=['MANAGER','SITE_CHIEF'])
         self.fields['estimator'].queryset=User.objects.filter(company=company,is_active=True,role__code='ESTIMATOR')
+
+
+class EstimatorReassignForm(forms.Form):
+    estimator=forms.ModelChoiceField(label='Ответственный сметчик',queryset=User.objects.none(),
+        widget=forms.Select(attrs={'class':'form-select'}))
+    def __init__(self,*args,company,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.fields['estimator'].queryset=User.objects.filter(
+            company=company,is_active=True,role__code='ESTIMATOR').order_by('last_name','first_name','username')
 
 
 class WorkChangeForm(forms.Form):
@@ -128,16 +137,20 @@ class ReviewDetail(View):
         if request.GET.get('live')=='1':return JsonResponse({'ok':True,'review':live_state(request.user,task)})
         return self.show(request,task)
 
-    def show(self,request,task):
+    def show(self,request,task,estimator_form=None):
         obj=service.target(task);works,start,end=review_rows(task,obj)
         from .estimate_review_tree import hierarchy
         editable=can_review(request.user,task,obj)
         form=PriceBatchForm(initial={'effective_from':start,'snapshot':service.price_edit_token(request.user,task) if editable else ''})
+        can_reassign='ADMIN' in role_codes(request.user) and task.status=='OPEN'
+        if can_reassign and estimator_form is None:
+            estimator_form=EstimatorReassignForm(company=request.user.company,initial={'estimator':task.assigned_to_id})
         return render(request,'planning/estimate_review_detail.html',{
             'task':task,'works':works,'review_tree':hierarchy(works),'review_object':obj.construction_object,
             'review_start':start,'review_end':end,'sections':sorted({work.section.name for work in works}),
             'checked_count':sum(bool(work.review_valid) for work in works),'total_count':len(works),
             'pending_count':sum(not bool(work.review_valid) for work in works),'can_review':editable,
+            'can_reassign_estimator':can_reassign,'estimator_reassign_form':estimator_form,
             'price_batch_form':form,'events':task.events.select_related('actor').order_by('-pk'),
             **mail_context(request.user, task)})
 
@@ -154,6 +167,18 @@ class ReviewDetail(View):
                 messages.error(request,'; '.join(exc.messages))
             else:
                 messages.success(request,'Письмо сметчику поставлено на повторную отправку.')
+            return redirect('planning:estimate_review_detail',pk=task.pk)
+        if action=='reassign_estimator':
+            if 'ADMIN' not in role_codes(request.user) or task.status!='OPEN':
+                raise PermissionDenied('Сменить ответственного сметчика может администратор активной проверки.')
+            form=EstimatorReassignForm(request.POST,company=request.user.company)
+            if not form.is_valid():return self.show(request,task,form)
+            previous=task.assigned_to
+            task=service.assign(request.user,service.target(task),form.cleaned_data['estimator'])
+            if previous.pk==task.assigned_to_id:
+                messages.info(request,'Этот сметчик уже отвечает за проверку.')
+            else:
+                messages.success(request,f'Ответственный сметчик изменён: {task.assigned_to.full_name}. Задание и уведомление переназначены.')
             return redirect('planning:estimate_review_detail',pk=task.pk)
         if action not in {'save_prices','bulk_approve','approve','reject','work_approve','work_reject','change'}:
             raise PermissionDenied('В проверке сметчика можно изменять и подтверждать только цены.')
