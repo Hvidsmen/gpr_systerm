@@ -93,7 +93,7 @@ def transition(version, user, action, comment=''):
     elif action == 'approve':
         admin_override=role=='ADMIN' and departments_ready(review)
         if version.status != 'SUBMITTED' or not (ready(review) or admin_override):
-            raise ValidationError('Требуются согласования всех профильных служб, включая Службу СБО. Без проверки цен досрочно утвердить план может только администратор.')
+            raise ValidationError('Требуются согласования всех профильных служб, включая Службу РММ и Службу СБО. Без проверки цен досрочно утвердить план может только администратор.')
         if not admin_override or 'ESTIMATE' in approved_sections(review):
             from .estimate_review import require_approved
             require_approved(version)

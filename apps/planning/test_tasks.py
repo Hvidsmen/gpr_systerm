@@ -226,7 +226,7 @@ class TaskTests(TestCase):
         version=self.create().baseline_version
         estimator_check(version,self.planner)
         version=GlobalPlanService.transition(version,version.preparation.manager,'submit')
-        for role,action in [('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('SBO_HEAD','approve_sbo')]:
+        for role,action in [('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('RMM_SERVICE','approve_rmm'),('SBO_HEAD','approve_sbo')]:
             version=GlobalPlanService.transition(version,self.approvers[role],action)
         review=current_review(version)
         ceo=tasks.ensure(self.company,f'approval:{review.pk}:CEO',kind='APPROVAL',title='Old CEO task',version=version,review=review,target_role='CEO',assigned_to=self.approvers['CEO'])

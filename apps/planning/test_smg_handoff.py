@@ -54,7 +54,7 @@ class SmgHandoffTests(TestCase):
         self.schedule.refresh_from_db();self.assertEqual(self.schedule.status,'SUBMITTED')
         task.refresh_from_db();self.assertEqual(task.status,'DONE')
         self.assertEqual(DailyScheduleReview.objects.count(),1)
-        for role,action in [('MANAGER','approve_project'),('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'),('CEO','approve')]:self.schedule=transition(self.approvers[role],self.schedule,action)
+        for role,action in [('MANAGER','approve_project'),('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('RMM_SERVICE','approve_rmm'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'),('CEO','approve')]:self.schedule=transition(self.approvers[role],self.schedule,action)
         self.assertEqual(daily.activate(self.schedule.preparation.manager,self.schedule).status,'APPLIED')
 
     def test_assigned_site_chief_can_approve_from_plan_page(self):
@@ -79,6 +79,23 @@ class SmgHandoffTests(TestCase):
         self.assertEqual(response.status_code,200)
         decision=self.schedule.approval_reviews.get().decisions.get(section='PROJECT')
         self.assertEqual(decision.actor,site_chief)
+
+    def test_rmm_receives_smg_task_and_can_approve_its_section(self):
+        self.checked();self.schedule=transition(self.planner,self.schedule,'submit')
+        review=self.schedule.approval_reviews.get();rmm=self.approvers['RMM_SERVICE']
+        task=WorkTask.objects.get(schedule_review=review,target_role='RMM_SERVICE',status='OPEN')
+        self.assertEqual(task.assigned_to,rmm)
+        self.client.force_login(rmm)
+        response=self.client.get(reverse('planning:daily_schedule_detail',args=[self.schedule.pk]))
+        action=next(item for item in response.context['smg_actions'] if item['action']=='approve_rmm')
+        self.assertTrue(action['allowed'])
+        self.assertEqual(self.client.post(
+            reverse('planning:daily_schedule_apply',args=[self.schedule.pk]),
+            {'action':'approve_rmm','comment':'РММ согласовано'},
+        ).status_code,302)
+        decision=review.decisions.get(section='RMM',action='APPROVE')
+        self.assertEqual((decision.actor,decision.actor_role),(rmm,'RMM_SERVICE'))
+        task.refresh_from_db();self.assertEqual(task.status,'DONE')
 
     def test_services_can_approve_before_late_estimator_prices_and_ceo_waits(self):
         self.prepare()
@@ -200,12 +217,12 @@ class SmgHandoffTests(TestCase):
         self.client.post(reverse('planning:task_detail',args=[launch.pk]),{'action':'launch'})
         self.schedule.refresh_from_db();self.assertEqual(self.schedule.status,'SUBMITTED')
         launch.refresh_from_db();self.assertEqual(launch.status,'DONE')
-        self.assertEqual(WorkTask.objects.filter(schedule=self.schedule,kind='APPROVAL',status='OPEN').count(),6)
+        self.assertEqual(WorkTask.objects.filter(schedule=self.schedule,kind='APPROVAL',status='OPEN').count(),7)
         self.assertFalse(WorkTask.objects.filter(schedule=self.schedule,target_role='CEO').exists())
         with self.assertRaises(ValidationError):transition(self.approvers['CEO'],self.schedule,'approve')
         with self.assertRaises(PermissionDenied):daily.save_entry(self.planner,self.entry,self.values(self.entry),1)
         frozen=self.schedule.approval_reviews.get().snapshot
-        for role in ['MANAGER','PRODUCTION_HEAD','HR_HEAD','TECH_HEAD','SECURITY_HEAD','SBO_HEAD','CEO']:
+        for role in ['MANAGER','PRODUCTION_HEAD','HR_HEAD','TECH_HEAD','RMM_SERVICE','SECURITY_HEAD','SBO_HEAD','CEO']:
             task=WorkTask.objects.get(schedule=self.schedule,kind='APPROVAL',target_role=role,status='OPEN')
             self.client.force_login(self.approvers[role])
             self.assertEqual(self.client.post(reverse('planning:task_detail',args=[task.pk]),{'action':'approve'}).status_code,302)

@@ -78,7 +78,7 @@ def sync(schedule):
     if schedule.status!='SUBMITTED':return
     checked=estimate_review.check_valid(schedule,latest)
     if not REQUIRED_SECTIONS<=decisions.keys() or not checked:
-        reason='Требуется завершить проверку цен сметчиком.' if REQUIRED_SECTIONS<=decisions.keys() else 'Требуется согласование всех служб, включая Службу СБО.'
+        reason='Требуется завершить проверку цен сметчиком.' if REQUIRED_SECTIONS<=decisions.keys() else 'Требуется согласование всех служб, включая Службу РММ и Службу СБО.'
         for old in WorkTask.objects.filter(schedule_review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text=reason)
     roles=list(SECTIONS)
     if REQUIRED_SECTIONS<=decisions.keys() and checked:roles.append(('CEO','Утверждение СМГ','CEO'))
@@ -142,7 +142,7 @@ def transition(user,schedule,action,comment=''):
         late_estimator_reject=schedule.status=='APPROVED' and action=='reject' and role in {'ESTIMATOR','ADMIN'}
         if (schedule.status!='SUBMITTED' and not late_estimator_reject) or not review:raise ValidationError('СМГ не находится на согласовании.')
         approved=set(review.decisions.filter(action='APPROVE').values_list('section',flat=True))
-        if role=='CEO' and not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу СБО.')
+        if role=='CEO' and not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу РММ и Службу СБО.')
         if action=='reject':
             if role=='ESTIMATOR' and not schedule.estimate_reviews.filter(assigned_to=user,status='OPEN').exists():raise PermissionDenied
             if not comment.strip():raise ValidationError('Укажите причину возврата.')
@@ -152,7 +152,7 @@ def transition(user,schedule,action,comment=''):
             if review.fingerprint!=estimate_review.signature(schedule):raise ValidationError('СМГ изменился после отправки. Верните его на доработку.')
             if section in approved:raise ValidationError('Раздел уже согласован.')
             if action=='approve':
-                if not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу СБО.')
+                if not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу РММ и Службу СБО.')
                 if role!='ADMIN':estimate_review.require_approved(schedule)
                 from .smg_variants import require_available
                 require_available(schedule)

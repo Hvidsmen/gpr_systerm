@@ -40,9 +40,9 @@ class ApprovalWorkflowTests(TestCase):
         GlobalPlanService.transition(version, self.approvers['CEO'], 'approve')
         self.assertContains(self.client.get(url), 'Утверждено')
 
-    def test_six_parallel_sections_are_required_and_independent(self):
+    def test_seven_parallel_sections_are_required_and_independent(self):
         version = self.submit()
-        for code, action in [('MANAGER','approve_project'), ('TECH_HEAD','approve_tech'), ('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'), ('PRODUCTION_HEAD','approve_production'), ('HR_HEAD','approve_hr')]:
+        for code, action in [('MANAGER','approve_project'), ('TECH_HEAD','approve_tech'), ('RMM_SERVICE','approve_rmm'), ('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'), ('PRODUCTION_HEAD','approve_production'), ('HR_HEAD','approve_hr')]:
             with self.assertRaises(ValidationError):
                 GlobalPlanService.transition(version, self.approvers['CEO'], 'approve')
             version = GlobalPlanService.transition(version, self.approvers[code], action)
@@ -50,12 +50,12 @@ class ApprovalWorkflowTests(TestCase):
         version = GlobalPlanService.transition(version, self.approvers['CEO'], 'approve')
         self.assertEqual(version.status, 'APPROVED')
         self.assertEqual(version.approved_by, self.approvers['CEO'])
-        self.assertEqual(current_review(version).decisions.count(), 9)
+        self.assertEqual(current_review(version).decisions.count(), 10)
 
     def test_wrong_roles_cannot_approve_other_sections_or_final_plan(self):
         version = self.submit()
         for user in [self.planner, self.manager, *self.approvers.values()]:
-            for code, action in [('MANAGER','approve_project'), ('TECH_HEAD','approve_tech'), ('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'), ('PRODUCTION_HEAD','approve_production'), ('HR_HEAD','approve_hr'), ('CEO','approve'), ('CEO','complete')]:
+            for code, action in [('MANAGER','approve_project'), ('TECH_HEAD','approve_tech'), ('RMM_SERVICE','approve_rmm'), ('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'), ('PRODUCTION_HEAD','approve_production'), ('HR_HEAD','approve_hr'), ('CEO','approve'), ('CEO','complete')]:
                 if user == self.approvers[code]:
                     continue
                 with self.subTest(user=user.username, action=action), self.assertRaises(PermissionDenied):
@@ -124,7 +124,7 @@ class ApprovalWorkflowTests(TestCase):
         self.assertTrue(current_review(version).decisions.filter(section='HR',actor=owner,comment='Согласовано из письма').exists())
 
     def test_every_head_can_return_whole_plan_with_required_reason(self):
-        for code in ['MANAGER', 'PRODUCTION_HEAD', 'HR_HEAD', 'TECH_HEAD', 'SECURITY_HEAD', 'SBO_HEAD']:
+        for code in ['MANAGER', 'PRODUCTION_HEAD', 'HR_HEAD', 'TECH_HEAD', 'RMM_SERVICE', 'SECURITY_HEAD', 'SBO_HEAD']:
             version = self.submit()
             with self.assertRaises(ValidationError):
                 GlobalPlanService.transition(version, self.approvers[code], 'reject', '  ')
@@ -154,7 +154,7 @@ class ApprovalWorkflowTests(TestCase):
 
     def test_ceo_may_return_approved_plan_and_completion_is_terminal(self):
         version = self.approve(self.create().baseline_version)
-        for code in ['MANAGER', 'PRODUCTION_HEAD', 'HR_HEAD', 'TECH_HEAD', 'SECURITY_HEAD', 'SBO_HEAD']:
+        for code in ['MANAGER', 'PRODUCTION_HEAD', 'HR_HEAD', 'TECH_HEAD', 'RMM_SERVICE', 'SECURITY_HEAD', 'SBO_HEAD']:
             with self.assertRaises(ValidationError):
                 GlobalPlanService.transition(version, self.approvers[code], 'reject', 'Причина')
         version = GlobalPlanService.transition(version, self.approvers['CEO'], 'reject', 'Новый расчёт')
@@ -235,6 +235,42 @@ class ApprovalWorkflowTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.post(reverse('planning:global_action', args=[version.pk,'reject']), {'comment':'Other company'}).status_code, 404)
 
+    def test_rmm_receives_own_task_and_approves_own_section(self):
+        version=self.submit();rmm=self.approvers['RMM_SERVICE'];review=current_review(version)
+        task=WorkTask.objects.get(review=review,target_role='RMM_SERVICE',status='OPEN')
+        self.assertEqual(task.assigned_to,rmm)
+        self.client.force_login(rmm)
+        response=self.client.get(reverse('planning:global_detail',args=[version.pk]))
+        self.assertContains(response,'Служба РММ')
+        self.assertContains(response,reverse('planning:global_action',args=[version.pk,'approve_rmm']))
+        self.assertNotContains(response,reverse('planning:global_action',args=[version.pk,'approve_tech']))
+        self.assertEqual(self.client.post(
+            reverse('planning:global_action',args=[version.pk,'approve_rmm']),
+            {'comment':'РММ согласовано'},
+        ).status_code,302)
+        decision=review.decisions.get(section='RMM',action='APPROVE')
+        self.assertEqual((decision.actor,decision.actor_role,decision.comment),(rmm,'RMM_SERVICE','РММ согласовано'))
+        task.refresh_from_db();self.assertEqual(task.status,'DONE')
+
+    def test_upgrade_adds_rmm_to_open_round_without_changing_decisions(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+        from django.apps import apps
+        from django.db import connection
+        version=self.submit();review=current_review(version)
+        WorkTask.objects.filter(review=review,target_role='RMM_SERVICE').delete()
+        ceo=WorkTask.objects.create(company=self.company,key=f'approval:{review.pk}:CEO',kind='APPROVAL',
+            title='Утвердить план',target_role='CEO',assigned_to=self.approvers['CEO'],created_by=self.planner,
+            version=version,review=review,construction_object=version.construction_object)
+        before=list(review.decisions.values('pk','section','action'))
+        migration=import_module('apps.planning.migrations.0071_rmm_approval')
+        migration.add_pending_tasks(apps,SimpleNamespace(connection=connection))
+        migration.add_pending_tasks(apps,SimpleNamespace(connection=connection))
+        self.assertEqual(WorkTask.objects.filter(
+            review=review,target_role='RMM_SERVICE',status='OPEN').count(),1)
+        ceo.refresh_from_db();self.assertEqual(ceo.status,'SUPERSEDED')
+        self.assertEqual(list(review.decisions.values('pk','section','action')),before)
+
     def test_existing_forecast_uses_its_frozen_baseline_during_and_after_rework(self):
         workspace = self.create()
         base = self.approve(workspace.baseline_version)
@@ -290,7 +326,7 @@ class ApprovalWorkflowTests(TestCase):
 
     def test_admin_can_approve_each_section_with_correct_audit_and_required_order(self):
         version = self.submit()
-        for section, action in [('PROJECT','approve_project'), ('PRODUCTION', 'approve_production'), ('HR', 'approve_hr'), ('TECH', 'approve_tech'), ('SECURITY', 'approve_security'), ('SBO','approve_sbo')]:
+        for section, action in [('PROJECT','approve_project'), ('PRODUCTION', 'approve_production'), ('HR', 'approve_hr'), ('TECH', 'approve_tech'), ('RMM', 'approve_rmm'), ('SECURITY', 'approve_security'), ('SBO','approve_sbo')]:
             with self.assertRaises(ValidationError):
                 GlobalPlanService.transition(version, self.admin, 'approve')
             version = GlobalPlanService.transition(version, self.admin, action)
@@ -301,7 +337,7 @@ class ApprovalWorkflowTests(TestCase):
                 GlobalPlanService.transition(version, self.admin, action)
         version = GlobalPlanService.transition(version, self.admin, 'approve')
         self.assertEqual(version.approved_by, self.admin)
-        self.assertEqual(current_review(version).decisions.count(), 9)
+        self.assertEqual(current_review(version).decisions.count(), 10)
 
     def test_admin_rework_and_completion_keep_history_and_terminal_status(self):
         version = self.submit()
@@ -314,7 +350,7 @@ class ApprovalWorkflowTests(TestCase):
         self.assertEqual(version.status, 'REJECTED')
         version = self.approve(version)
         version = GlobalPlanService.transition(version, self.admin, 'complete')
-        for action in ['submit','approve_project','approve_production','approve_hr','approve_tech','approve_security','approve_sbo','approve','reject','complete']:
+        for action in ['submit','approve_project','approve_production','approve_hr','approve_tech','approve_rmm','approve_security','approve_sbo','approve','reject','complete']:
             with self.assertRaises(ValidationError):
                 GlobalPlanService.transition(version, self.admin, action, 'Reason')
 
@@ -323,10 +359,10 @@ class ApprovalWorkflowTests(TestCase):
         self.client.force_login(self.admin)
         url = reverse('planning:global_detail', args=[version.pk])
         response = self.client.get(url)
-        for action in ['approve_project','approve_production', 'approve_hr', 'approve_tech', 'approve_security', 'approve_sbo', 'reject']:
+        for action in ['approve_project','approve_production', 'approve_hr', 'approve_tech', 'approve_rmm', 'approve_security', 'approve_sbo', 'reject']:
             self.assertContains(response, reverse('planning:global_action', args=[version.pk, action]))
         self.assertNotContains(response, reverse('planning:global_action', args=[version.pk, 'approve'])+'"')
-        for action in ['approve_project','approve_production', 'approve_hr', 'approve_tech', 'approve_security', 'approve_sbo']:
+        for action in ['approve_project','approve_production', 'approve_hr', 'approve_tech', 'approve_rmm', 'approve_security', 'approve_sbo']:
             self.assertEqual(self.client.post(reverse('planning:global_action',args=[version.pk,action])).status_code,302)
         self.assertContains(self.client.get(url),reverse('planning:global_action',args=[version.pk,'approve']))
         foreign_admin = User.objects.create_user(username='other-admin',company=self.foreign_ceo.company,role=Role.objects.get(code='ADMIN'))

@@ -26,6 +26,7 @@ PLAN_STAGES = OrderedDict([
     ('PRODUCTION', ('Работы', 'PRODUCTION_HEAD')),
     ('HR', ('Должности', 'HR_HEAD')),
     ('TECH', ('Техника и ГСМ', 'TECH_HEAD')),
+    ('RMM', ('Служба РММ', 'RMM_SERVICE')),
     ('SECURITY', ('Служба безопасности', 'SECURITY_HEAD')),
     ('SBO', ('Служба СБО', 'SBO_HEAD')),
     ('CEO', ('Финальное утверждение', 'CEO')),

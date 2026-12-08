@@ -932,7 +932,7 @@ class GlobalPlanReview(BaseCompanyModel):
 
 class GlobalPlanDecision(BaseCompanyModel):
     review = models.ForeignKey(GlobalPlanReview, on_delete=models.CASCADE, related_name="decisions")
-    section = models.CharField("Раздел", max_length=20, choices=[("ESTIMATE","Сметчик"),("PROJECT","Руководитель проекта / начальник участка"),("PRODUCTION","Работы"),("HR","Должность"),("TECH","Техника и ГСМ"),("SECURITY","Служба безопасности"),("SBO","Служба СБО"),("CEO","Генеральный директор"),("PLANNER","Подготовка")])
+    section = models.CharField("Раздел", max_length=20, choices=[("ESTIMATE","Сметчик"),("PROJECT","Руководитель проекта / начальник участка"),("PRODUCTION","Работы"),("HR","Должность"),("TECH","Техника и ГСМ"),("RMM","Служба РММ"),("SECURITY","Служба безопасности"),("SBO","Служба СБО"),("CEO","Генеральный директор"),("PLANNER","Подготовка")])
     action = models.CharField("Решение", max_length=20, choices=[("SUBMIT","Отправлен"),("APPROVE","Согласовано"),("REJECT","Возвращён на доработку"),("COMPLETE","Завершён")])
     actor = models.ForeignKey("accounts.User", on_delete=models.SET_NULL, null=True, related_name="global_plan_decisions")
     actor_name = models.CharField("Пользователь", max_length=300)

@@ -10,7 +10,7 @@ UAT_INTEGRATION_ROLES = {'ADMIN', 'MECHANIZATION_DISPATCHER', ALL_FACT_DISPATCHE
 FUEL_WAREHOUSE = 'FUEL_WAREHOUSE'
 TRANSPORT_DISPATCHER='TRANSPORT_DISPATCHER'
 DISPATCHER_ROLES = {FUEL_WAREHOUSE,'DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER',ALL_FACT_DISPATCHER}
-ROLES = DISPATCHER_ROLES | {TRANSPORT_DISPATCHER,'ADMIN', 'PLANNER', 'MANAGER', 'FOREMAN', 'DISPATCHER', 'OBSERVER', 'ESTIMATOR','COMMANDANT'} | GLOBAL_APPROVAL_ROLES
+ROLES = DISPATCHER_ROLES | {TRANSPORT_DISPATCHER,'ADMIN', 'PLANNER', 'MANAGER', 'FOREMAN', 'DISPATCHER', 'OBSERVER', 'ESTIMATOR','COMMANDANT'} | (GLOBAL_APPROVAL_ROLES - {'RMM_SERVICE'})
 MOVEMENT_APPROVAL_ROLES={'SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'}
 ROLES |= MOVEMENT_APPROVAL_ROLES
 PEREVAKHTA_SPECIALIST='PEREVAKHTA_SPECIALIST'
@@ -233,13 +233,14 @@ def check_route(user, match, method):
         )
         planning_routes = namespace == 'planning' and name in {
             'workspace_list','workspace_detail','workspace_edit','workspace_months',
-            'daily_schedule_list','daily_schedule_detail','daily_schedule_edit',
+            'daily_schedule_list','daily_schedule_detail','daily_schedule_edit','daily_schedule_apply',
+            'global_detail','global_action','approval_list',
             'preparation_gpr','preparation_smg','task_list','task_detail',
         }
         report_routes = namespace == 'planning' and name in {'pivot_report_list','pivot_fact_list'}
         if own_account or planning_routes or report_routes:
             return
-        raise PermissionDenied('Службе РММ доступны назначенные группы должностей в ГПР и СМГ, свои задания и отчёты факта / план-факта.')
+        raise PermissionDenied('Службе РММ доступны назначенные группы должностей в ГПР и СМГ, своё согласование, задания и отчёты факта / план-факта.')
     if codes and codes.issubset(RECRUITMENT_ROLES):
         require_roles(user,RECRUITMENT_ROLES)
         own_account = namespace == 'accounts' and (name in {'settings','logout','password_change','access_pending','impersonation_stop'} or name == 'user_detail' and match.kwargs.get('pk') == user.pk)

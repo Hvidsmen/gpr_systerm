@@ -191,7 +191,7 @@ def sync_version(version):
         if 'ESTIMATE' in decisions:state(task,'DONE',decisions['ESTIMATE'].actor)
         elif latest and latest.status=='OPEN':state(task,'SUPERSEDED',text='Проверка назначена конкретному сметчику.')
     if not ready(review):
-        for old in WorkTask.objects.filter(review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text='Требуются согласования всех служб, включая Службу СБО.')
+        for old in WorkTask.objects.filter(review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text='Требуются согласования всех служб, включая Службу РММ и Службу СБО.')
     if ready(review):
         from .approval_route import assignees
         owners=assignees(version,'CEO','CEO')

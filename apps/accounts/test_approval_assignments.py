@@ -66,6 +66,9 @@ class ApprovalAssignmentTests(TestCase):
             self.assertContains(page,label)
         self.assertEqual([process['code'] for process in page.context['processes']],['MOVEMENT','PLAN'])
         self.assertEqual(page.context['processes'][1]['label'],'ГПР и СМГ')
+        rmm=next(stage for stage in page.context['processes'][1]['stages'] if stage['code']=='RMM')
+        self.assertEqual((rmm['label'],rmm['role']),('Служба РММ','RMM_SERVICE'))
+        self.assertContains(page,'Служба РММ')
         response=self.client.post(url,{'process':'GPR','stage_code':'HR','user':self.first.pk})
         self.assertRedirects(response,url)
         self.assertEqual(set(ApprovalAssignment.objects.filter(stage_code='HR').values_list('process',flat=True)),{'GPR','SMG'})
@@ -99,6 +102,21 @@ class ApprovalAssignmentTests(TestCase):
         self.assertEqual(set(rows.values_list('process',flat=True)),{'GPR','SMG'})
         self.assertEqual(assignee(self.company,'GPR','SBO','SBO_HEAD'),secondary)
         self.assertTrue(authorized(secondary,'GPR','SBO','SBO_HEAD'))
+
+    def test_rmm_can_be_assigned_as_plan_approver(self):
+        rmm=User.objects.create_user(username='approval-route-rmm',company=self.company,
+            role=Role.objects.get(code='RMM_SERVICE'))
+        self.client.force_login(self.admin);url=reverse('accounts:approval_settings')
+        page=self.client.get(url)
+        plan=next(process for process in page.context['processes'] if process['code']=='PLAN')
+        stage=next(row for row in plan['stages'] if row['code']=='RMM')
+        self.assertIn(rmm.pk,set(stage['choices'].values_list('pk',flat=True)))
+        response=self.client.post(url,{'action':'add_assignment','process':'PLAN','stage_code':'RMM',
+            'construction_object':'','camp':'','user':rmm.pk})
+        self.assertRedirects(response,url)
+        rows=ApprovalAssignment.objects.filter(company=self.company,stage_code='RMM',user=rmm,is_active=True)
+        self.assertEqual(set(rows.values_list('process',flat=True)),{'GPR','SMG'})
+        self.assertTrue(authorized(rmm,'GPR','RMM','RMM_SERVICE'))
 
     def test_combined_plan_matrix_changes_and_deletes_both_processes(self):
         self.client.force_login(self.admin);url=reverse('accounts:approval_settings')

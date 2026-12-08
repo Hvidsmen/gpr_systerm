@@ -159,7 +159,7 @@ class SMGVariantTests(TestCase):
         from .approval_test_helpers import estimator_check
         estimator_check(second, self.planner)
         second = transition(second.preparation.manager, second, 'submit')
-        for role, action in [('PRODUCTION_HEAD', 'approve_production'), ('HR_HEAD', 'approve_hr'), ('TECH_HEAD', 'approve_tech'), ('SECURITY_HEAD', 'approve_security'), ('SBO_HEAD', 'approve_sbo')]:
+        for role, action in [('PRODUCTION_HEAD', 'approve_production'), ('HR_HEAD', 'approve_hr'), ('TECH_HEAD', 'approve_tech'), ('RMM_SERVICE', 'approve_rmm'), ('SECURITY_HEAD', 'approve_security'), ('SBO_HEAD', 'approve_sbo')]:
             second = transition(self.approvers[role], second, action)
         with patch('apps.audit.models.AuditLog.objects.create', side_effect=RuntimeError('audit unavailable')):
             with self.assertRaises(RuntimeError):
@@ -185,7 +185,7 @@ class SMGVariantTests(TestCase):
         from .approval_test_helpers import estimator_check
         estimator_check(second,self.planner)
         second=transition(second.preparation.manager,second,'submit')
-        for role,action in [('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo')]:
+        for role,action in [('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('RMM_SERVICE','approve_rmm'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo')]:
             second=transition(self.approvers[role],second,action)
         with self.assertRaisesMessage(ValidationError,'Сначала явно отмените'):
             transition(self.approvers['CEO'],second,'approve')

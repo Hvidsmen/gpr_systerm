@@ -4,6 +4,7 @@ DEPARTMENTS = (
     ('PRODUCTION', 'Работы', 'PRODUCTION_HEAD', 'approve_production'),
     ('HR', 'Должность', 'HR_HEAD', 'approve_hr'),
     ('TECH', 'Техника и ГСМ', 'TECH_HEAD', 'approve_tech'),
+    ('RMM', 'Служба РММ', 'RMM_SERVICE', 'approve_rmm'),
     ('SECURITY', 'Служба безопасности', 'SECURITY_HEAD', 'approve_security'),
     ('SBO', 'Служба СБО', 'SBO_HEAD', 'approve_sbo'),
 )

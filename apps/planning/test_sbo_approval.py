@@ -50,7 +50,7 @@ class SboApprovalTests(TestCase):
         self.assertEqual(Role.objects.get(code='SBO_HEAD').name, 'Служба СБО')
         version = self.gpr()
         review = current_review(version)
-        self.assertEqual(WorkTask.objects.filter(review=review, kind='APPROVAL', status='OPEN').count(), 5)
+        self.assertEqual(WorkTask.objects.filter(review=review, kind='APPROVAL', status='OPEN').count(), 6)
         self.assertTrue(next(s for s in panel(version, self.sbo)['approval_sections'] if s['label'] == 'Служба СБО')['can_approve'])
         version = transition(version, self.sbo, 'approve_sbo', 'Согласовано СБО')
         decision = review.decisions.get(section='SBO', action='APPROVE')
@@ -103,7 +103,7 @@ class SboApprovalTests(TestCase):
 
     def test_smg_parallel_sbo_task_and_required_final_confirmation(self):
         schedule = self.smg(); review = smg_review(schedule)
-        self.assertEqual(WorkTask.objects.filter(schedule_review=review, kind='APPROVAL', status='OPEN').count(), 5)
+        self.assertEqual(WorkTask.objects.filter(schedule_review=review, kind='APPROVAL', status='OPEN').count(), 6)
         schedule = self.other_departments(schedule, True)
         with self.assertRaises(ValidationError):
             smg_transition(self.approvers['CEO'], schedule, 'approve')

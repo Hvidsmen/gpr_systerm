@@ -208,7 +208,7 @@ class PreparationTests(TestCase):
         preparation.ready(self.manager,schedule)
         result=smg_transition(self.manager,schedule,'submit')
         self.assertEqual(result.status,'SUBMITTED')
-        for role,action in [('MANAGER','approve_project'),('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'),('CEO','approve')]:
+        for role,action in [('MANAGER','approve_project'),('PRODUCTION_HEAD','approve_production'),('HR_HEAD','approve_hr'),('TECH_HEAD','approve_tech'),('RMM_SERVICE','approve_rmm'),('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo'),('CEO','approve')]:
             result=smg_transition(self.approvers[role],result,action)
         from .daily_schedule import activate
         with self.assertRaises(PermissionDenied):activate(self.other_manager,result)
