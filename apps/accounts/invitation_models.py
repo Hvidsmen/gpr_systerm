@@ -62,7 +62,7 @@ class SentEmail(BaseTimestampedModel):
     ]
     STATUSES=[
         ('PENDING','Отправляется'),
-        ('SENT','Отправлено'),
+        ('SENT','Передано почтовому серверу'),
         ('FAILED','Ошибка'),
         ('UNKNOWN','Результат требует проверки'),
     ]
@@ -79,6 +79,7 @@ class SentEmail(BaseTimestampedModel):
     html_body=models.TextField(blank=True)
     status=models.CharField(max_length=10,choices=STATUSES,default='PENDING',db_index=True)
     delivery_backend=models.CharField(max_length=50,blank=True)
+    message_id=models.CharField(max_length=255,blank=True,db_index=True)
     error=models.TextField(blank=True)
     sent_at=models.DateTimeField(null=True,blank=True,db_index=True)
 

@@ -17,7 +17,8 @@ def sent_emails(request):
     if query:
         rows=rows.filter(
             Q(recipient_emails__icontains=query)|Q(intended_name__icontains=query)|
-            Q(intended_email__icontains=query)|Q(subject__icontains=query)|Q(text_body__icontains=query))
+            Q(intended_email__icontains=query)|Q(subject__icontains=query)|Q(text_body__icontains=query)|
+            Q(message_id__icontains=query))
     if category in dict(SentEmail.CATEGORIES):rows=rows.filter(category=category)
     else:category=''
     if status in dict(SentEmail.STATUSES):rows=rows.filter(status=status)

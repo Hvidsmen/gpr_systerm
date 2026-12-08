@@ -50,6 +50,9 @@ class TaskEmailTests(TestCase):
         self.assertEqual((logged.status,logged.recipients,logged.intended_user_id),
             ('SENT',[self.assignee.email],self.assignee.pk))
         self.assertEqual((logged.subject,logged.text_body),(mail.outbox[0].subject,mail.outbox[0].body))
+        self.assertEqual(logged.sender_email,'portal@example.org')
+        self.assertIn('.portal-task@',logged.message_id)
+        self.assertEqual(mail.outbox[0].extra_headers['Message-ID'],logged.message_id)
         self.client.force_login(self.admin)
         settings_page=self.client.get(reverse('accounts:approval_settings'))
         self.assertContains(settings_page,'Последние письма по заданиям')

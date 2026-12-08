@@ -19,7 +19,7 @@ class SentEmailJournalTests(TestCase):
             intended_user=self.planner,intended_name='Планировщик Пётр',intended_email='planner@example.org',
             recipients=['admin@example.org'],recipient_emails='admin@example.org',sender_email='portal@example.org',
             subject='Новое задание: заполнить ГПР',text_body='Полный текст письма о заполнении ГПР.',
-            status='SENT')
+            status='SENT',delivery_backend='SMTP',message_id='<portal-task-123@example.org>')
         SentEmail.objects.create(company=self.other_company,category='APPROVAL',
             recipients=['foreign@example.org'],recipient_emails='foreign@example.org',
             subject='Чужое письмо',text_body='Чужое содержание',status='SENT')
@@ -32,6 +32,9 @@ class SentEmailJournalTests(TestCase):
         self.assertContains(response,'Планировщик Пётр')
         self.assertContains(response,'Новое задание: заполнить ГПР')
         self.assertContains(response,'Полный текст письма о заполнении ГПР.')
+        self.assertContains(response,'Передано почтовому серверу')
+        self.assertContains(response,'SMTP принял письмо, но не подтверждает доставку')
+        self.assertContains(response,'&lt;portal-task-123@example.org&gt;')
         self.assertNotContains(response,'Чужое письмо')
         self.assertContains(response,'href="'+self.url+'"')
 
@@ -39,6 +42,7 @@ class SentEmailJournalTests(TestCase):
         self.client.force_login(self.admin)
         self.assertContains(self.client.get(self.url,{'q':'planner@example.org'}),self.email.subject)
         self.assertContains(self.client.get(self.url,{'q':'Полный текст'}),self.email.subject)
+        self.assertContains(self.client.get(self.url,{'q':'portal-task-123'}),self.email.subject)
         self.assertNotContains(self.client.get(self.url,{'category':'APPROVAL'}),self.email.subject)
         self.assertNotContains(self.client.get(self.url,{'q':'foreign@example.org'}),'Чужое письмо')
 

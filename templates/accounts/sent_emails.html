@@ -5,9 +5,10 @@
   <div><h1 class="h3 mb-1">Отправленные письма</h1><p class="text-muted mb-0">Журнал исходящей почты вашей компании. Каждая повторная отправка сохраняется отдельно.</p></div>
 </div>
 <nav class="nav nav-tabs mb-3" aria-label="Разделы исходящей почты"><a class="nav-link active" aria-current="page" href="{% url 'accounts:sent_emails' %}">Отправленные письма</a><a class="nav-link" href="{% url 'accounts:email_templates' %}">Шаблоны писем</a></nav>
+<div class="alert alert-info py-2"><strong>Важно:</strong> статус «Передано почтовому серверу» означает, что SMTP принял письмо, но не подтверждает доставку в почтовый ящик. Если письма нет, проверьте спам и карантин, затем передайте почтовому администратору Message-ID из журнала для трассировки.</div>
 <form method="get" class="card card-body mb-3">
   <div class="row g-2 align-items-end">
-    <div class="col-lg-6"><label class="form-label" for="mail-search">Поиск</label><input id="mail-search" class="form-control" name="q" value="{{ q }}" placeholder="Получатель, адрес, тема или текст письма"></div>
+    <div class="col-lg-6"><label class="form-label" for="mail-search">Поиск</label><input id="mail-search" class="form-control" name="q" value="{{ q }}" placeholder="Получатель, адрес, тема, текст или Message-ID"></div>
     <div class="col-md-3"><label class="form-label" for="mail-category">Тип письма</label><select id="mail-category" class="form-select" name="category"><option value="">Все типы</option>{% for value,label in categories %}<option value="{{ value }}"{% if selected_category == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div class="col-md-2"><label class="form-label" for="mail-status">Статус</label><select id="mail-status" class="form-select" name="status"><option value="">Все статусы</option>{% for value,label in statuses %}<option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div class="col-md-1 d-grid"><button class="btn btn-primary">Найти</button></div>
@@ -27,7 +28,7 @@
           <td>{% if email.status == 'SENT' %}<span class="badge text-bg-success">{{ email.get_status_display }}</span>{% elif email.status == 'PENDING' %}<span class="badge text-bg-warning">{{ email.get_status_display }}</span>{% else %}<span class="badge text-bg-danger">{{ email.get_status_display }}</span>{% endif %}{% if email.delivery_backend %}<small class="d-block text-muted mt-1">{{ email.delivery_backend }}</small>{% endif %}</td>
           <td><button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#email-{{ email.pk }}" aria-expanded="false">Содержание</button></td>
         </tr>
-        <tr><td colspan="6" class="p-0 border-0"><div class="collapse" id="email-{{ email.pk }}"><div class="p-3 border-bottom"><div class="small text-muted mb-2">От: {{ email.sender_email|default:'—' }}{% if email.error %}<br><span class="text-danger">{{ email.error }}</span>{% endif %}</div><pre class="bg-light border rounded p-3 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit">{{ email.text_body }}</pre></div></div></td></tr>
+        <tr><td colspan="6" class="p-0 border-0"><div class="collapse" id="email-{{ email.pk }}"><div class="p-3 border-bottom"><div class="small text-muted mb-2">От: {{ email.sender_email|default:'—' }}{% if email.message_id %}<br>Message-ID: <code class="user-select-all">{{ email.message_id }}</code>{% endif %}{% if email.error %}<br><span class="text-danger">{{ email.error }}</span>{% endif %}</div><pre class="bg-light border rounded p-3 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit">{{ email.text_body }}</pre></div></div></td></tr>
       {% empty %}<tr><td colspan="6" class="text-center text-muted py-5">Писем по выбранным условиям нет.</td></tr>{% endfor %}
       </tbody>
     </table>
