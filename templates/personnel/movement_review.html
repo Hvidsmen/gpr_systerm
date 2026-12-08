@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load access l10n static %}
 {% block title %}Заявка перевахты{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'personnel/movement_reviews.css' %}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'personnel/movement_reviews.css' %}?v=20261208-fit">{% endblock %}
 {% block content %}
 <style>
 .movement-summary{background:#f7fbfd;border:1px solid #d7e8f0;border-left:4px solid #0786a4;border-radius:.5rem;padding:.75rem 1rem}
@@ -121,4 +121,4 @@
 {% endif %}
 </div>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'personnel/movement_reviews.js' %}"></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'personnel/movement_reviews.js' %}?v=20261208-fit"></script>{% endblock %}
