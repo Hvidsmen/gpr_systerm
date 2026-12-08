@@ -527,10 +527,13 @@ class WorkEntryPresentationTests(TestCase):
         for measure in ('plan', 'actual', 'deviation', 'percent'):
             self.assertContains(response, f'value="{measure}" data-report-measure-toggle checked')
         source = (Path(__file__).resolve().parents[2] / 'static/production/report_filters.js').read_text(encoding='utf-8')
+        styles = (Path(__file__).resolve().parents[2] / 'static/production/production_entry.css').read_text(encoding='utf-8')
         self.assertIn("measureToggles.forEach(input=>input.addEventListener('change',apply))", source)
         self.assertIn("measureToggles.length?measureToggles.filter", source)
         self.assertIn("element.hidden=!visibleMeasures.has(element.dataset.reportMeasure)", source)
         self.assertIn("row.hidden=!visibleMeasures.has(row.dataset.reportMeasure)", source)
+        self.assertIn('.smg-period-number{text-align:center', styles)
+        self.assertIn('.smg-period-table thead th[data-report-measure]{text-align:center}', styles)
 
     def test_plan_changes_with_selected_day_and_previous_fact_excludes_this_day(self):
         DailyFact.objects.create(company=self.company, project_work=self.package, work_item=self.camera, date=self.day-timedelta(days=2), actual_quantity=3)
