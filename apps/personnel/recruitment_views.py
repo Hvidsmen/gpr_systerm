@@ -20,8 +20,7 @@ from . import recruitment as service
 from .recruitment_forms import (RequestForm,CandidateForm,ArrivalForm,RevisionForm,ReasonForm,TalentPoolForm,
     TalentPoolImportForm,ReserveCandidateForm,BulkArrivalCommonForm,BulkArrivalRowForm,RecruiterAssignmentForm,RecruitmentSpecialistForm,
     ClosureReasonForm)
-from .recruitment_models import (POOL_UNAVAILABLE_STAGES,RECRUITMENT_TERMINAL_STAGES,
-    RECRUITMENT_APPROVAL_FLOW)
+from .recruitment_models import POOL_UNAVAILABLE_STAGES,RECRUITMENT_APPROVAL_FLOW
 from .recruitment_stage_flow import (WorkingDayCalendar,advance as advance_approval_stage,
     return_to_stage as return_approval_stage,stage_status)
 from .recruitment_employment import (REVIEW_KEY,employment_confirmed,link_candidate,remove_employee_from_other_reviews,
@@ -29,24 +28,25 @@ from .recruitment_employment import (REVIEW_KEY,employment_confirmed,link_candid
 
 
 FUNNEL_GROUPS=[
-    ('work','В работе',{'NEW','SCREENING','HR_INTERVIEW','MANAGER_APPROVAL','SECURITY_CHECK','MEDICAL_DOCUMENTS','PASS_PROCESSING'}),
+    ('selected','Магазин',{'SELECTED','READY'}),
+    ('review','На рассмотрении',{'NEW','SCREENING','HR_INTERVIEW','MANAGER_APPROVAL'}),
     ('security','На СБ',{'SECURITY_CHECK'}),
     ('security_rejected','Не согласован СБ',{'SECURITY_REJECTED'}),
     ('medical','На МК',{'MEDICAL_DOCUMENTS'}),
     ('medical_rejected','Не прошёл МК (по состоянию здоровья)',{'MEDICAL_REJECTED'}),
     ('pass','На пропуске',{'PASS_PROCESSING'}),
     ('pass_rejected','Отказ в пропуске',{'PASS_REJECTED'}),
-    ('selected','Магазин',{'SELECTED','READY'}),
-    ('reserve','Резерв',{'RESERVE'}),
     ('ready','Готов к заезду',{'READY'}),
     ('transferred','Поставлены на заезд',{'TRANSFERRED'}),
-    ('approved','Не заехали',{'ARRIVAL_APPROVED'}),
     ('arrived','Заехали',{'ARRIVED'}),
+    ('not_arrived','Не заехали',{'ARRIVAL_APPROVED','NO_SHOW'}),
     ('employed','Трудоустроены',{'EMPLOYED'}),
     ('dismissed','Уволены',{'DISMISSED'}),
+    ('rejected','Отказники',{'REJECTED','WITHDRAWN','NOT_REQUIRED'}),
     ('blacklist','Черный список',{'BLACKLIST'}),
-    ('rejected','Отказники',RECRUITMENT_TERMINAL_STAGES),
 ]
+
+STORE_APPROVAL_STAGES={'NEW','SCREENING','HR_INTERVIEW','MANAGER_APPROVAL','SECURITY_CHECK','MEDICAL_DOCUMENTS','PASS_PROCESSING'}
 
 
 def _needs_employment_review(row):
@@ -56,9 +56,8 @@ def _needs_employment_review(row):
 
 def _in_funnel_group(row,value,stages):
     stage=row['stage'];security_approved=bool(row.get('security_approved'))
-    approval_work_stages=FUNNEL_GROUPS[0][2]
-    if value=='work':return stage in stages and not security_approved
-    if value=='selected':return stage in stages or security_approved and stage in approval_work_stages
+    if value=='review':return stage in stages and not security_approved
+    if value=='selected':return stage in stages or security_approved and stage in STORE_APPROVAL_STAGES
     return stage in stages or (value=='employed' and _needs_employment_review(row))
 
 

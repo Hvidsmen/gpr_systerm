@@ -404,11 +404,11 @@ class RecruitmentTests(TestCase):
         self.client.force_login(self.recruiter)
         page=self.client.get(reverse('personnel:recruitment_list'))
         groups={row['label']:row['count'] for row in page.context['funnel_groups']}
-        self.assertEqual(groups['В работе'],0);self.assertEqual(groups['Магазин'],1)
+        self.assertEqual(groups['На рассмотрении'],0);self.assertEqual(groups['Магазин'],1)
         store=self.client.get(reverse('personnel:recruitment_list'),{'candidate_stage':'selected'})
         self.assertContains(store,pool.full_name)
-        work=self.client.get(reverse('personnel:recruitment_list'),{'candidate_stage':'work'})
-        self.assertNotContains(work,pool.full_name)
+        review=self.client.get(reverse('personnel:recruitment_list'),{'candidate_stage':'review'})
+        self.assertNotContains(review,pool.full_name)
     def test_handoff_and_confirmation_are_idempotent(self):
         prep=self.preparation();c=prep.candidate
         self.assertEqual(service.handoff(self.recruiter,c.pk,0).pk,prep.pk)
@@ -813,9 +813,10 @@ class RecruitmentTests(TestCase):
         self.assertEqual(next(row for row in rows if row.phone=='89111111111').position,self.position)
         payload.seek(0);self.assertEqual(import_sheet(self.recruiter,payload),{'created':0,'updated':0,'skipped':3})
         self.client.force_login(self.recruiter)
-        page=self.client.get(reverse('personnel:recruitment_list'),{'candidate_stage':'reserve'})
+        page=self.client.get(reverse('personnel:recruitment_list'))
         groups={row['label']:row['count'] for row in page.context['funnel_groups']}
-        self.assertEqual(groups['Резерв'],3);self.assertEqual(groups['Магазин'],0)
+        self.assertNotIn('Резерв',groups);self.assertEqual(groups['Магазин'],0)
+        for row in rows:self.assertContains(page,row.full_name)
 
     def test_quick_reserve_record_can_be_created_edited_and_deleted(self):
         from .models import TalentPoolCandidate,TalentPoolStageEvent
@@ -1287,12 +1288,20 @@ class RecruitmentTests(TestCase):
         shop=self.client.get(reverse('personnel:recruitment_list'))
         summary={row['position']:row for row in shop.context['position_summary']}
         montage=summary['Монтажник'];self.assertEqual((montage['request_count'],montage['required'],montage['candidate_count']),(1,2,1))
-        self.assertEqual(montage['counts']['work'],1);self.assertEqual(montage['counts']['rejected'],0)
+        self.assertEqual(montage['counts']['review'],1);self.assertEqual(montage['counts']['rejected'],0)
         self.assertEqual([(person['pk'],person['full_name'],person['request_id']) for person in montage['visible_people']],
             [(candidate.pool_candidate_id,candidate.full_name,candidate.request_id)])
         self.assertEqual(summary['Водитель']['counts']['rejected'],1)
         groups={row['value']:row for row in shop.context['funnel_groups']}
-        self.assertEqual((shop.context['candidate_position_count'],groups['work']['position_count'],groups['rejected']['position_count']),(2,1,1))
+        self.assertEqual((shop.context['candidate_position_count'],groups['review']['position_count'],groups['rejected']['position_count']),(2,1,1))
+        expected=['Магазин','На рассмотрении','На СБ','Не согласован СБ','На МК',
+            'Не прошёл МК (по состоянию здоровья)','На пропуске','Отказ в пропуске','Готов к заезду',
+            'Поставлены на заезд','Заехали','Не заехали','Трудоустроены','Уволены','Отказники','Черный список']
+        self.assertEqual([group['label'] for group in shop.context['funnel_groups']],expected)
+        cards=shop.content.decode().split('<nav class="recruitment-funnel-cards"',1)[1].split('</nav>',1)[0]
+        ordered_cards=['Магазин','Вся воронка',*expected[1:]]
+        positions=[cards.index(f'<span>{label}</span>') for label in ordered_cards]
+        self.assertEqual(positions,sorted(positions))
         self.assertContains(shop,'План и воронка по должностям')
         self.assertContains(shop,'data-position-details-action="expand"',html=False);self.assertContains(shop,'data-position-details-action="collapse"',html=False)
         self.assertContains(shop,'data-position-toggle',html=False);self.assertContains(shop,'aria-expanded="true"',html=False)
