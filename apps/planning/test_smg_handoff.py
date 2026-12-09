@@ -97,6 +97,18 @@ class SmgHandoffTests(TestCase):
         self.assertEqual((decision.actor,decision.actor_role),(rmm,'RMM_SERVICE'))
         task.refresh_from_db();self.assertEqual(task.status,'DONE')
 
+    def test_approver_cannot_return_smg_after_approving_own_section(self):
+        self.checked();self.schedule=transition(self.planner,self.schedule,'submit')
+        rmm=self.approvers['RMM_SERVICE'];self.schedule=transition(rmm,self.schedule,'approve_rmm','РММ согласовано')
+        self.client.force_login(rmm);url=reverse('planning:daily_schedule_detail',args=[self.schedule.pk])
+        page=self.client.get(url);self.assertFalse(page.context['smg_return_allowed'])
+        self.assertNotContains(page,'Причина возврата СМГ')
+        with self.assertRaisesMessage(ValidationError,'Ваш этап уже согласован'):
+            transition(rmm,self.schedule,'reject','План согласован')
+        self.schedule.refresh_from_db();self.assertEqual(self.schedule.status,'SUBMITTED')
+        review=self.schedule.approval_reviews.get()
+        self.assertFalse(review.decisions.filter(section='RMM',action='REJECT').exists())
+
     def test_services_can_approve_before_late_estimator_prices_and_ceo_waits(self):
         self.prepare()
         daily.save_entry(self.planner,self.entry,self.values(self.entry,120),0)

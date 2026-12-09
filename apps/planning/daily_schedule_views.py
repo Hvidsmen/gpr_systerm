@@ -94,7 +94,7 @@ class DailyScheduleDetail(View):
                 if decision.action=='REJECT' and (latest_rejection is None or (decision.created_at,decision.pk)>(latest_rejection.created_at,latest_rejection.pk)):
                     latest_rejection=decision
         approved={d.section for d in decisions if d.action=='APPROVE'}
-        from core.plan_approval import REQUIRED_SECTIONS,SECTION_ACTIONS,DEPARTMENT_ROLES
+        from core.plan_approval import REQUIRED_SECTIONS,SECTION_ACTIONS,DEPARTMENT_ROLES,ROLE_SECTIONS
         ready=REQUIRED_SECTIONS<=approved
         latest=schedule.estimate_reviews.select_related('assigned_to').order_by('-pk').first()
         checked=check_valid(schedule,latest)
@@ -110,7 +110,10 @@ class DailyScheduleDetail(View):
                   'owners':route_by_section.get(section,{}).get('owners',[]),'decision':decisions_by_section.get(section)}
                  for section,label,assigned in SECTIONS
                  if not (section in {'SECURITY','SBO'} and schedule.status in {'APPROVED','APPLIED','ARCHIVED'} and section not in approved)]
-        can_return_stage=any(authorized(request.user,schedule,section,assigned) for section,_,assigned in SECTIONS) or legacy_project_allowed
+        own_section=ROLE_SECTIONS.get(role)
+        own_assigned=dict((section,assigned) for section,_,assigned in SECTIONS).get(own_section)
+        can_return_stage=bool(own_section and own_section not in approved and (
+            authorized(request.user,schedule,own_section,own_assigned) or own_section=='PROJECT' and legacy_project_allowed))
         admin_price_override=schedule.status=='SUBMITTED' and ready and not checked and role=='ADMIN'
         approval={'smg_requires_approval':requires_approval(schedule),'smg_review':review,'smg_decisions':decisions,'smg_review_history':review_history,'smg_latest_rejection':latest_rejection,'smg_actions':actions,'smg_checked':checked,
                   'smg_estimator_owners':[latest.assigned_to] if latest else [],

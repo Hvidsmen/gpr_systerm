@@ -103,6 +103,8 @@ def transition(version, user, action, comment=''):
         version.approved_by = user
         version.approved_at = timezone.now()
     elif action == 'reject':
+        if version.status == 'SUBMITTED' and role in DEPARTMENT_ROLES and ROLE_SECTIONS.get(role) in approved_sections(review):
+            raise ValidationError('Ваш этап уже согласован. Отменить принятое решение и вернуть план на доработку нельзя.')
         permitted = version.status == 'SUBMITTED' and (role != 'CEO' or ready(review))
         permitted |= version.status == 'APPROVED' and role in {'CEO', 'ADMIN'}
         if not permitted:
@@ -171,12 +173,14 @@ def panel(version, user):
                          'owners':route_by_section.get(section,{}).get('owners',[])})
     profile_ready=departments_ready(review)
     admin_price_override=submitted and role=='ADMIN' and profile_ready and not estimator_decision
+    own_section=ROLE_SECTIONS.get(role)
+    own_stage_open=bool(own_section and own_section not in approved)
     return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),
             'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),
             'approval_route_editable':any(row['editable'] for row in route),
             'can_final_approve': submitted and (authorized(user,version,'CEO','CEO') and ready(review) or admin_price_override),
             'admin_price_override':admin_price_override,
-            'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
+            'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES and own_stage_open or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
             'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'} and bool(estimator_decision),
             'review_history': version.review_rounds.prefetch_related('decisions').order_by('-number'),
             'latest_rejection': latest_rejection}

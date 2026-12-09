@@ -144,6 +144,8 @@ def transition(user,schedule,action,comment=''):
         approved=set(review.decisions.filter(action='APPROVE').values_list('section',flat=True))
         if role=='CEO' and not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу РММ и Службу СБО.')
         if action=='reject':
+            if schedule.status=='SUBMITTED' and role in DEPARTMENT_ROLES and section in approved:
+                raise ValidationError('Ваш этап уже согласован. Отменить принятое решение и вернуть СМГ на доработку нельзя.')
             if role=='ESTIMATOR' and not schedule.estimate_reviews.filter(assigned_to=user,status='OPEN').exists():raise PermissionDenied
             if not comment.strip():raise ValidationError('Укажите причину возврата.')
             schedule.status='DRAFT'

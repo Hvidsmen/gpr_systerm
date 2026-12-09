@@ -252,6 +252,17 @@ class ApprovalWorkflowTests(TestCase):
         self.assertEqual((decision.actor,decision.actor_role,decision.comment),(rmm,'RMM_SERVICE','РММ согласовано'))
         task.refresh_from_db();self.assertEqual(task.status,'DONE')
 
+    def test_approver_cannot_return_plan_after_approving_own_section(self):
+        version=self.submit();rmm=self.approvers['RMM_SERVICE']
+        version=GlobalPlanService.transition(version,rmm,'approve_rmm','РММ согласовано')
+        self.client.force_login(rmm);url=reverse('planning:global_detail',args=[version.pk])
+        page=self.client.get(url);self.assertFalse(page.context['can_return'])
+        self.assertNotContains(page,'Причина возврата')
+        with self.assertRaisesMessage(ValidationError,'Ваш этап уже согласован'):
+            GlobalPlanService.transition(version,rmm,'reject','План согласован')
+        version.refresh_from_db();self.assertEqual(version.status,'SUBMITTED')
+        self.assertFalse(current_review(version).decisions.filter(section='RMM',action='REJECT').exists())
+
     def test_upgrade_adds_rmm_to_open_round_without_changing_decisions(self):
         from importlib import import_module
         from types import SimpleNamespace
