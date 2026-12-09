@@ -48,6 +48,25 @@ class EmployeeRemoteSearchTests(TestCase):
         archived = self.client.get(url, {'q': 'OLD-1', 'active': '0'}).json()['items']
         self.assertEqual([item['id'] for item in archived], [self.archived.pk])
 
+    def test_movement_search_uses_zup_name_and_position_and_explains_archived_employee(self):
+        zup_only=Employee.objects.create(company=self.company,zup_full_name='Блинов Владимир Геннадьевич',
+            zup_position_name='Слесарь по ремонту дорожно-строительной техники',zup_ref='a'*32,is_active=True)
+        archived=Employee.objects.create(company=self.company,zup_full_name='Кравцов Игорь Игоревич',
+            zup_position_name='Машинист',zup_ref='b'*32,is_active=False)
+        url=reverse('personnel:employee_search')
+        found=self.client.get(url,{'scope':'movement','kind':'ARRIVAL','q':'Блинов Слесарь'}).json()['items']
+        self.assertEqual([item['id'] for item in found],[zup_only.pk]);self.assertIn('Слесарь по ремонту',found[0]['text'])
+        inactive=self.client.get(url,{'scope':'movement','kind':'ARRIVAL','q':'Кравцов'}).json()['items']
+        self.assertEqual([item['id'] for item in inactive],[archived.pk]);self.assertTrue(inactive[0]['disabled'])
+        self.assertIn('архивный в ЗУП',inactive[0]['text'])
+
+    def test_movement_search_filters_employees_by_selected_position(self):
+        other_position=Position.objects.create(company=self.company,name='Электрогазосварщик')
+        wanted=Employee.objects.create(company=self.company,last_name='Сварщиков',first_name='Иван',position=other_position)
+        url=reverse('personnel:employee_search')
+        result=self.client.get(url,{'scope':'movement','kind':'ARRIVAL','position':other_position.pk}).json()['items']
+        self.assertEqual([item['id'] for item in result],[wanted.pk])
+
     def test_remote_widget_renders_selected_employee_not_full_catalogue(self):
         selected = Employee.objects.get(company=self.company, employee_number='R-104')
 

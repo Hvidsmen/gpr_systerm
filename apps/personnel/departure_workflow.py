@@ -3,6 +3,7 @@ import re
 
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from core.permissions import role_code
@@ -83,7 +84,7 @@ def travel_details_complete(row):
     required=(row.planning_position_name,row.position_name,row.construction_object_id,
               row.from_camp_id if row.kind!='ARRIVAL' else row.to_camp_id,row.movement_date,
               row.base_city,row.phone,row.request_number)
-    if not is_dudinka_location(movement_location(row)):required+= (row.planned_hub_departure_date,)
+    if not is_dudinka_location(movement_location(row)):required+= (row.planned_hub_departure_date,row.hub_transport)
     return all(required) and (row.kind!='ARRIVAL' or bool(row.employment_kind))
 
 
@@ -161,7 +162,7 @@ def sync_approval_task(row,user=None):
 
 
 @transaction.atomic
-def cancel_request(user,row,reason):
+def cancel_request(user,row,reason,cancellation_kind='OTHER'):
     row=MovementReviewRequest.objects.select_for_update().get(pk=row.pk,company=user.company)
     role=role_code(user)
     if role not in {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'}:raise PermissionDenied('Отмена заявки недоступна для вашей роли.')
@@ -173,12 +174,20 @@ def cancel_request(user,row,reason):
         raise ValidationError('Заявку нельзя отменить после начала фактического маршрута или повторно.')
     reason=reason.strip()
     if not reason:raise ValidationError('Укажите причину отмены заявки.')
+    kinds=dict(MovementReviewRequest.CANCELLATION_KINDS)
+    if cancellation_kind not in kinds:raise ValidationError('Выберите вид причины отмены.')
     row.cancelled_from_status=row.status;row.cancelled_from_travel_status=row.travel_status
-    row.status='CANCELLED';row.cancellation_reason=reason;row.cancelled_by=user;row.cancelled_at=timezone.now();row.travel_status='Отменено'
-    row.save(update_fields=['status','cancellation_reason','cancelled_from_status','cancelled_from_travel_status',
+    row.status='CANCELLED';row.cancellation_kind=cancellation_kind;row.cancellation_reason=reason
+    row.withholding_statement_required=cancellation_kind=='NO_SHOW_UNEXCUSED'
+    row.withholding_statement_received_at=None;row.withholding_statement_received_by=None
+    row.cancelled_by=user;row.cancelled_at=timezone.now();row.travel_status='Отменено'
+    row.save(update_fields=['status','cancellation_kind','cancellation_reason','withholding_statement_required',
+        'withholding_statement_received_at','withholding_statement_received_by','cancelled_from_status','cancelled_from_travel_status',
         'cancelled_by','cancelled_at','travel_status','updated_at'])
     restore_recommendation(row)
-    log(row,user,'Заявка отменена',reason)
+    comment=f'{kinds[cancellation_kind]}. {reason}'
+    if row.withholding_statement_required:comment+=' Необходимо получить заявление на удержание при следующем заезде.'
+    log(row,user,'Заявка отменена',comment)
     task=sync_approval_task(row,user)
     if task and not approval_rows(row).exclude(status='CANCELLED').exists() and task.status!='SUPERSEDED':state(task,'SUPERSEDED',user,reason)
     return row
@@ -207,9 +216,11 @@ def restore_cancelled_request(user,row,comment):
     if not comment:raise ValidationError('Укажите комментарий к восстановлению заявки.')
     previous_reason=row.cancellation_reason;target_status=cancelled_restore_status(row)
     row.status=target_status;row.travel_status=row.cancelled_from_travel_status
-    row.cancellation_reason='';row.cancelled_by=None;row.cancelled_at=None
+    row.cancellation_kind='';row.cancellation_reason='';row.withholding_statement_required=False
+    row.withholding_statement_received_at=None;row.withholding_statement_received_by=None;row.cancelled_by=None;row.cancelled_at=None
     row.cancelled_from_status='';row.cancelled_from_travel_status=''
-    row.save(update_fields=['status','travel_status','cancellation_reason','cancelled_by','cancelled_at',
+    row.save(update_fields=['status','travel_status','cancellation_kind','cancellation_reason','withholding_statement_required',
+        'withholding_statement_received_at','withholding_statement_received_by','cancelled_by','cancelled_at',
         'cancelled_from_status','cancelled_from_travel_status','updated_at'])
     if row.recommendation_planned_on:
         camp=row.to_camp if row.kind=='ARRIVAL' else row.from_camp
@@ -219,6 +230,27 @@ def restore_cancelled_request(user,row,comment):
     log(row,user,'Отменённая заявка восстановлена',f'{comment}\nПричина предыдущей отмены: {previous_reason}')
     sync_approval_task(row,user)
     return row
+
+
+def withholding_identity(row):
+    identity=Q(person_id=row.person_id)
+    if row.pool_candidate_id:identity|=Q(pool_candidate_id=row.pool_candidate_id)
+    employee_id=row.person.employee_id if row.person_id else None
+    if employee_id:identity|=Q(person__employee_id=employee_id)
+    return identity
+
+
+@transaction.atomic
+def receive_withholding_statements(user,row):
+    if role_code(user) not in {'ADMIN','HR_HEAD','PEREVAKHTA_SPECIALIST','PERSONNEL_SPECIALIST'}:
+        raise PermissionDenied('Подтвердить получение заявления может специалист по перевахте или персоналу.')
+    pending=MovementReviewRequest.objects.select_for_update().filter(withholding_identity(row),company=user.company,
+        status='CANCELLED',withholding_statement_required=True,withholding_statement_received_at__isnull=True).exclude(pk=row.pk)
+    request_ids=list(pending.values_list('pk',flat=True))
+    if not request_ids:raise ValidationError('Нет неподтверждённых заявлений на удержание.')
+    now=timezone.now();pending.update(withholding_statement_received_at=now,withholding_statement_received_by=user,updated_at=now)
+    log(row,user,'Получено заявление на удержание',f'Закрыто предупреждений: {len(request_ids)}. Отменённые заявки: {", ".join(map(str,request_ids))}.')
+    return len(request_ids)
 
 
 @transaction.atomic

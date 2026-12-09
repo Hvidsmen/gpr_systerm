@@ -81,7 +81,7 @@
       if (this.remoteUrl) {
         const form = select.form;
         const preserveSelection = new Set((select.dataset.remotePreserveSelectionFields || '').split(',').map(value => value.trim()).filter(Boolean));
-        const contextFields = ['kind', 'project', 'camp', 'date', 'shift', 'building'].map(key => {
+        const contextFields = ['kind', 'project', 'camp', 'date', 'shift', 'building', 'position', 'positionName'].map(key => {
           const name = select.dataset['remote' + key[0].toUpperCase() + key.slice(1) + 'Field'];
           const field = name && form?.elements.namedItem(name);
           return field ? {key, field} : null;
@@ -203,13 +203,13 @@
       if (this.select.dataset.remoteIncludeArchived === 'true') url.searchParams.set('active', '0');
       if (this.select.dataset.remoteScope) url.searchParams.set('scope', this.select.dataset.remoteScope);
       const form = this.select.form;
-      for (const key of ['kind', 'project', 'camp', 'date', 'shift', 'building']) {
+      for (const key of ['kind', 'project', 'camp', 'date', 'shift', 'building', 'position', 'positionName']) {
         const fieldName = this.select.dataset['remote' + key[0].toUpperCase() + key.slice(1) + 'Field'];
         const field = fieldName && form?.elements.namedItem(fieldName);
         const values = field instanceof HTMLSelectElement && field.multiple
           ? [...field.selectedOptions].map(option => option.value).filter(Boolean)
           : field?.value ? [field.value] : [];
-        values.forEach(value => url.searchParams.append(key, value));
+        values.forEach(value => url.searchParams.append(key.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase()), value));
       }
       this.search.setAttribute('aria-busy', 'true');
       try {
@@ -227,6 +227,7 @@
           if (Object.hasOwn(item, 'staff_group')) option.dataset.employeeStaffGroup = item.staff_group || 'Без группы';
           if (Object.hasOwn(item, 'position_label')) option.dataset.employeePositionLabel = item.position_label || 'Должность не указана';
           if (Object.hasOwn(item, 'position')) option.dataset.employeePosition = item.position || '';
+          if (Object.hasOwn(item, 'phone')) option.dataset.employeePhone = item.phone || '';
           if (Object.hasOwn(item, 'disabled')) option.disabled = Boolean(item.disabled);
           option.selected = selected.has(value);
         });

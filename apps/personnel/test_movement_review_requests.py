@@ -18,6 +18,7 @@ from apps.projects.models import ConstructionObject, Project
 from apps.resources.models import Employee, Position
 from . import housing
 from .models import BaseCity, Board, Camp, CampObjectLink, MovementExcelSiteMapping, MovementReviewRequest, Person, StaffingGroup, StaffingSlot
+from .recruitment_models import TalentPoolCandidate
 
 
 class MovementReviewRequestTests(TestCase):
@@ -45,8 +46,8 @@ class MovementReviewRequestTests(TestCase):
         row.planning_position_name=row.planning_position_name or 'Должность СМГ';row.position_name=row.position_name or 'Должность сотрудника'
         row.construction_object=self.obj;row.base_city='Норильск';row.phone='8 900 000-00-00';row.request_number='123'
         row.travel_time='08:30';row.travel_status='Ожидается';row.employment_kind=row.employment_kind or 'STAFF'
-        row.planned_hub_departure_date=timezone.localdate();row.planned_hub_departure_time='12:30'
-        row.save(update_fields=['planning_position_name','position_name','construction_object','base_city','phone','request_number','travel_time','travel_status','employment_kind','planned_hub_departure_date','planned_hub_departure_time','updated_at'])
+        row.planned_hub_departure_date=timezone.localdate();row.planned_hub_departure_time='12:30';row.hub_transport='SHIFT_BUS'
+        row.save(update_fields=['planning_position_name','position_name','construction_object','base_city','phone','request_number','travel_time','travel_status','employment_kind','planned_hub_departure_date','planned_hub_departure_time','hub_transport','updated_at'])
 
     @override_settings(STAGING_MODE=True,EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
         PORTAL_PUBLIC_URL='http://192.168.70.9:8002/')
@@ -235,6 +236,7 @@ class MovementReviewRequestTests(TestCase):
             'position_name':'Электромонтёр справочника','construction_object':self.obj.pk,'camp':self.camp.pk,'movement_date':changed_date.isoformat(),
             'base_city_choice':'','new_base_city':'Уфа','phone':'8 900 000-00-00','request_number':'302','travel_time':'08:45',
             'planned_hub_departure_date':changed_date.isoformat(),'planned_hub_departure_time':'12:30',
+            'hub_transport':'SHIFT_BUS',
             'travel_status':'Прибыл','note':'Рейс подтверждён',
         })
         self.assertRedirects(response,reverse('personnel:movement_reviews')+'#movement-requests',fetch_redirect_response=False)
@@ -264,6 +266,7 @@ class MovementReviewRequestTests(TestCase):
             'position_name':'Электромонтёр справочника','construction_object':self.obj.pk,'camp':self.camp.pk,'movement_date':changed_date.isoformat(),
             'base_city_choice':'','new_base_city':'Уфа','phone':'8 999 111-22-33','request_number':'302','travel_time':'08:45',
             'planned_hub_departure_date':changed_date.isoformat(),'planned_hub_departure_time':'12:30',
+            'hub_transport':'SHIFT_BUS',
             'travel_status':'Прибыл','note':'Данные исправлены',
         })
         self.assertRedirects(response,reverse('personnel:movement_review_accept',args=[request_row.pk]),fetch_redirect_response=False)
@@ -364,11 +367,11 @@ class MovementReviewRequestTests(TestCase):
         self.client.force_login(self.reviewer);url=reverse('personnel:movement_reviews')
         response=self.client.get(url,{'q':'EXPORT-ONE','status':'OPEN','source':'DISPATCHER','export':'xlsx'})
         self.assertEqual(response.status_code,200);book=load_workbook(BytesIO(response.content),read_only=True);sheet=book.active
-        self.assertEqual(sheet.max_row,2);self.assertEqual(sheet.cell(1,12).value,'№ заявки');self.assertEqual(sheet.cell(2,12).value,'EXPORT-ONE')
+        self.assertEqual(sheet.max_row,2);self.assertEqual(sheet.cell(1,14).value,'№ заявки');self.assertEqual(sheet.cell(2,14).value,'EXPORT-ONE')
         self.assertEqual(sheet.cell(2,5).value,'Экспортируемая должность');book.close()
         selected=self.client.post(url,{'review_action':'bulk_export','selected':[target.pk]})
         self.assertEqual(selected.status_code,200);book=load_workbook(BytesIO(selected.content),read_only=True);sheet=book.active
-        self.assertEqual(sheet.max_row,2);self.assertEqual(sheet.cell(2,12).value,'EXPORT-ONE');book.close()
+        self.assertEqual(sheet.max_row,2);self.assertEqual(sheet.cell(2,14).value,'EXPORT-ONE');book.close()
         page=self.client.get(url);self.assertContains(page,'Выгрузить Excel');self.assertContains(page,'Выгрузить выбранные')
         self.assertContains(page,'data-movement-select-all')
 
@@ -570,7 +573,7 @@ class MovementReviewRequestTests(TestCase):
             'construction_object':self.obj.pk,'camp':self.camp.pk,'movement_date':day.isoformat(),
             'departure_destination':'REST',
             'base_city_choice':'','new_base_city':'Норильск','phone':'8 900 000-00-00',
-            'planned_hub_departure_date':day.isoformat(),'travel_status':'Ожидается','note':'',
+            'planned_hub_departure_date':day.isoformat(),'hub_transport':'SHIFT_BUS','travel_status':'Ожидается','note':'',
         })
         self.assertRedirects(saved,url,fetch_redirect_response=False)
         row.refresh_from_db();self.assertIsNone(row.travel_time);self.assertIsNone(row.planned_hub_departure_time)
@@ -801,9 +804,10 @@ class MovementReviewRequestTests(TestCase):
         self.client.force_login(self.reviewer);url=reverse('personnel:movements');day=timezone.localdate()
         page=self.client.get(url,{'camp':self.camp.pk});snapshot=page.context['form'].initial['snapshot']
         response=self.client.post(url,{'workflow_action':'move','camp':self.camp.pk,'kind':'ARRIVAL','date':day,
-            'employees':[self.employee.pk],'snapshot':snapshot})
+            'employees':[self.employee.pk],f'phone_{self.employee.pk}':'8 999 123-45-67','snapshot':snapshot})
         self.assertEqual(response.status_code,302);self.assertFalse(self.person.stays.exists())
         row=MovementReviewRequest.objects.get();self.assertEqual(row.requested_by,self.reviewer);self.assertEqual(row.source,'DISPATCHER')
+        self.assertEqual(row.phone,'8 999 123-45-67')
 
     def test_transport_dispatcher_cannot_accept_request(self):
         housing.request_moves(self.personnel,'ARRIVAL',self.camp,timezone.localdate(),[self.person])
@@ -860,6 +864,48 @@ class MovementReviewRequestTests(TestCase):
         self.assertEqual([row.pk for row in page.context['dispatcher_review_requests']],[overdue.pk])
         self.assertTrue(page.context['dispatcher_review_requests'][0].is_overdue)
         self.assertContains(page,'Просрочено: 3 дн.');self.assertNotContains(page,f'housing/movement-requests/{current.pk}/')
+
+    def test_ticket_overdue_uses_ticket_arrival_date_not_original_request_date(self):
+        today=timezone.localdate();past=today-timedelta(days=3);future=today+timedelta(days=2)
+        rescheduled_future=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=past,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA',tickets_ready=True)
+        rescheduled_past=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=future,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA',tickets_ready=True)
+        MovementReviewRequest.objects.filter(pk=rescheduled_future.pk).update(movement_date=future)
+        MovementReviewRequest.objects.filter(pk=rescheduled_past.pk).update(movement_date=past)
+        self.client.force_login(self.reviewer);page=self.client.get(reverse('personnel:movement_reviews'),{'overdue':'1'})
+        ids=[row.pk for row in page.context['dispatcher_review_requests']]
+        self.assertIn(rescheduled_past.pk,ids);self.assertNotIn(rescheduled_future.pk,ids)
+
+    def test_unexcused_no_show_warns_next_request_until_statement_received(self):
+        from .departure_workflow import cancel_request
+        day=timezone.localdate();previous=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',
+            movement_date=day,to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA')
+        cancel_request(self.admin,previous,'Сотрудник не вышел на связь','NO_SHOW_UNEXCUSED')
+        current=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=day,
+            to_camp=self.camp,requested_by=self.personnel,status='PEREVAKHTA')
+        self.client.force_login(self.admin);url=reverse('personnel:movement_review_accept',args=[current.pk])
+        page=self.client.get(url);self.assertContains(page,'Нужно получить заявление на удержание')
+        response=self.client.post(url,{'workflow_action':'withholding_received'});self.assertRedirects(response,url)
+        previous.refresh_from_db();self.assertIsNotNone(previous.withholding_statement_received_at)
+        self.assertEqual(previous.withholding_statement_received_by,self.admin)
+        self.assertNotContains(self.client.get(url),'Нужно получить заявление на удержание')
+
+    def test_personal_data_is_snapshotted_and_transport_is_required(self):
+        self.employee.zup_card={'birth_date':'1987-05-04'};self.employee.save(update_fields=['zup_card'])
+        pool=TalentPoolCandidate.objects.create(company=self.company,full_name='Новый Сотрудник',created_by=self.admin,
+            source_data={'birth_date':'1990-02-03','passport':'1234 567890'})
+        person=Person.objects.create(company=self.company,full_name=pool.full_name)
+        row=MovementReviewRequest.objects.create(company=self.company,person=person,pool_candidate=pool,kind='ARRIVAL',
+            movement_date=timezone.localdate(),to_camp=self.camp,requested_by=self.personnel)
+        self.assertEqual(row.birth_date.isoformat(),'1990-02-03');self.assertEqual(row.passport,'1234 567890')
+        staff=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',movement_date=timezone.localdate(),
+            to_camp=self.camp,requested_by=self.personnel)
+        self.assertEqual(staff.birth_date.isoformat(),'1987-05-04')
+        self.complete_trip_details(staff);staff.hub_transport='';staff.save(update_fields=['hub_transport','updated_at'])
+        from .departure_workflow import travel_details_complete
+        self.assertFalse(travel_details_complete(staff));staff.hub_transport='HELICOPTER';staff.save(update_fields=['hub_transport','updated_at'])
+        self.assertTrue(travel_details_complete(staff))
 
     def test_departure_detail_returns_to_departure_tab_and_uses_cancel_dialog(self):
         day=timezone.localdate();row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='DEPARTURE',

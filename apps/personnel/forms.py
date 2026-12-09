@@ -149,9 +149,14 @@ class MovementForm(forms.Form):
     kind=forms.ChoiceField(label='Вид заявки',choices=[('ARRIVAL','Заезд'),('DEPARTURE','Выезд'),('TRANSFER','Перевод в другое местонахождение')])
     date=forms.DateField(label='Плановая дата поездки',widget=forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}))
     camp=forms.ModelChoiceField(label='Местонахождение заезда / исходное местонахождение',queryset=None)
+    position=forms.ModelChoiceField(label='Должность',queryset=Position.objects.none(),required=False,empty_label='Все должности',
+        help_text='Выберите должность, затем сотрудника. Если должности ещё нет в справочнике, введите её ниже.')
+    new_position_name=forms.CharField(label='Новая должность вручную',max_length=250,required=False,
+        help_text='Используется для поиска сотрудников по должности ЗУП, которой ещё нет в локальном справочнике.')
     employees=forms.ModelMultipleChoiceField(label='Сотрудники',queryset=None,widget=RemoteEmployeeSelectMultiple(attrs={
         'size':8,'data-personnel-searchable':'','data-remote-scope':'movement',
         'data-remote-kind-field':'kind','data-remote-camp-field':'camp','data-remote-date-field':'date',
+        'data-remote-position-field':'position','data-remote-position-name-field':'new_position_name',
         'data-remote-preserve-selection-fields':'date',
     }))
     target=forms.ModelChoiceField(label='Местонахождение назначения',queryset=None,required=False)
@@ -169,6 +174,7 @@ class MovementForm(forms.Form):
         allow_direct=allow_direct and day<=timezone.localdate()
         super().__init__(*args,**kwargs)
         self.fields['camp'].queryset=Camp.objects.filter(company=company).order_by('name','pk')
+        self.fields['position'].queryset=Position.objects.filter(company=company).order_by('name','pk')
         self.initial.setdefault('camp',camp.pk)
         kind=self.data.get('kind',self.initial.get('kind','ARRIVAL'))
         suffix={'ARRIVAL':'заезда','DEPARTURE':'выезда','TRANSFER':'перевода'}.get(kind,'поездки')
@@ -206,12 +212,22 @@ class MovementForm(forms.Form):
                 if key.startswith(prefix) and key[len(prefix):].isdigit():
                     departure_details.setdefault(key[len(prefix):],{})[field]=value
         self.fields['employees'].widget.attrs['data-departure-details']=json.dumps(departure_details,ensure_ascii=False)
+        selected_values=self.data.getlist('employees') if self.is_bound else self.initial.get('employees',[])
+        if not isinstance(selected_values,(list,tuple,set)):selected_values=[selected_values]
+        selected_ids=[]
+        for value in selected_values:
+            raw=getattr(value,'pk',value)
+            if str(raw).isdigit():selected_ids.append(int(raw))
+        employee_phones={str(pk):phone or '' for pk,phone in employees.filter(pk__in=selected_ids).values_list('pk','phone')}
+        for key,value in self.data.items():
+            if key.startswith('phone_') and key[6:].isdigit():employee_phones[key[6:]]=value
+        self.fields['employees'].widget.attrs['data-employee-phones']=json.dumps(employee_phones,ensure_ascii=False)
         by_camp={}
         for camp_id,employee_id in present_stays(company,day).exclude(person__employee=None).values_list('camp_id','person__employee_id'):
             by_camp.setdefault(str(camp_id),[]).append(str(employee_id))
         self.fields['employees'].widget.attrs['data-present-by-camp']=json.dumps(by_camp)
         self.fields['employees'].widget.attrs['data-active-employees']=','.join(str(pk) for pk in employees.filter(is_active=True).values_list('pk',flat=True))
-        self.fields['employees'].label_from_instance=lambda e:e.display_name+(' · '+str(e.position) if e.position_id else '')+(' · № '+e.employee_number if e.employee_number else '')+(' · архивный, находится в местонахождении' if not e.is_active else '')
+        self.fields['employees'].label_from_instance=lambda e:e.display_name+(' · '+e.display_position if e.display_position else '')+(' · № '+e.employee_number if e.employee_number else '')+(' · архивный, находится в местонахождении' if not e.is_active else '')
         if fixed_employee:
             self.initial['employees']=[fixed_employee]
             self.fields['employees'].queryset=self.fields['employees'].queryset.filter(pk=fixed_employee)
@@ -222,6 +238,8 @@ class MovementForm(forms.Form):
         if 'direct_fact' in self.fields:self.fields['direct_fact'].widget.attrs['class']='form-check-input'
     def clean(self):
         data=super().clean()
+        manual=' '.join((data.get('new_position_name') or '').split());data['new_position_name']=manual
+        if data.get('position') and manual:self.add_error('new_position_name','Выберите должность из списка или введите новую, но не оба варианта.')
         camp=data.get('camp') or self.camp
         employees=data.get('employees')
         if employees:
@@ -258,8 +276,9 @@ class MovementReviewForm(StyledModelForm):
         help_text='Если нужного города ещё нет в списке, введите его здесь — он сразу добавится в справочник.')
     class Meta:
         model=MovementReviewRequest
-        fields=['employment_kind','planning_position_name','position_name','construction_object','departure_destination','movement_date','phone','request_number','travel_time','planned_hub_departure_date','planned_hub_departure_time','note']
+        fields=['employment_kind','planning_position_name','position_name','construction_object','departure_destination','movement_date','phone','birth_date','passport','request_number','travel_time','planned_hub_departure_date','planned_hub_departure_time','hub_transport','note']
         widgets={'movement_date':forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}),'travel_time':forms.TimeInput(format='%H:%M',attrs={'type':'time'}),
+                 'birth_date':forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}),
                  'planned_hub_departure_date':forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}),'planned_hub_departure_time':forms.TimeInput(format='%H:%M',attrs={'type':'time'})}
     def __init__(self,*args,confirm=False,**kwargs):
         super().__init__(*args,**kwargs);self.confirm=confirm
@@ -302,7 +321,7 @@ class MovementReviewForm(StyledModelForm):
         self.fields['planning_position_name'].group_heading='Сотрудник и привязка'
         self.fields['planning_position_name'].group_help='Проверьте должности, проект и обслуживающее местонахождение.'
         self.fields['base_city_choice'].group_heading='Контакты и заявка'
-        self.fields['base_city_choice'].group_help='Город назначения и телефон. Номер заявки присваивается автоматически.'
+        self.fields['base_city_choice'].group_help='Город назначения, телефон и данные сотрудника. Номер заявки присваивается автоматически.'
         self.fields['movement_date'].group_heading='1. '+('Прибытие в ОП Дудинка' if self.instance.kind=='ARRIVAL' else 'Выезд из местонахождения')
         self.fields['movement_date'].group_help='Плановые дата и время первого участка маршрута.'
         self.fields['planned_hub_departure_date'].group_heading='2. Выезд из ОП Дудинка'
@@ -312,14 +331,14 @@ class MovementReviewForm(StyledModelForm):
             self.fields['movement_date'].label='Плановая дата прибытия в ОП Дудинка'
             self.fields['travel_time'].label='Плановое время прибытия в ОП Дудинка'
         self.order_fields(['employment_kind','planning_position_name','position_name','construction_object','camp','departure_destination',
-            'base_city_choice','new_base_city','phone','request_number','movement_date','travel_time',
-            'planned_hub_departure_date','planned_hub_departure_time','note'])
+            'base_city_choice','new_base_city','phone','birth_date','passport','request_number','movement_date','travel_time',
+            'planned_hub_departure_date','planned_hub_departure_time','hub_transport','note'])
         if confirm:
             from .departure_workflow import is_dudinka_location
             camp_id=self.data.get('camp') if self.is_bound else self.initial.get('camp')
             selected_camp=self.fields['camp'].queryset.filter(pk=camp_id).first() if camp_id else None
             required=['planning_position_name','position_name','construction_object','camp','movement_date','phone']
-            if not is_dudinka_location(selected_camp):required.append('planned_hub_departure_date')
+            if not is_dudinka_location(selected_camp):required.extend(['planned_hub_departure_date','hub_transport'])
             if self.instance.kind=='ARRIVAL':required.append('employment_kind')
             if self.instance.kind=='DEPARTURE':required.append('departure_destination')
             for name in required:self.fields[name].required=True

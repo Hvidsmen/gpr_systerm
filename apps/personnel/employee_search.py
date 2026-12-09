@@ -17,24 +17,27 @@ def search(request):
     require_roles(request.user, ROLES)
     query = Employee.objects.filter(company=request.user.company).select_related('position')
     scope = request.GET.get('scope')
+    search_text=request.GET.get('q', '').strip()
+    movement_kind=''
     lodging_kind = ''
     lodging_camp_id = None
     lodging_residents = None
     if scope == 'movement':
-        kind = request.GET.get('kind', 'ARRIVAL')
-        if kind == 'ARRIVAL':
+        movement_kind = request.GET.get('kind', 'ARRIVAL')
+        if movement_kind == 'ARRIVAL' and not search_text:
             query = query.filter(is_active=True)
         else:
-            from .housing import present_stays
-            try:
-                day = forms.DateField().clean(request.GET.get('date')) or timezone.localdate()
-            except forms.ValidationError:
-                day = timezone.localdate()
-            present = present_stays(request.user.company, day)
-            camp = request.GET.get('camp')
-            if camp and camp.isdigit():
-                present = present.filter(camp_id=camp)
-            query = query.filter(pk__in=present.values('person__employee_id'))
+            if movement_kind != 'ARRIVAL':
+                from .housing import present_stays
+                try:
+                    day = forms.DateField().clean(request.GET.get('date')) or timezone.localdate()
+                except forms.ValidationError:
+                    day = timezone.localdate()
+                present = present_stays(request.user.company, day)
+                camp = request.GET.get('camp')
+                if camp and camp.isdigit():
+                    present = present.filter(camp_id=camp)
+                query = query.filter(pk__in=present.values('person__employee_id'))
     elif scope == 'lodging':
         from .lodging import present
         lodging_kind = request.GET.get('kind', 'CHECKIN')
@@ -58,11 +61,21 @@ def search(request):
         )
     elif scope != 'assignment':
         query = query.exclude(personnel_card__dispatcher_removed_at__isnull=False)
-    for term in request.GET.get('q', '').strip().split()[:6]:
+    position_id=request.GET.get('position','')
+    position_name=' '.join(request.GET.get('position_name','').split())
+    if position_id.isdigit():
+        from apps.resources.models import Position
+        selected=Position.objects.filter(company=request.user.company,pk=position_id).first()
+        if selected:
+            query=query.filter(Q(position=selected)|Q(zup_position_name__iexact=selected.name)|Q(zup_card__staffing_position__icontains=selected.name))
+    elif position_name:
+        query=query.filter(Q(position__name__icontains=position_name)|Q(zup_position_name__icontains=position_name)|Q(zup_card__staffing_position__icontains=position_name))
+    for term in search_text.split()[:6]:
         query = query.filter(
-            Q(last_name__icontains=term) | Q(first_name__icontains=term) |
+            Q(zup_full_name__icontains=term) | Q(last_name__icontains=term) | Q(first_name__icontains=term) |
             Q(middle_name__icontains=term) | Q(employee_number__icontains=term) |
-            Q(position__name__icontains=term)
+            Q(position__name__icontains=term) | Q(zup_position_name__icontains=term) |
+            Q(zup_card__staffing_position__icontains=term)
         )
     query = query.distinct().order_by('last_name', 'first_name', 'middle_name', 'employee_number', 'pk')
     page = Paginator(query, 50).get_page(request.GET.get('page'))
@@ -78,11 +91,16 @@ def search(request):
         label = employee.display_name
         if employee.employee_number:
             label += f' · № {employee.employee_number}'
-        if employee.position_id:
-            label += f' · {employee.position}'
+        if employee.display_position:
+            label += f' · {employee.display_position}'
         if not employee.is_active:
-            label += ' · архивный'
+            label += ' · архивный в ЗУП'
         item = {'id': employee.pk, 'text': label}
+        if scope == 'movement':
+            item['phone'] = employee.phone or ''
+        if scope == 'movement' and movement_kind == 'ARRIVAL' and not employee.is_active:
+            item['text'] += ' · нельзя выбрать для заезда'
+            item['disabled'] = True
         resident = resident_by_employee.get(employee.pk)
         if lodging_kind == 'CHECKIN' and resident:
             item['text'] += f' · уже заселён: {resident.camp} · {resident.bed}'

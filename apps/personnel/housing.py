@@ -223,7 +223,7 @@ def move(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=
 
 
 @transaction.atomic
-def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',approval_batch=None,base_city=''):
+def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',approval_batch=None,base_city='',phone_by_employee=None):
     if camp.company_id!=user.company_id or target and target.company_id!=user.company_id:raise ValidationError('Местонахождение другой компании.')
     # A request contains a planned movement date, so it may be in the future.
     # The fact-editing window applies only to today and historical dates.
@@ -256,11 +256,14 @@ def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',
         employee=person.employee
         request_camp=target if kind=='TRANSFER' else camp
         construction_object,site_object=request_object_pair(person,day,request_camp)
+        phone=(employee.phone if employee else '') or person.phone
+        if phone_by_employee and employee:
+            phone=phone_by_employee.get(str(employee.pk),phone)
         rows.append(MovementReviewRequest(company=user.company,person=person,kind=kind,movement_date=day,
             from_camp=camp if kind!='ARRIVAL' else None,to_camp=target if kind=='TRANSFER' else camp if kind=='ARRIVAL' else None,
             departure_destination=departure_destination if kind=='DEPARTURE' else 'CAMP' if kind=='TRANSFER' else '',requested_by=user,approval_batch=approval_batch,
             employment_kind='TRANSFER' if kind=='TRANSFER' else 'STAFF',planning_position_name=planning_position_name(person,day),position_name=employee.display_position if employee else '',
-            construction_object=construction_object,site_object=site_object,site=site_object.name if site_object else request_camp.name,phone=(employee.phone if employee else '') or person.phone,
+            construction_object=construction_object,site_object=site_object,site=site_object.name if site_object else request_camp.name,phone=phone,
             base_city=normalized_base_city,travel_status='Ожидается',note=comment))
     for row in rows:
         if row.kind in {'ARRIVAL','DEPARTURE','TRANSFER'} and row.source=='DISPATCHER':row.status='PENDING_APPROVAL'

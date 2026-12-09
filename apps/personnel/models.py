@@ -1,3 +1,4 @@
+from datetime import date
 from core.fact_history import ActualHistoryMixin
 from django.conf import settings
 from django.db import models
@@ -309,6 +310,12 @@ class MovementReviewRequest(PersonnelModel):
     SOURCES=[('DISPATCHER','Портал'),('EXCEL','Excel')]
     EMPLOYMENT_KINDS=[('STAFF','Штат'),('NEW','Новый'),('REHIRE','Повторный приём'),
         ('TRANSFER','Перевод'),('BUSINESS_TRIP','Командировка')]
+    HUB_TRANSPORTS=[('SHIFT_BUS','Вахтовый автобус'),('OFF_ROAD','Вездеходная техника'),
+        ('HELICOPTER','Вертолётный перелёт'),('BLIZNYAK','Близняк'),('SP4','СП-4'),
+        ('HOVERCRAFT','Воздушная подушка')]
+    CANCELLATION_KINDS=[('PLANS_CHANGED','Поездка больше не требуется'),('RESCHEDULED','Изменились сроки поездки'),
+        ('DATA_ERROR','Ошибка в заявке'),('NO_SHOW_EXCUSED','Не прибыл по уважительной причине'),
+        ('NO_SHOW_UNEXCUSED','Не прибыл без уважительной причины'),('OTHER','Другая причина')]
     # User-facing lifecycle stages are more precise than the persisted status:
     # one PENDING_APPROVAL or AT_HUB value contains several real workflow steps.
     LIFECYCLE_STAGES=[
@@ -344,10 +351,13 @@ class MovementReviewRequest(PersonnelModel):
     site=models.CharField('Участок',max_length=250,blank=True)
     base_city=models.CharField('Базовый город',max_length=150,blank=True)
     phone=models.CharField('Номер телефона',max_length=80,blank=True)
+    birth_date=models.DateField('Дата рождения',null=True,blank=True)
+    passport=models.CharField('Серия и номер паспорта',max_length=100,blank=True)
     request_number=models.CharField('№ заявки',max_length=50,blank=True)
     travel_time=models.TimeField('Время прилёта / вылета',null=True,blank=True)
     planned_hub_departure_date=models.DateField('Плановая дата выезда из ОП Дудинка',null=True,blank=True)
     planned_hub_departure_time=models.TimeField('Плановое время выезда из ОП Дудинка',null=True,blank=True)
+    hub_transport=models.CharField('Вид транспорта из ОП Дудинка',max_length=20,choices=HUB_TRANSPORTS,blank=True)
     travel_status=models.CharField('Статус поездки',max_length=80,blank=True)
     note=models.TextField('Комментарий / примечание',blank=True)
     reviewed_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,related_name='+')
@@ -367,7 +377,12 @@ class MovementReviewRequest(PersonnelModel):
     clearance_ready=models.BooleanField('Обходной лист имеется',default=False)
     clearance_document=models.FileField('Обходной лист',upload_to='personnel/clearance/%Y/%m/',blank=True)
     clearance_uploaded_at=models.DateTimeField(null=True,blank=True)
+    cancellation_kind=models.CharField('Вид причины отмены',max_length=24,choices=CANCELLATION_KINDS,blank=True)
     cancellation_reason=models.TextField('Причина отмены',blank=True)
+    withholding_statement_required=models.BooleanField('Требуется заявление на удержание',default=False)
+    withholding_statement_received_at=models.DateTimeField('Заявление на удержание получено',null=True,blank=True)
+    withholding_statement_received_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,
+        related_name='+',verbose_name='Заявление на удержание принял')
     cancelled_from_status=models.CharField('Статус до отмены',max_length=20,blank=True,editable=False)
     cancelled_from_travel_status=models.CharField('Статус поездки до отмены',max_length=80,blank=True,editable=False)
     cancelled_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,related_name='+')
@@ -383,6 +398,17 @@ class MovementReviewRequest(PersonnelModel):
             models.Index(fields=['company','approval_batch','status'],name='movement_batch_status'),
         ]
     def save(self,*args,**kwargs):
+        if self._state.adding:
+            source={}
+            if self.pool_candidate_id:
+                source=(self.pool_candidate.source_data or {})
+            employee=self.person.employee if self.person_id else None
+            employee_card=(employee.zup_card or {}) if employee else {}
+            if not self.birth_date:
+                raw=source.get('birth_date') or employee_card.get('birth_date')
+                try:self.birth_date=date.fromisoformat(str(raw)[:10]) if raw else None
+                except (TypeError,ValueError):pass
+            if not self.passport:self.passport=str(source.get('passport') or '').strip()[:100]
         if self.requested_movement_date is None and self.movement_date:
             self.requested_movement_date=self.movement_date
             if kwargs.get('update_fields') is not None:

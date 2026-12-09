@@ -287,6 +287,15 @@ def workspace(request, movements=False, movement_page='new'):
             direct=bool(form.cleaned_data.get('direct_fact'))
             operation=housing.move if direct else housing.request_moves
             options={'setup_direct':True} if direct else {'approval_batch':uuid4()}
+            if not direct:
+                phone_by_employee={}
+                for employee in selected:
+                    field_name=f'phone_{employee.pk}'
+                    phone=' '.join(request.POST.get(field_name,employee.phone or '').split())
+                    if field_name in request.POST and not phone:raise ValidationError(f'{employee.display_name}: укажите актуальный номер телефона.')
+                    if len(phone)>80:raise ValidationError(f'{employee.display_name}: номер телефона слишком длинный.')
+                    phone_by_employee[str(employee.pk)]=phone
+                options['phone_by_employee']=phone_by_employee
             common={'target':form.cleaned_data.get('target'),'comment':form.cleaned_data['comment'],'snapshot':form.cleaned_data['snapshot'],**options}
             @transaction.atomic
             def save_selected_movements():
@@ -511,7 +520,9 @@ def review_request_context(request,row_limit=1000):
     if source:qs=qs.filter(source=source)
     overdue_original_date=Q(requested_movement_date__lt=today)|Q(requested_movement_date__isnull=True,movement_date__lt=today)
     overdue_scope=(
-        Q(status__in=['OPEN','PENDING_APPROVAL','RETURNED','PEREVAKHTA'],hub_arrived_on__isnull=True)&overdue_original_date|
+        Q(status__in=['OPEN','PENDING_APPROVAL','RETURNED'],hub_arrived_on__isnull=True)&overdue_original_date|
+        Q(status='PEREVAKHTA',kind='ARRIVAL',tickets_ready=True,movement_date__lt=today,hub_arrived_on__isnull=True)|
+        Q(status='PEREVAKHTA',hub_arrived_on__isnull=True)&~Q(kind='ARRIVAL',tickets_ready=True)&overdue_original_date|
         Q(status='AT_HUB',planned_hub_departure_date__lt=today,hub_departed_on__isnull=True)|
         Q(status='EN_ROUTE',kind='ARRIVAL',final_arrived_on__isnull=True)&overdue_original_date
     )
@@ -595,6 +606,7 @@ def review_request_context(request,row_limit=1000):
         'review_statuses':MovementReviewRequest.LIFECYCLE_STAGES,'review_status_cards':status_cards,'review_sources':MovementReviewRequest.SOURCES,
         'review_filter_query':filter_query,'review_summary_query':summary_query,'review_has_filters':bool(filter_query),
         'review_export_query':export_params.urlencode(),'review_can_restore':user_role=='ADMIN',
+        'movement_cancellation_kinds':MovementReviewRequest.CANCELLATION_KINDS,
         'arrival_review_requests':rows if tab=='arrival' else [],'departure_review_requests':rows if tab=='departure' else [],
         'arrival_review_count':counts['arrival'],'departure_review_count':counts['departure'],
         'movement_review_open_count':counts['opened']}
@@ -733,7 +745,8 @@ def movement_reviews(request):
             with transaction.atomic():
                 if action=='bulk_cancel':
                     from .departure_workflow import cancel_request
-                    for row in rows:cancel_request(request.user,row,reason)
+                    cancellation_kind=request.POST.get('bulk_cancellation_kind') or 'OTHER'
+                    for row in rows:cancel_request(request.user,row,reason,cancellation_kind)
                 else:
                     if role_code(request.user)!='ADMIN':raise PermissionDenied('Восстановление доступно только администратору.')
                     from .departure_workflow import restore_cancelled_request
@@ -770,13 +783,13 @@ def movement_review_return_url(request):
 
 def movement_review_workbook(rows,filename):
     values=[['№','Направление','ФИО','Штат / новый / перевод','Должность ГПР/СМГ','Должность сотрудника',
-        'Участок','Проект','Местонахождение','Базовый город','Телефон','№ заявки','Исходная дата заявки',
-        'Маршрутная дата','Время','Выезд из ОП Дудинка','Статус','Источник','Комментарий','Создана']]
+        'Участок','Проект','Местонахождение','Базовый город','Телефон','Дата рождения','Серия и номер паспорта','№ заявки','Исходная дата заявки',
+        'Маршрутная дата','Время','Выезд из ОП Дудинка','Вид транспорта','Статус','Источник','Комментарий','Создана']]
     for number,row in enumerate(rows,start=1):
         values.append([number,row.get_kind_display(),row.person.display_name,row.get_employment_kind_display(),
             row.planning_position_name,row.position_name,row.site,str(row.construction_object or ''),
-            str((row.to_camp if row.kind=='ARRIVAL' else row.from_camp) or ''),row.base_city,row.phone,row.request_number,
-            row.requested_movement_date or row.movement_date,row.movement_date,row.travel_time,row.planned_hub_departure_date,
+            str((row.to_camp if row.kind=='ARRIVAL' else row.from_camp) or ''),row.base_city,row.phone,row.birth_date,row.passport,row.request_number,
+            row.requested_movement_date or row.movement_date,row.movement_date,row.travel_time,row.planned_hub_departure_date,row.get_hub_transport_display() if row.hub_transport else '',
             row.workflow_status_label(),row.get_source_display(),row.cancellation_reason if row.status=='CANCELLED' else row.note,
             row.created_at])
     return workbook_response(filename,'Заявки перевахты',values)
@@ -911,7 +924,7 @@ def movement_review_accept(request,pk):
         return redirect('personnel:recruitment_arrival_bulk_edit',batch=row.approval_batch)
     workflow_action=request.POST.get('workflow_action') if request.method=='POST' else None
     if workflow_action:
-        from .departure_workflow import arrive_camp,arrive_hub,leave_hub,register_new_employee,resubmit,update_hub
+        from .departure_workflow import arrive_camp,arrive_hub,leave_hub,receive_withholding_statements,register_new_employee,resubmit,update_hub
         try:
             if workflow_action=='resubmit':resubmit(request.user,row)
             elif workflow_action=='arrive_hub':arrive_hub(request.user,row,forms.DateField().clean(request.POST.get('hub_arrived_on')))
@@ -923,13 +936,14 @@ def movement_review_accept(request,pk):
                     planned_hub_arrival_date=planned_arrival)
             elif workflow_action=='leave_hub':leave_hub(request.user,row,forms.DateField().clean(request.POST.get('hub_departed_on')))
             elif workflow_action=='arrive_camp':arrive_camp(request.user,row,forms.DateField().clean(request.POST.get('final_arrived_on')))
+            elif workflow_action=='withholding_received':receive_withholding_statements(request.user,row)
             elif workflow_action=='register_new_employee':
                 registration=NewEmployeeRegistrationForm(request.POST,company=request.user.company)
                 if not registration.is_valid():raise ValidationError('; '.join(error for errors in registration.errors.values() for error in errors))
                 register_new_employee(request.user,row,**registration.cleaned_data)
             else:raise ValidationError('Неизвестное действие по заявке.')
         except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
-        else:messages.success(request,{'resubmit':'Заявка повторно отправлена руководителю.','arrive_hub':'Прибытие в ОП Дудинка зафиксировано.','hub_documents':'Данные по билетам и обходному листу сохранены.','leave_hub':'Выезд из ОП Дудинка зафиксирован.','arrive_camp':'Фактический заезд в местонахождение подтверждён. Заявка завершена.','register_new_employee':'Сотрудник оформлен. Данные будут связаны с карточкой ЗУП при следующей синхронизации.'}[workflow_action])
+        else:messages.success(request,{'resubmit':'Заявка повторно отправлена руководителю.','arrive_hub':'Прибытие в ОП Дудинка зафиксировано.','hub_documents':'Данные по билетам и обходному листу сохранены.','leave_hub':'Выезд из ОП Дудинка зафиксирован.','arrive_camp':'Фактический заезд в местонахождение подтверждён. Заявка завершена.','withholding_received':'Получение заявления на удержание подтверждено.','register_new_employee':'Сотрудник оформлен. Данные будут связаны с карточкой ЗУП при следующей синхронизации.'}[workflow_action])
         return redirect('personnel:movement_review_accept',pk=row.pk)
     from .departure_workflow import approval_task_key,is_dudinka_location,movement_location,travel_details_complete
     details_complete=travel_details_complete(row)
@@ -1008,10 +1022,16 @@ def movement_review_accept(request,pk):
     needs_zup_registration=row.kind=='ARRIVAL' and row.employment_kind=='NEW' and row.status=='AT_HUB' and not row.person.employee_id
     registration_form=NewEmployeeRegistrationForm(company=request.user.company,initial={'phone':row.phone}) if needs_zup_registration else None
     can_register_employee=needs_zup_registration and user_role in {'ADMIN','HR_HEAD','PERSONNEL_SPECIALIST','PEREVAKHTA_SPECIALIST'}
+    from .departure_workflow import withholding_identity
+    pending_withholding_requests=MovementReviewRequest.objects.filter(withholding_identity(row),company=request.user.company,
+        status='CANCELLED',withholding_statement_required=True,withholding_statement_received_at__isnull=True).exclude(pk=row.pk).order_by('-cancelled_at','-pk')
+    can_receive_withholding=user_role in {'ADMIN','HR_HEAD','PEREVAKHTA_SPECIALIST','PERSONNEL_SPECIALIST'}
     from .departure_workflow import route_summary
     return render(request,'personnel/movement_review.html',{'row':row,'form':form,'edit_mode':edit_mode,'perevakhta_data_stage':perevakhta_data_stage,'travel_details_complete':details_complete,'approval_route_steps':route_summary(row),'workflow_today':timezone.localdate(),'can_manage_workflow':can_manage_workflow,'can_cancel_request':can_cancel_request,'can_restore_request':can_restore_request,'can_delete_request':can_delete_request,
         'needs_zup_registration':needs_zup_registration,'can_register_employee':can_register_employee,'registration_form':registration_form,
+        'pending_withholding_requests':pending_withholding_requests,'can_receive_withholding':can_receive_withholding,
         'personnel_section':'reviews','project_camps':{key:sorted(value) for key,value in pairs.items()},'dudinka_work_location':dudinka_work_location,
+        'movement_cancellation_kinds':MovementReviewRequest.CANCELLATION_KINDS,
         'back_url':back_url,'back_label':back_label})
 
 
@@ -1051,7 +1071,7 @@ def movement_review_cancel(request,pk):
     from core.permissions import role_code
     if role_code(request.user)=='PERSONNEL_DISPATCHER':query=query.filter(requested_by=request.user)
     row=get_object_or_404(query,pk=pk)
-    try:cancel_request(request.user,row,request.POST.get('reason',''))
+    try:cancel_request(request.user,row,request.POST.get('reason',''),request.POST.get('cancellation_kind') or 'OTHER')
     except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
     else:messages.success(request,'Заявка отменена и сохранена в истории.')
     return redirect(request.POST.get('next') or reverse('personnel:movement_review_accept',args=[pk]))
@@ -1474,7 +1494,8 @@ def my_movement_requests(request):
     if kind:filter_pairs.append(('kind',kind))
     if stage:filter_pairs.append(('stage',stage))
     return render(request,'personnel/my_movement_requests.html',{'personnel_section':'movements','dispatcher_page':'requests',**movement_recommendation_counts(request.user.company),'groups':list(grouped.values()),'scope':scope,'kind':kind,
-        'stage':stage,'stage_choices':stage_choices,'query':search,'movement_filter_query':urlencode(filter_pairs),'active_request_count':active_count,'history_page':history_page,**filters})
+        'stage':stage,'stage_choices':stage_choices,'query':search,'movement_filter_query':urlencode(filter_pairs),'active_request_count':active_count,'history_page':history_page,
+        'movement_cancellation_kinds':MovementReviewRequest.CANCELLATION_KINDS,**filters})
 
 
 @login_required

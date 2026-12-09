@@ -490,7 +490,7 @@ def prepare_arrival(user, pk, revision, values, *, confirm=False, workflow=False
         from . import housing
         person=housing.person_for(prep.employee) if prep.employee_id else Person.objects.create(company=user.company,
             full_name=prep.candidate.full_name,phone=prep.candidate.phone)
-        request=MovementReviewRequest.objects.create(company=user.company,person=person,kind='ARRIVAL',movement_date=prep.expected_on,to_camp=prep.camp,
+        request=MovementReviewRequest.objects.create(company=user.company,person=person,pool_candidate=prep.candidate.pool_candidate,kind='ARRIVAL',movement_date=prep.expected_on,to_camp=prep.camp,
             requested_by=user,source='DISPATCHER',status='PENDING_APPROVAL',employment_kind='NEW',planning_position_name=row.position,
             position_name=prep.employee.display_position if prep.employee_id else row.position,construction_object=row.construction_object,site_object=row.construction_object,
             site=row.construction_object.name,base_city=(prep.candidate.pool_candidate.base_city.name if prep.candidate.pool_candidate_id and prep.candidate.pool_candidate.base_city_id else ''),
