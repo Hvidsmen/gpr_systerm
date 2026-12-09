@@ -26,7 +26,7 @@ def admin_delivery_users(company):
 
 
 def delivery_users(notice):
-    if notice.process not in {'GPR','SMG'}:
+    if notice.process not in {'GPR','SMG','RECRUITMENT'}:
         return admin_delivery_users(notice.company)
     user=notice.intended_user
     if not user or user.company_id!=notice.company_id or not user.is_active or user.archived_at or not user.email:
@@ -145,6 +145,16 @@ def context(notice,task,recipient,cfg):
             ('Работ',str(grouped['work'])),('Должностей',str(grouped['labor'])),
             ('Техники',str(grouped['equipment'])),('ГСМ',str(grouped['fuel']))]
         items=list(schedule.entries.filter(kind='work').values_list('label',flat=True)[:30])
+    elif notice.process=='RECRUITMENT':
+        from apps.personnel.models import RecruitmentRequest
+        from apps.personnel.recruitment_request_workflow import task_request_id
+        request=RecruitmentRequest.objects.filter(company=task.company,pk=task_request_id(task)).select_related(
+            'construction_object','camp').first()
+        if request:
+            details=[('Заявка',f'№{request.pk}'),('Объект',str(request.construction_object)),
+                ('Местонахождение',str(request.camp or 'не указано')),('Должность',request.position),
+                ('Требуется',str(request.quantity)),('Нужны к',request.required_on.strftime('%d.%m.%Y'))]
+        items=[]
     else:items=[]
     movement=movement_rows(task,notice)
     portal_review_only=notice.process=='MOVEMENT' and notice.stage_code=='PEREVAKHTA_SPECIALIST'
@@ -156,7 +166,7 @@ def context(notice,task,recipient,cfg):
         'action_url':action,
         'approve_url':action+'?decision=approve','reject_url':action+'?decision=reject',
         'portal_url':portal,'plan_url':plan,'plan_link_only':plan_link_only,'portal_review_only':portal_review_only,
-        'test_mode':getattr(settings,'STAGING_MODE',False),'admin_delivery':notice.process not in {'GPR','SMG'}}
+        'test_mode':getattr(settings,'STAGING_MODE',False),'admin_delivery':notice.process not in {'GPR','SMG','RECRUITMENT'}}
 
 
 def send_notice(pk):
@@ -173,7 +183,7 @@ def send_notice(pk):
         if not recipients:
             ApprovalNotice.objects.filter(pk=pk,status='PENDING').update(
                 status='FAILED',error='У назначенного согласующего не указан email или его учётная запись неактивна.'
-                if notice.process in {'GPR','SMG'} else 'У активных администраторов компании не указан email.');return
+                if notice.process in {'GPR','SMG','RECRUITMENT'} else 'У активных администраторов компании не указан email.');return
         cfg,error=invitation_mail.ready(notice.company)
         if error:
             ApprovalNotice.objects.filter(pk=pk,status='PENDING').update(status='FAILED',error=error);return

@@ -59,14 +59,16 @@ class ApprovalAssignmentTests(TestCase):
         for target,label in [
             ('formation-matrix','Матрица формирования и корректировки ГПР/СМГ'),
             ('approval-movement','Заявки на заезд и выезд'),
+            ('approval-recruitment','Заявки на подбор персонала'),
             ('approval-plan','ГПР и СМГ'),
         ]:
             self.assertContains(page,f'href="#{target}"')
             self.assertContains(page,f'id="{target}"')
             self.assertContains(page,label)
-        self.assertEqual([process['code'] for process in page.context['processes']],['MOVEMENT','PLAN'])
-        self.assertEqual(page.context['processes'][1]['label'],'ГПР и СМГ')
-        rmm=next(stage for stage in page.context['processes'][1]['stages'] if stage['code']=='RMM')
+        self.assertEqual([process['code'] for process in page.context['processes']],['MOVEMENT','RECRUITMENT','PLAN'])
+        self.assertEqual(page.context['processes'][1]['label'],'Заявки на подбор персонала')
+        self.assertEqual([stage['code'] for stage in page.context['processes'][1]['stages']],['PROJECT','LABOR'])
+        rmm=next(stage for stage in page.context['processes'][2]['stages'] if stage['code']=='RMM')
         self.assertEqual((rmm['label'],rmm['role']),('Служба РММ','RMM_SERVICE'))
         self.assertContains(page,'Служба РММ')
         response=self.client.post(url,{'process':'GPR','stage_code':'HR','user':self.first.pk})

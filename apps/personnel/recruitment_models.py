@@ -220,6 +220,12 @@ class TalentPoolDocument(PersonnelModel):
 
 class RecruitmentRequest(PersonnelModel):
     CLOSE_KINDS=[('AUTO','Автоматически'),('FORCED','Принудительно')]
+    APPROVAL_STATUSES=[
+        ('APPROVED','Согласовано'),
+        ('PROJECT_APPROVAL','На согласовании у руководителя проекта / начальника участка'),
+        ('LABOR_APPROVAL','На согласовании у главного эксперта по экономике труда и заработной плате'),
+        ('RETURNED','Возвращено на доработку'),
+    ]
     construction_object = models.ForeignKey('projects.ConstructionObject', on_delete=models.PROTECT, verbose_name='Объект')
     camp = models.ForeignKey('personnel.Camp', on_delete=models.PROTECT, null=True, blank=True,
         related_name='recruitment_requests', verbose_name='Местонахождение')
@@ -238,6 +244,13 @@ class RecruitmentRequest(PersonnelModel):
         related_name='closed_recruitment_requests',verbose_name='Кто закрыл подбор')
     close_kind=models.CharField('Способ закрытия',max_length=8,choices=CLOSE_KINDS,blank=True)
     close_reason=models.TextField('Причина закрытия',blank=True)
+    approval_status=models.CharField('Статус согласования',max_length=24,choices=APPROVAL_STATUSES,
+        default='APPROVED',db_index=True)
+    approval_round=models.PositiveIntegerField('Раунд согласования',default=0)
+    approval_route=models.JSONField('Маршрут согласования',default=dict,blank=True)
+    approved_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,
+        related_name='+',verbose_name='Кто окончательно согласовал')
+    approved_at=models.DateTimeField('Когда окончательно согласовано',null=True,blank=True)
     revision = models.PositiveIntegerField(default=0)
     class Meta:
         ordering = ['required_on', 'pk']
@@ -245,7 +258,7 @@ class RecruitmentRequest(PersonnelModel):
     def __str__(self):return f'Заявка №{self.pk} · {self.position}'
     def clean(self):
         super().clean()
-        for field in ('construction_object','camp','position_ref','created_by','assigned_to','closed_by'):
+        for field in ('construction_object','camp','position_ref','created_by','assigned_to','closed_by','approved_by'):
             if getattr(self, field+'_id') and getattr(self, field).company_id != self.company_id:
                 raise ValidationError({field:'Выберите запись своей компании.'})
         if not self.quantity:raise ValidationError({'quantity':'Укажите хотя бы одного человека.'})

@@ -39,6 +39,10 @@ def gpr_link(task):
 
 def link(task):
     if task.key.startswith(('personnel-movement-batch:','personnel-movement-approval:')):return None
+    if task.key.startswith('personnel-recruitment-approval:'):
+        from apps.personnel.recruitment_request_workflow import task_request_id
+        request_id=task_request_id(task)
+        return reverse('personnel:recruitment_detail',args=[request_id]) if request_id else None
     if task.key.startswith('zup-schedule-change:'):
         from apps.personnel.models import ScheduleChangeRequest
         row=ScheduleChangeRequest.objects.filter(company=task.company,task_key=task.key).first()
@@ -235,6 +239,13 @@ class TaskDetail(View):
                         row=get_object_or_404(MovementReviewRequest,pk=int(task.key.rsplit(':',1)[1]),company=request.user.company)
                         decide(request.user,row,action=='approve',text)
                         messages.success(request,'Решение сохранено; заявка передана на следующий этап.' if action=='approve' else 'Решение сохранено. Если доступен альтернативный согласующий, заявка останется у него.')
+                        return redirect('planning:task_detail',pk=pk)
+                    if task.key.startswith('personnel-recruitment-approval:'):
+                        from apps.personnel.models import RecruitmentRequest
+                        from apps.personnel.recruitment_request_workflow import decide,task_request_id
+                        row=get_object_or_404(RecruitmentRequest,pk=task_request_id(task),company=request.user.company)
+                        decide(request.user,row,action=='approve',text,stage=task.key.rsplit(':',1)[1])
+                        messages.success(request,'Заявка согласована и передана дальше.' if action=='approve' else 'Заявка возвращена автору на доработку.')
                         return redirect('planning:task_detail',pk=pk)
                     from core.plan_approval import ROLE_ACTIONS
                     commands={**ROLE_ACTIONS,'CEO':'approve'}

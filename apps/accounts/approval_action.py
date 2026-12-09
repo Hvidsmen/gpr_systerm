@@ -52,6 +52,16 @@ def execute(notice,task,actor,decision,comment,selected=None,comments=None):
         for row in rows:decide(actor,row,approved,row_comments.get(row.pk,''),sync_task=False,step=notice.stage_code)
         sync_approval_task(rows[0],actor);return
     if not approved and not comment.strip():raise ValidationError('При несогласовании комментарий обязателен.')
+    if notice.process=='RECRUITMENT':
+        from apps.personnel.models import RecruitmentRequest
+        from apps.personnel.recruitment_request_workflow import decide,task_request_id
+        row=RecruitmentRequest.objects.select_related('construction_object').filter(
+            company=task.company,pk=task_request_id(task)).first()
+        if not row or not authorized(intended,'RECRUITMENT',notice.stage_code,task.target_role,
+                construction_object=row.construction_object):
+            raise ValidationError('Согласующий этапа был заменён. Используйте новое письмо.')
+        decide(actor,row,approved,comment,stage=notice.stage_code)
+        return
     if notice.process in {'GPR','SMG'}:
         if task.assigned_to_id != intended.pk:
             raise ValidationError('Согласующий этапа был заменён. Используйте новое письмо.')

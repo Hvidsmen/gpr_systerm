@@ -701,7 +701,7 @@ def request_edit(request,pk=None):
         current=object_id;seen=set()
         while current and current not in seen:
             seen.add(current);request_camps.setdefault(str(current),set()).add(camp_id);current=parents.get(current)
-    return render(request,'personnel/recruitment_form.html',{**context(request.user),'title':'Изменить заявку' if pk else 'Новая заявка на подбор','form':form,'row':row,
+    return render(request,'personnel/recruitment_form.html',{**context(request.user),'title':'Изменить заявку' if pk else 'Новая заявка на подбор','form':form,'row':row,'request_form':True,
         'request_camps':{key:sorted(value) for key,value in request_camps.items()}})
 
 
@@ -710,10 +710,16 @@ def request_edit(request,pk=None):
 def request_detail(request,pk):
     require_roles(request.user,service.READ)
     row=get_object_or_404(requests_for(request.user),pk=pk)
+    from . import recruitment_request_workflow as approval
     assignment_form=RecruiterAssignmentForm(initial={'revision':row.revision},company=request.user.company,current=row.assigned_to)
     close_form=ClosureReasonForm(initial={'revision':row.revision})
     if request.method=='POST':
         action=request.POST.get('action')
+        if action in {'approval_approve','approval_reject'}:
+            try:approval.decide(request.user,row,action=='approval_approve',request.POST.get('comment',''))
+            except ValidationError as exc:messages.error(request,'; '.join(exc.messages))
+            else:messages.success(request,'Заявка согласована и передана дальше.' if action=='approval_approve' else 'Заявка возвращена автору на доработку.')
+            return redirect('personnel:recruitment_detail',pk=pk)
         if action=='assign':
             require_roles(request.user,service.ASSIGN)
             bound=RecruiterAssignmentForm(request.POST,company=request.user.company,current=row.assigned_to)
@@ -731,13 +737,16 @@ def request_detail(request,pk):
         if action=='assign':assignment_form=bound
         else:close_form=bound
     role=role_code(request.user)
-    can_manage=not row.completed_at and not row.cancelled_at and (not row.closed_at or row.close_kind=='AUTO') and (
+    approved=row.approval_status=='APPROVED'
+    can_manage=approved and not row.completed_at and not row.cancelled_at and (not row.closed_at or row.close_kind=='AUTO') and (
         role in {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','PEREVAKHTA_SPECIALIST'} or role=='RECRUITER' and row.assigned_to_id==request.user.pk)
     return render(request,'personnel/recruitment_detail.html',{**context(request.user),'can_dispatch':role in service.DISPATCH and not row.completed_at,
         'row':row,'progress':service.progress(row),'assignment_form':assignment_form,'close_form':close_form,
-        'can_edit_request':role in service.DISPATCH and not row.completed_at and not row.cancelled_at and not row.closed_at,
-        'can_close_request':role in service.DISPATCH|service.RECRUIT and not row.completed_at and not row.cancelled_at and not row.closed_at,
-        'can_assign_recruiter':role in service.ASSIGN and not row.completed_at and not row.cancelled_at and not row.closed_at,
+        'approval_steps':approval.route_summary(row),'approval_task':approval.active_task(row),
+        'can_approve_request':approval.can_decide(request.user,row),
+        'can_edit_request':role in service.DISPATCH and row.approval_status not in {'PROJECT_APPROVAL','LABOR_APPROVAL'} and not row.completed_at and not row.cancelled_at and not row.closed_at,
+        'can_close_request':approved and role in service.DISPATCH|service.RECRUIT and not row.completed_at and not row.cancelled_at and not row.closed_at,
+        'can_assign_recruiter':approved and role in service.ASSIGN and not row.completed_at and not row.cancelled_at and not row.closed_at,
         'can_manage_candidates':can_manage,'can_add_candidates':can_manage and not row.closed_at,
         'events':row.events.select_related('actor','candidate')[:100]})
 

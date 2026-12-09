@@ -37,6 +37,8 @@ class RecruitmentTests(TestCase):
         cls.recruiter2=User.objects.create_user(username='recruiter2',company=cls.company,role=Role.objects.get(code='RECRUITER'))
         cls.recruitment_head=User.objects.create_user(username='recruitment-head',company=cls.company,role=Role.objects.get(code='RECRUITMENT_HEAD'))
         cls.perevakhta=User.objects.create_user(username='recruitment-perevakhta',company=cls.company,role=Role.objects.get(code='PEREVAKHTA_SPECIALIST'))
+        cls.manager=User.objects.create_user(username='recruitment-manager',company=cls.company,role=Role.objects.get(code='MANAGER'))
+        cls.labor_economist=User.objects.create_user(username='recruitment-labor',company=cls.company,role=Role.objects.get(code='LABOR_ECONOMIST'))
         cls.admin=User.objects.create_user(username='recruitment-admin',company=cls.company,role=Role.objects.get(code='ADMIN'))
         cls.foreign=User.objects.create_user(username='recruit-foreign',company=cls.other,role=Role.objects.get(code='RECRUITER'))
         cls.foreign_hr_head=User.objects.create_user(username='hr-head-foreign',company=cls.other,role=Role.objects.get(code='HR_HEAD'))
@@ -46,8 +48,15 @@ class RecruitmentTests(TestCase):
         return {'construction_object':self.obj,'camp':self.camp,'position_ref':self.position,'position':'Монтажник','quantity':2,'required_on':self.day,'requirements':'Удостоверение',**extra}
     def setUp(self):
         self._candidate_sequence=0
+    def approve_request(self,row):
+        from .recruitment_request_workflow import decide
+        decide(self.manager,row,True);row.refresh_from_db()
+        decide(self.labor_economist,row,True);row.refresh_from_db()
+        return row
+    def approved_request(self,**extra):
+        return self.approve_request(service.save_request(self.dispatch,self.values(**extra)))
     def row(self):
-        return service.save_request(self.dispatch,self.values())
+        return self.approved_request()
     def candidate(self,row=None,**extra):
         row=row or self.row()
         service.assign_request(self.hr_head,row.pk,self.recruiter,row.revision)
@@ -199,8 +208,7 @@ class RecruitmentTests(TestCase):
         self.assertEqual(prep.movement_request.status,'PENDING_APPROVAL')
         self.assertEqual(prep.movement_request.employment_kind,'NEW')
         task=WorkTask.objects.get(key=f'personnel-movement-approval:{prep.movement_request_id}',target_role='MOVEMENT_PARALLEL')
-        manager=User.objects.create_user(username='recruitment-manager',company=self.company,role=Role.objects.get(code='MANAGER'))
-        self.client.force_login(manager)
+        self.client.force_login(self.manager)
         task_page=self.client.get(reverse('planning:task_detail',args=[task.pk]))
         self.assertEqual(task_page.status_code,200)
         self.assertContains(task_page,'Сотрудники в заявке')
@@ -229,7 +237,7 @@ class RecruitmentTests(TestCase):
             service.save_candidate(self.recruiter,second_request.pk,{'pool_candidate':None,'full_name':first.full_name,
                 'phone':first.phone,'status':'READY','ready_on':self.day,'notes':'','documents':[]},revision=0,files=[])
     def test_whole_bulk_draft_can_be_cancelled_and_releases_candidates(self):
-        row=service.save_request(self.dispatch,self.values(quantity=1));candidate=self.candidate(row)
+        row=self.approved_request(quantity=1);candidate=self.candidate(row)
         batch,preparations=service.bulk_prepare_arrivals(self.dispatch,[candidate.pk])
         self.assertTrue(preparations[0].movement_request_id)
         service.cancel_bulk_arrival_draft(self.dispatch,batch,'Изменился план')
@@ -282,8 +290,8 @@ class RecruitmentTests(TestCase):
         other_position=Position.objects.create(company=self.company,name='Сварщик',code='welder')
         other_camp=Camp.objects.create(company=self.company,name='Местонахождение другого проекта')
         CampObjectLink.objects.create(company=self.company,camp=other_camp,construction_object=other_object)
-        other_request=service.save_request(self.dispatch,self.values(construction_object=other_object,camp=other_camp,
-            position_ref=other_position,position=other_position.name))
+        other_request=self.approved_request(construction_object=other_object,camp=other_camp,
+            position_ref=other_position,position=other_position.name)
         second=self.candidate(other_request);second.pool_candidate.camp=other_camp;second.pool_candidate.save(update_fields=['camp','updated_at'])
         self.client.force_login(self.dispatch)
         response=self.client.get(reverse('personnel:new_employee_arrivals'),{
@@ -333,7 +341,7 @@ class RecruitmentTests(TestCase):
         self.assertContains(arrival,f'<option value="{self.camp.pk}" selected>')
         candidate.refresh_from_db();self.assertEqual(candidate.status,'TRANSFERRED')
     def test_arrival_preparations_cannot_exceed_requested_quantity(self):
-        row=service.save_request(self.dispatch,self.values(quantity=1));first=self.candidate(row);service.handoff(self.recruiter,first.pk,first.revision)
+        row=self.approved_request(quantity=1);first=self.candidate(row);service.handoff(self.recruiter,first.pk,first.revision)
         second=RecruitmentCandidate.objects.create(company=self.company,request=row,full_name='Резервный кандидат',
             status='READY',ready_on=self.day,created_by=self.recruiter)
         with self.assertRaisesMessage(ValidationError,'уже оформлено требуемое количество'):
@@ -342,7 +350,7 @@ class RecruitmentTests(TestCase):
         from .departure_workflow import arrive_camp
         from .models import RecruitmentSpecialist,TalentPoolCandidate
         from .recruitment_forms import CandidateForm
-        row=service.save_request(self.dispatch,self.values(quantity=1));candidate=self.candidate(row)
+        row=self.approved_request(quantity=1);candidate=self.candidate(row)
         pool=candidate.pool_candidate
         prep=service.handoff(self.recruiter,candidate.pk,candidate.revision)
         prep=service.prepare_arrival(self.dispatch,prep.pk,prep.revision,self.arrival_values(),workflow=True)
@@ -353,7 +361,7 @@ class RecruitmentTests(TestCase):
         self.assertIsNotNone(row.completed_at)
         pool.refresh_from_db();self.assertFalse(pool.is_active)
         other_position=Position.objects.create(company=self.company,name='Другая должность',code='drugaya')
-        another=service.save_request(self.dispatch,self.values(position_ref=other_position))
+        another=self.approved_request(position_ref=other_position)
         self.assertNotIn(pool,CandidateForm(company=self.company,request_row=another).fields['pool_candidate'].queryset)
         self.client.force_login(self.dispatch)
         active=self.client.get(reverse('personnel:recruitment_requests'))
@@ -680,6 +688,7 @@ class RecruitmentTests(TestCase):
         self.assertEqual(row.camp,self.camp);self.assertEqual(row.created_by,self.dispatch)
         detail=self.client.get(reverse('personnel:recruitment_detail',args=[row.pk]))
         self.assertContains(detail,f'Автор: {self.dispatch.username}');self.assertContains(detail,self.camp.name)
+        self.approve_request(row)
         self.client.force_login(self.hr_head)
         self.client.post(reverse('personnel:recruitment_detail',args=[row.pk]),{'action':'assign','recruiter':self.recruiter.pk,'revision':row.revision})
         self.client.force_login(self.recruiter)
@@ -690,6 +699,61 @@ class RecruitmentTests(TestCase):
         response=self.client.post(reverse('personnel:recruitment_arrival',args=[prep.pk]),{'revision':prep.revision,'expected_on':str(self.day),'camp':self.camp.pk,'employee':self.employee.pk,'actual_on':str(self.day),'notes':'','action':'confirm'})
         self.assertRedirects(response,reverse('personnel:movements'));prep.refresh_from_db();self.assertTrue(prep.actually_arrived)
         row.refresh_from_db();self.assertEqual(service.progress(row)['label'],'Закрыта автоматически')
+
+    def test_recruitment_request_uses_project_then_labor_approval_route(self):
+        from apps.planning.models import WorkTask
+        from .recruitment_request_workflow import decide
+        row=service.save_request(self.dispatch,self.values(quantity=1))
+        self.assertEqual(row.approval_status,'PROJECT_APPROVAL')
+        project_task=WorkTask.objects.get(key=f'personnel-recruitment-approval:{row.pk}:1:PROJECT')
+        self.assertEqual((project_task.kind,project_task.target_role,project_task.status),('APPROVAL','MANAGER','OPEN'))
+        with self.assertRaises(PermissionDenied):decide(self.labor_economist,row,True)
+        with self.assertRaisesMessage(ValidationError,'полного согласования'):
+            service.assign_request(self.hr_head,row.pk,self.recruiter,row.revision)
+        decide(self.manager,row,True,'Потребность подтверждаю');row.refresh_from_db()
+        project_task.refresh_from_db();self.assertEqual(project_task.status,'DONE')
+        self.assertEqual(row.approval_status,'LABOR_APPROVAL')
+        labor_task=WorkTask.objects.get(key=f'personnel-recruitment-approval:{row.pk}:1:LABOR')
+        self.assertEqual((labor_task.target_role,labor_task.status),('LABOR_ECONOMIST','OPEN'))
+        with self.assertRaisesMessage(ValidationError,'укажите причину'):
+            decide(self.labor_economist,row,False,'')
+        decide(self.labor_economist,row,True,'Штатная потребность обоснована');row.refresh_from_db()
+        self.assertEqual(row.approval_status,'APPROVED');self.assertEqual(row.approved_by,self.labor_economist)
+        service.assign_request(self.hr_head,row.pk,self.recruiter,row.revision)
+        row.refresh_from_db();self.assertEqual(row.assigned_to,self.recruiter)
+
+    def test_returned_recruitment_request_keeps_reason_and_restarts_route_after_edit(self):
+        from apps.planning.models import WorkTask
+        from .recruitment_request_workflow import decide
+        row=service.save_request(self.dispatch,self.values(quantity=1))
+        decide(self.manager,row,False,'Уточнить количество');row.refresh_from_db()
+        self.assertEqual(row.approval_status,'RETURNED')
+        self.assertEqual(row.approval_route['PROJECT']['comment'],'Уточнить количество')
+        saved=service.save_request(self.dispatch,self.values(quantity=2),row.pk,row.revision)
+        self.assertEqual((saved.approval_status,saved.approval_round),('PROJECT_APPROVAL',2))
+        self.assertTrue(WorkTask.objects.filter(
+            key=f'personnel-recruitment-approval:{row.pk}:2:PROJECT',status='OPEN').exists())
+
+    def test_recruitment_approval_tasks_open_request_and_accept_decisions(self):
+        from apps.accounts.models import ApprovalNotice
+        from apps.planning.models import WorkTask
+        row=service.save_request(self.dispatch,self.values(quantity=1))
+        project_task=WorkTask.objects.get(key=f'personnel-recruitment-approval:{row.pk}:1:PROJECT')
+        self.assertTrue(ApprovalNotice.objects.filter(process='RECRUITMENT',stage_code='PROJECT',
+            task_id=project_task.pk,intended_user=self.manager).exists())
+        self.client.force_login(self.manager)
+        task_url=reverse('planning:task_detail',args=[project_task.pk])
+        page=self.client.get(task_url)
+        self.assertContains(page,'Открыть заявку на подбор');self.assertContains(page,'Согласовать заявку')
+        self.client.post(task_url,{'action':'approve','text':'Согласовано руководителем'})
+        row.refresh_from_db();self.assertEqual(row.approval_status,'LABOR_APPROVAL')
+        labor_task=WorkTask.objects.get(key=f'personnel-recruitment-approval:{row.pk}:1:LABOR')
+        self.assertTrue(ApprovalNotice.objects.filter(process='RECRUITMENT',stage_code='LABOR',
+            task_id=labor_task.pk,intended_user=self.labor_economist).exists())
+        self.client.force_login(self.labor_economist)
+        self.client.post(reverse('planning:task_detail',args=[labor_task.pk]),
+            {'action':'approve','text':'Экономика подтверждена'})
+        row.refresh_from_db();self.assertEqual(row.approval_status,'APPROVED')
     def test_queue_includes_expected_not_confirmed_or_cancelled(self):
         prep=self.preparation();self.client.force_login(self.dispatch)
         page=self.client.get(reverse('personnel:movements'));self.assertEqual(page.context['arrival_queue'].paginator.count,1)
@@ -1327,8 +1391,8 @@ class RecruitmentTests(TestCase):
         second_object=ConstructionObject.objects.create(company=self.company,project=self.project,name='Второй объект фильтра')
         second_camp=Camp.objects.create(company=self.company,name='Второе местонахождение фильтра')
         CampObjectLink.objects.create(company=self.company,camp=second_camp,construction_object=second_object)
-        second_request=service.save_request(self.dispatch,self.values(construction_object=second_object,
-            camp=second_camp,position_ref=driver,position=driver.name,quantity=1))
+        second_request=self.approved_request(construction_object=second_object,
+            camp=second_camp,position_ref=driver,position=driver.name,quantity=1)
         second=self.candidate(second_request,status='SCREENING',ready_on=None);second.pool_candidate.camp=second_camp
         second.pool_candidate.save(update_fields=['camp','updated_at'])
         self.client.force_login(self.recruiter);url=reverse('personnel:recruitment_list')
@@ -1350,9 +1414,9 @@ class RecruitmentTests(TestCase):
 
     def test_shop_filters_candidates_by_multiple_exact_stages(self):
         first=self.candidate(status='MANAGER_APPROVAL',ready_on=None)
-        second_request=service.save_request(self.dispatch,self.values(position='Сварщик этапов',quantity=1))
+        second_request=self.approved_request(position='Сварщик этапов',quantity=1)
         second=self.candidate(second_request,status='SECURITY_CHECK',ready_on=None)
-        third_request=service.save_request(self.dispatch,self.values(position='Водитель этапов',quantity=1))
+        third_request=self.approved_request(position='Водитель этапов',quantity=1)
         third=self.candidate(third_request,status='MEDICAL_DOCUMENTS',ready_on=None)
         self.client.force_login(self.recruiter);url=reverse('personnel:recruitment_list')
         response=self.client.get(url,{'stage':['MANAGER_APPROVAL','SECURITY_CHECK']})

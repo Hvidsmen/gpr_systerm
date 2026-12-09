@@ -318,6 +318,7 @@ def settings_view(request):
     role_names=dict(Role.objects.values_list('code','name'))
     rows=[]
     display_processes=[('MOVEMENT',PROCESS_STAGES['MOVEMENT']),
+        ('RECRUITMENT',PROCESS_STAGES['RECRUITMENT']),
         ('PLAN',('ГПР и СМГ',PROCESS_STAGES['GPR'][1]))]
     for process,(process_label,stages) in display_processes:
         stage_rows=[]

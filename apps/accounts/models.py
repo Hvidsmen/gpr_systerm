@@ -141,6 +141,7 @@ class ApprovalAssignment(BaseTimestampedModel):
     """The portal user responsible for an approval stage in an optional scope."""
     PROCESS_CHOICES = [
         ('MOVEMENT', 'Заявки на заезд и выезд'),
+        ('RECRUITMENT', 'Заявки на подбор персонала'),
         ('GPR', 'ГПР'),
         ('SMG', 'СМГ'),
     ]

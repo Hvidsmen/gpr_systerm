@@ -20,8 +20,9 @@ def filter_scope(query, user, scope):
         return query
     codes=role_codes(user)
     movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
+    recruitment=Q(key__startswith='personnel-recruitment-approval:') if codes & {'MANAGER','SITE_CHIEF','LABOR_ECONOMIST'} else Q(pk__in=[])
     estimate_team=Q(kind='ESTIMATE') if ESTIMATOR_HEAD in codes else Q(pk__in=[])
-    return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role__in=codes) | movement | estimate_team)
+    return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role__in=codes) | movement | recruitment | estimate_team)
 
 
 def filter_role(query, code):
@@ -106,8 +107,9 @@ def visible(user):
     codes=role_codes(user)
     if codes.isdisjoint({'ADMIN','OBSERVER','CEO'}):
         movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
+        recruitment=Q(key__startswith='personnel-recruitment-approval:') if codes & {'MANAGER','SITE_CHIEF','LABOR_ECONOMIST'} else Q(pk__in=[])
         estimate_team=Q(kind='ESTIMATE') if ESTIMATOR_HEAD in codes else Q(pk__in=[])
-        q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role__in=codes)|movement|estimate_team)
+        q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role__in=codes)|movement|recruitment|estimate_team)
     return q
 
 
@@ -118,6 +120,11 @@ def is_executor(user,task):
         from apps.accounts.approval_assignments import authorized
         return any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
             for row in task_route_rows(task) for stage in active_route_roles(row))
+    if task.key.startswith('personnel-recruitment-approval:'):
+        from apps.personnel.models import RecruitmentRequest
+        from apps.personnel.recruitment_request_workflow import can_decide,task_request_id
+        row=RecruitmentRequest.objects.filter(company=user.company,pk=task_request_id(task)).select_related('construction_object').first()
+        return bool(row and can_decide(user,row,task.key.rsplit(':',1)[1]))
     codes=role_codes(user)
     return task.assigned_to_id==user.pk or (not task.assigned_to_id and task.target_role in codes) or 'ADMIN' in codes or ESTIMATOR_HEAD in codes and task.kind=='ESTIMATE'
 

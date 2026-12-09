@@ -17,7 +17,8 @@ RECRUIT = {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','RECRUITER','PEREVAKHTA_SPECIALI
 ASSIGN = {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','PEREVAKHTA_SPECIALIST'}
 RECRUITER_USER_ROLES = {'RECRUITER','RECRUITMENT_HEAD'}
 ARRIVAL_PROCESSORS = DISPATCH | {'PEREVAKHTA_SPECIALIST'}
-READ = DISPATCH | RECRUIT | {'PEREVAKHTA_SPECIALIST'}
+RECRUITMENT_APPROVERS = {'MANAGER','SITE_CHIEF','LABOR_ECONOMIST'}
+READ = DISPATCH | RECRUIT | RECRUITMENT_APPROVERS | {'PEREVAKHTA_SPECIALIST'}
 EDITABLE_CANDIDATE_STAGES={value for value,_ in RecruitmentCandidate.STATES}
 ACTIVE_CANDIDATE_STAGES={value for value,_ in RecruitmentCandidate.STATES}-RECRUITMENT_TERMINAL_STAGES-{'RESERVE','ARRIVED'}
 TalentPoolFormConfirmationPairs=(('ready_for_arrival','ready_for_arrival_on'),('manager_approved','manager_approved_on'),
@@ -71,6 +72,7 @@ def progress(row):
            'Закрыта автоматически' if row.closed_at and row.close_kind=='AUTO' else
            'Закрыта принудительно' if row.closed_at else
            'Выполнена' if row.completed_at or len(arrived)>=row.quantity else
+           row.get_approval_status_display() if row.approval_status!='APPROVED' else
            'Кандидаты готовы' if len(ready)>=row.quantity else 'В работе' if row.assigned_to_id or candidates else 'Новая')
     return {'required':row.quantity,'shortlisted':len(shortlisted),'ready':len(ready),'arrived':len(arrived),'label':state}
 
@@ -101,8 +103,11 @@ def sync_auto_closure(user,row):
 @transaction.atomic
 def save_request(user, values, pk=None, revision=None):
     serialize(user,DISPATCH)
+    created=pk is None
     row=current(user,pk,revision) if pk else RecruitmentRequest(company=user.company,created_by=user)
     if row.closed_at:raise ValidationError('Подбор по заявке уже закрыт.')
+    if not created and row.approval_status in {'PROJECT_APPROVAL','LABOR_APPROVAL'}:
+        raise ValidationError('Заявка находится на согласовании. Изменить её можно после решения согласующего.')
     position=values.get('position_ref')
     if position is None:
         raw=values.get('position')
@@ -125,6 +130,9 @@ def save_request(user, values, pk=None, revision=None):
             raise ValidationError('После передачи кандидатов объект и местонахождение менять нельзя. Создайте другую заявку.')
     row.revision+=1;row.save()
     audit(user,row,'Заявка изменена.' if pk else 'Создана заявка на подбор.')
+    from .recruitment_request_workflow import submit
+    submit(row,user)
+    row.refresh_from_db()
     return row
 
 
@@ -132,6 +140,7 @@ def save_request(user, values, pk=None, revision=None):
 def assign_request(user,pk,recruiter,revision):
     serialize(user,ASSIGN);row=current(user,pk,revision)
     if row.closed_at:raise ValidationError('Подбор по заявке уже закрыт.')
+    if row.approval_status!='APPROVED':raise ValidationError('Назначить рекрутера можно после полного согласования заявки.')
     from core.permissions import role_code
     if (not recruiter or recruiter.company_id!=user.company_id or not recruiter.is_active or recruiter.archived_at or
             role_code(recruiter) not in RECRUITER_USER_ROLES):
@@ -147,6 +156,7 @@ def assign_request(user,pk,recruiter,revision):
 
 def owned(user,row):
     from core.permissions import role_code
+    if row.approval_status!='APPROVED':raise ValidationError('Подбор можно начать после полного согласования заявки.')
     if role_code(user)=='RECRUITER' and row.assigned_to_id!=user.pk:
         raise ValidationError('Заявку ведёт назначенный ответственный рекрутер.')
 
@@ -159,6 +169,8 @@ def cancel_request(user, pk, revision, reason):
     for prep in ArrivalPreparation.objects.select_for_update().filter(candidate__request=row,status='EXPECTED'):
         prep.status='CANCELLED';prep.revision+=1;prep.save()
     audit(user,row,'Заявка отменена: '+reason.strip())
+    from .recruitment_request_workflow import cancel_tasks
+    cancel_tasks(row,user,reason.strip())
     return row
 
 
@@ -166,6 +178,7 @@ def cancel_request(user, pk, revision, reason):
 def close_request(user,pk,revision,reason):
     serialize(user,DISPATCH|RECRUIT);row=current(user,pk,revision)
     if row.closed_at:raise ValidationError('Подбор по заявке уже закрыт.')
+    if row.approval_status!='APPROVED':raise ValidationError('Закрыть подбор можно после полного согласования заявки.')
     reason=' '.join((reason or '').split())
     if not reason:raise ValidationError('Укажите причину закрытия.')
     row.closed_at=timezone.now();row.closed_by=user;row.close_kind='FORCED';row.close_reason=reason;row.revision+=1

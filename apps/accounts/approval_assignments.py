@@ -31,8 +31,13 @@ PLAN_STAGES = OrderedDict([
     ('SBO', ('Служба СБО', 'SBO_HEAD')),
     ('CEO', ('Финальное утверждение', 'CEO')),
 ])
+RECRUITMENT_STAGES = OrderedDict([
+    ('PROJECT', ('Руководитель проекта / начальник участка', 'MANAGER')),
+    ('LABOR', ('Главный эксперт по экономике труда и заработной плате', 'LABOR_ECONOMIST')),
+])
 PROCESS_STAGES = OrderedDict([
     ('MOVEMENT', ('Заявки на заезд и выезд', MOVEMENT_STAGES)),
+    ('RECRUITMENT', ('Заявки на подбор персонала', RECRUITMENT_STAGES)),
     ('GPR', ('ГПР', PLAN_STAGES)),
     ('SMG', ('СМГ', PLAN_STAGES)),
 ])
@@ -47,6 +52,8 @@ def stage(process, stage_code):
 def accepted_roles(process, stage_code, expected_role=None):
     """Roles that may perform one route stage; PROJECT deliberately has two."""
     expected_role = expected_role or stage(process, stage_code)[1]
+    if process == 'RECRUITMENT' and stage_code == 'PROJECT':
+        return {'MANAGER', 'SITE_CHIEF'}
     if process in {'GPR', 'SMG'} and stage_code in SECTION_ROLES:
         return set(SECTION_ROLES[stage_code])
     return {expected_role}
@@ -262,6 +269,14 @@ def sync_active(company, process):
     if process in {'GPR','SMG'}:
         from apps.planning.task_services import sync_company
         sync_company(company);return
+    if process=='RECRUITMENT':
+        from apps.personnel.models import RecruitmentRequest
+        from apps.personnel.recruitment_request_workflow import _sync_task
+        for row in RecruitmentRequest.objects.filter(company=company,
+                approval_status__in=['PROJECT_APPROVAL','LABOR_APPROVAL']).select_related(
+                    'company','construction_object','created_by').iterator():
+            _sync_task(row)
+        return
     from apps.personnel.models import MovementReviewRequest
     from apps.personnel.departure_workflow import sync_approval_task
     for row in MovementReviewRequest.objects.filter(company=company,status__in=['PENDING_APPROVAL','RETURNED']).iterator():
