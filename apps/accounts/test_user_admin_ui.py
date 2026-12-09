@@ -12,6 +12,15 @@ from apps.projects.models import Project, ConstructionObject
 class UserAdminUITests(TestCase):
     setUp = UserFilterTests.setUp
 
+    def test_authenticated_request_records_recent_activity(self):
+        self.admin.last_seen_at = None
+        self.admin.save(update_fields=['last_seen_at'])
+        before = timezone.now()
+        self.client.get(self.url)
+        self.admin.refresh_from_db()
+        self.assertIsNotNone(self.admin.last_seen_at)
+        self.assertGreaterEqual(self.admin.last_seen_at, before)
+
     def test_user_list_shows_last_login_in_table_and_groups(self):
         self.user.last_login = timezone.make_aware(
             datetime(2026, 11, 19, 7, 45),

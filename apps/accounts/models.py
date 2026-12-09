@@ -84,6 +84,7 @@ class User(AbstractUser):
     )
     position = models.CharField(_('должность'), max_length=100, blank=True)
     phone = models.CharField(_('телефон'), max_length=20, blank=True)
+    last_seen_at = models.DateTimeField('Последняя активность', null=True, blank=True, db_index=True, editable=False)
     archived_at = models.DateTimeField('В архиве с', null=True, blank=True, editable=False)
     archive_was_active = models.BooleanField(default=False, editable=False)
 

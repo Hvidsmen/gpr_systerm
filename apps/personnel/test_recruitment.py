@@ -1711,6 +1711,9 @@ class RecruitmentTests(TestCase):
 
     def test_recruitment_specialist_directory_navigation_crud_and_scope(self):
         from .models import RecruitmentSpecialist,TalentPoolCandidate
+        self.recruiter.last_login=timezone.make_aware(datetime(2026,12,9,8,15),timezone.get_current_timezone())
+        self.recruiter.last_seen_at=timezone.now()
+        self.recruiter.save(update_fields=['last_login','last_seen_at'])
         existing=RecruitmentSpecialist.objects.create(company=self.company,name='Дарина Н.',user=self.recruiter)
         foreign=RecruitmentSpecialist.objects.create(company=self.other,name='Чужой рекрутер',user=self.foreign)
         candidate=TalentPoolCandidate.objects.create(company=self.company,full_name='Кандидат рекрутера',position=self.position,
@@ -1722,7 +1725,11 @@ class RecruitmentTests(TestCase):
         self.assertEqual(sidebar.count(f'href="{url}"'),2)
         page=self.client.get(url)
         self.assertContains(page,'Справочник рекрутеров');self.assertContains(page,'Дарина Н.')
+        self.assertContains(page,'Присутствие');self.assertContains(page,'Последний вход')
+        self.assertContains(page,'Онлайн');self.assertContains(page,'09.12.2026 08:15')
         self.assertContains(page,self.recruiter.username);self.assertNotContains(page,foreign.name)
+        User.objects.filter(pk=self.recruiter.pk).update(last_seen_at=timezone.now()-timedelta(minutes=6))
+        self.assertContains(self.client.get(url),'Не онлайн')
         self.assertContains(page,reverse('personnel:recruitment_specialist_delete',args=[existing.pk]));self.assertContains(page,'Удалить')
         create=reverse('personnel:recruitment_specialist_create')
         create_page=self.client.get(create)

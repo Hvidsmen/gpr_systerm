@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError, PermissionDenied
@@ -152,6 +154,10 @@ def specialist_list(request):
     if sort=='candidates':rows=rows.order_by('-candidate_count','name','pk')
     else:sort='name';rows=rows.order_by('name','pk')
     page=Paginator(rows,50).get_page(request.GET.get('page'))
+    online_cutoff=timezone.now()-timedelta(minutes=5)
+    for specialist in page.object_list:
+        specialist.is_online=bool(specialist.user_id and specialist.user.is_active and
+            specialist.user.last_seen_at and specialist.user.last_seen_at>=online_cutoff)
     params=request.GET.copy();params.pop('page',None)
     return render(request,'personnel/recruitment_specialists.html',{**context(request.user),'rows':page.object_list,'page':page,
         'pagination_query':params.urlencode(),'query':query,'state':state,'linked':linked,'sort':sort,
