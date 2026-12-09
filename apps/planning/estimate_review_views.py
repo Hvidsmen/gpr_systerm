@@ -1,4 +1,5 @@
 from decimal import Decimal
+import hashlib
 import json
 from django import forms
 from django.contrib import messages
@@ -42,6 +43,14 @@ class PriceBatchForm(forms.Form):
     effective_from=forms.DateField(label='Дата действия новых цен',widget=forms.DateInput(format='%Y-%m-%d',attrs={'type':'date','class':'form-control'}))
     reason=forms.CharField(label='Основание для изменённых цен',max_length=500,widget=forms.TextInput(attrs={'class':'form-control','placeholder':'Например, согласованная расценка по смете'}))
     snapshot=forms.CharField(widget=forms.HiddenInput)
+
+
+def price_retry_key(task):
+    return f'estimate-price-retry:{task.pk}'
+
+
+def snapshot_digest(value):
+    return hashlib.sha256((value or '').encode()).hexdigest()
 
 
 def tasks(user):
@@ -213,6 +222,14 @@ class ReviewDetail(View):
                 if not form.is_valid():return JsonResponse({'ok':False,'message':'Заполните дату и основание для изменённых цен.','errors':form.errors.get_json_data()},status=400)
                 try:changes=json.loads(request.POST.get('changes','[]'))
                 except (ValueError,TypeError):raise ValidationError('Не удалось прочитать изменённые цены.')
+                retry=request.session.pop(price_retry_key(task),None)
+                if (retry and retry.get('actor')==request.user.pk and
+                        retry.get('snapshot')==snapshot_digest(form.cleaned_data['snapshot']) and
+                        retry.get('state')==service.signature(service.target(task),works_only=True)):
+                    # The previous response warned about a real conflict.  A
+                    # second explicit click accepts the values still visible
+                    # in this browser, including on pages with older JS.
+                    form.cleaned_data['snapshot']=service.price_edit_token(request.user,task)
                 count=service.change_prices(request.user,task,changes,**form.cleaned_data)
                 message=f'Цены сохранены: {count}.'
             elif action=='bulk_approve':
@@ -231,6 +248,12 @@ class ReviewDetail(View):
                 form=WorkChangeForm(request.POST)
                 if not form.is_valid():return JsonResponse({'ok':False,'message':'Проверьте цену, дату и основание.','errors':form.errors.get_json_data()},status=400)
                 service.change(request.user,task,work_id,**form.cleaned_data);message='Цена сохранена.'
+        except service.PriceSnapshotConflict as exc:
+            state=service.signature(service.target(task),works_only=True)
+            request.session[price_retry_key(task)]={'actor':request.user.pk,
+                'snapshot':snapshot_digest(request.POST.get('snapshot')),'state':state}
+            return JsonResponse({'ok':False,'message':'; '.join(exc.messages),'errors':{},'retry':True,
+                'snapshot':service.price_edit_token(request.user,task)},status=409)
         except ValidationError as exc:
             if ajax or action=='save_prices':
                 errors={key:[{'message':str(text)} for text in value] for key,value in exc.message_dict.items()} if hasattr(exc,'message_dict') else {}

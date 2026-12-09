@@ -545,6 +545,10 @@ def finish(user,task,approve,comment=''):
 PRICE_BATCH_SALT='estimator-price-batch-v1'
 
 
+class PriceSnapshotConflict(ValidationError):
+    """The signed form is valid, but catalogue or plan inputs changed."""
+
+
 def price_edit_token(user,task):
     return signing.dumps({'actor':user.pk,'company':user.company_id,'task':task.pk,'state':signature(target(task),works_only=True)},salt=PRICE_BATCH_SALT,compress=True)
 
@@ -561,7 +565,8 @@ def change_prices(user,task,changes,*,effective_from,reason,snapshot):
     try:token=signing.loads(snapshot,salt=PRICE_BATCH_SALT)
     except (signing.BadSignature,TypeError):raise ValidationError('Форма устарела. Обновите страницу после сохранения введённых цен у себя.')
     if (token.get('actor'),token.get('company'),token.get('task'))!=(user.pk,user.company_id,task.pk):raise PermissionDenied('Форма другого пользователя или задания.')
-    if token.get('state')!=signature(obj,works_only=True):raise ValidationError('Работы или цены изменились в другой вкладке. Изменения не сохранены; обновите данные перед повторной отправкой.')
+    if token.get('state')!=signature(obj,works_only=True):
+        raise PriceSnapshotConflict('Работы или цены изменились в другой вкладке. Введённые значения остались на экране. Проверьте их и нажмите «Сохранить цены» ещё раз.')
     if not isinstance(changes,list) or not changes or len(changes)>2000:raise ValidationError('Нет изменённых цен для сохранения либо превышен размер пачки.')
     if not isinstance(effective_from,date) or not isinstance(reason,str) or not reason.strip() or len(reason)>500:raise ValidationError('Укажите дату действия и основание изменения цен.')
     values={};errors={}

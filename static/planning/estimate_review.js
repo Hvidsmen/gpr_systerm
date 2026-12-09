@@ -51,6 +51,7 @@
  }
  function clearErrors(){root.querySelectorAll('[data-price-error],[data-batch-error],.review-action-error').forEach(node=>node.textContent='');prices.forEach(input=>{input.removeAttribute('aria-invalid');input.classList.remove('is-invalid');});}
  function showErrors(data,form){
+  if(data.snapshot&&batch)batch.querySelector('[name=snapshot]').value=data.snapshot;
   const rowFormError=form.querySelector('.review-action-error');if(rowFormError)rowFormError.textContent=data.message||'Не удалось выполнить действие.';
   for(const [key,errors] of Object.entries(data.errors||{})){
    const text=errors.map(error=>typeof error==='string'?error:error.message).join(' '),card=byId.get(key);

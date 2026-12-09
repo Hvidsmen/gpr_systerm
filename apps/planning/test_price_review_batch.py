@@ -241,10 +241,28 @@ class PriceReviewBatchTests(TestCase):
 
     def test_stale_and_other_actor_tokens_do_not_overwrite_prices(self):
         payload=self.data();self.second.name='Изменена в другой вкладке';self.second.save()
-        response=self.client.post(self.url,payload,HTTP_X_REQUESTED_WITH='XMLHttpRequest');self.assertEqual(response.status_code,400)
+        response=self.client.post(self.url,payload,HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,409);self.assertTrue(response.json()['retry'])
+        self.assertTrue(response.json()['snapshot']);self.assertIn('ещё раз',response.json()['message'])
+        self.assertFalse(WorkPrice.objects.filter(work=self.simple,effective_from=self.day).exists())
+        # An already open page may still carry the old signed snapshot.  The
+        # second explicit click must save its visible values without a reload.
+        response=self.client.post(self.url,payload,HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertEqual(WorkPrice.objects.filter(
+            work=self.simple,effective_from=self.day).latest('pk').price,Decimal('12.50'))
         other=User.objects.create_user(username='price-batch-admin',company=self.company,role=Role.objects.get(code='ADMIN'))
         payload=self.data();payload['snapshot']=service.price_edit_token(other,self.task)
         self.assertEqual(self.client.post(self.url,payload,HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code,403)
+
+    def test_conflict_retry_is_invalidated_by_another_concurrent_change(self):
+        payload=self.data([{'work_id':self.simple.pk,'price':'12.50'}])
+        self.second.name='Первое изменение';self.second.save()
+        self.assertEqual(self.client.post(
+            self.url,payload,HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code,409)
+        self.second.name='Второе изменение';self.second.save()
+        response=self.client.post(self.url,payload,HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,409)
         self.assertFalse(WorkPrice.objects.filter(work=self.simple,effective_from=self.day).exists())
 
     def test_only_price_actions_are_exposed_and_structural_posts_and_services_are_denied(self):
