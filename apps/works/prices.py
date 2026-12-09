@@ -60,13 +60,15 @@ def change_price(user, work_id, price, effective_from, reason="", corrects=None,
     from .models import ProjectWork, WorkPrice
 
     codes=role_codes(user)
+    review_period_bounds=None
     if 'ADMIN' not in codes and not codes.isdisjoint(ESTIMATOR_ROLES):
         if review_task is None:
             from django.core.exceptions import PermissionDenied
             raise PermissionDenied('Изменение цены доступно только в назначенном задании.')
-        from apps.planning.estimate_review import lock_task, scoped_work
+        from apps.planning.estimate_review import lock_task, review_period, scoped_work, target
         review_task = lock_task(user, review_task)
         scoped_work(review_task, work_id)
+        review_period_bounds=review_period(target(review_task))
     else:
         require_roles(user, PLAN_ROLES)
     work = ProjectWork.objects.select_for_update().get(pk=work_id, company=user.company)
@@ -81,7 +83,8 @@ def change_price(user, work_id, price, effective_from, reason="", corrects=None,
             raise ValidationError(
                 "Исправление сохраняет дату действия цены и требует основания."
             )
-    elif effective_from < timezone.localdate() and not can_backdate_price(user):
+    elif (effective_from < timezone.localdate() and not can_backdate_price(user) and
+            not (review_period_bounds and review_period_bounds[0] <= effective_from <= review_period_bounds[1])):
         raise ValidationError(
             "Прошлую цену можно изменить только отдельным исправлением с основанием."
         )

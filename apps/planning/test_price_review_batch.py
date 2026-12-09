@@ -72,6 +72,15 @@ class PriceReviewBatchTests(TestCase):
         self.assertEqual(WorkPrice.objects.filter(
             work=self.simple,effective_from=self.day).latest('pk').price,Decimal('12.50'))
 
+    def test_estimator_can_set_period_start_price_after_period_has_started(self):
+        with patch('apps.works.prices.timezone.localdate',return_value=self.day+timedelta(days=8)):
+            response=self.client.post(self.url,self.data([
+                {'work_id':self.simple.pk,'price':'12.50'},
+            ]),HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,200,response.content)
+        entry=WorkPrice.objects.filter(work=self.simple,effective_from=self.day).latest('pk')
+        self.assertEqual((entry.price,entry.reason),(Decimal('12.50'),'Согласованная расценка'))
+
     def test_estimator_head_can_save_prices_in_assigned_estimators_review(self):
         self.client.force_login(self.estimator_head)
         payload=self.data([{'work_id':self.simple.pk,'price':'18.75'}])
