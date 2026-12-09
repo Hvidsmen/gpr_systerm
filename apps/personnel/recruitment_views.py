@@ -81,7 +81,9 @@ def _position_funnel_summary(candidate_rows,request_rows,application_rows):
     group_positions={value:set() for value,_,_ in FUNNEL_GROUPS};all_positions=set()
     for row in candidate_rows:
         application=latest_application.get(row['pk'])
-        if application:
+        current_employment_position=row['stage'] in {'EMPLOYED','DISMISSED'} and (
+            row['position_id'] or _position_name((row['source_data'] or {}).get('position','')))
+        if application and not current_employment_position:
             position_id=application['request__position_ref_id'];label=_position_name(application['request__position_ref__name'] or application['request__position'])
         else:
             position_id=row['position_id'];label=_position_name(row['position__name'] or (row['source_data'] or {}).get('position',''))

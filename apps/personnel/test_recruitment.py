@@ -118,6 +118,31 @@ class RecruitmentTests(TestCase):
         self.assertEqual(reconcile_company(self.company,self.recruiter),{'linked':0,'ambiguous':0})
         candidate.refresh_from_db();self.assertEqual(candidate.stage,'EMPLOYED')
 
+    def test_employed_candidate_automatically_uses_current_zup_position(self):
+        from .recruitment_employment import reconcile_company
+        application=self.candidate();candidate=application.pool_candidate
+        hired_position=Position.objects.create(company=self.company,name='Автоэлектрик-диагност',code='auto-electrician')
+        employee=Employee.objects.create(company=self.company,zup_full_name=candidate.full_name,phone=candidate.phone,
+            employee_number='Z-POS-1',zup_ref='9'*32,zup_server='mssql',zup_database='zup',
+            zup_position_name=hired_position.name,position=hired_position,zup_synced_at=timezone.now(),
+            zup_card={'hire_date':self.day.isoformat()})
+        self.assertEqual(reconcile_company(self.company,self.recruiter),{'linked':1,'ambiguous':0})
+        candidate.refresh_from_db()
+        self.assertEqual((candidate.stage,candidate.position_id),('EMPLOYED',hired_position.pk))
+        self.assertEqual(candidate.source_data['position'],hired_position.name)
+        replacement=Position.objects.create(company=self.company,name='Ведущий автоэлектрик',code='lead-auto-electrician')
+        employee.position=replacement;employee.zup_position_name=replacement.name
+        employee.save(update_fields=['position','zup_position_name','updated_at'])
+        self.assertEqual(reconcile_company(self.company,self.recruiter),{'linked':0,'ambiguous':0})
+        candidate.refresh_from_db();self.assertEqual(candidate.position_id,replacement.pk)
+        self.assertEqual(candidate.source_data['position'],replacement.name)
+        self.assertTrue(candidate.stage_events.filter(from_stage='EMPLOYED',to_stage='EMPLOYED',
+            note__contains='Должность обновлена по ЗУП').exists())
+        self.client.force_login(self.recruiter)
+        page=self.client.get(reverse('personnel:recruitment_list'),{'candidate_stage':'employed'})
+        positions=[row['position'] for row in page.context['position_summary']]
+        self.assertIn(replacement.name,positions);self.assertNotIn(self.position.name,positions)
+
     def test_zup_employment_does_not_guess_between_duplicate_candidate_cards(self):
         from .recruitment_employment import REVIEW_KEY,reconcile_company
         candidates=[]

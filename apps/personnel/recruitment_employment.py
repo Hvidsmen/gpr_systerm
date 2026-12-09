@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import date
 from django.db import transaction
 from django.utils import timezone
-from apps.resources.models import Employee
+from apps.resources.models import Employee,Position
 from .models import ArrivalPreparation,TalentPoolCandidate,TalentPoolStageEvent
 from .recruitment_models import POOL_UNAVAILABLE_STAGES
 
@@ -34,6 +34,26 @@ def confirmed_hire_date(employee,on_date=None):
 
 
 def employment_confirmed(employee,on_date=None):return bool(employee and confirmed_hire_date(employee,on_date))
+
+
+def employment_position(employee):
+    """Return the authoritative catalogue position behind the ZUP employee."""
+    if employee.position_id:return employee.position
+    name=' '.join((employee.display_position or '').split())
+    if not name:return None
+    matches=list(Position.objects.filter(company_id=employee.company_id,name__iexact=name)[:2])
+    return matches[0] if len(matches)==1 else None
+
+
+def _sync_employment_position(candidate,employee,source):
+    """Copy the current ZUP position to the candidate and its import snapshot."""
+    position=employment_position(employee);label=' '.join((employee.display_position or '').split())
+    changed=False
+    if position and candidate.position_id!=position.pk:
+        candidate.position=position;changed=True
+    if label and source.get('position')!=label:
+        source['position']=label;changed=True
+    return changed
 
 
 def review_employee_ids(candidate):
@@ -78,13 +98,16 @@ def link_candidate(candidate,employee,actor,method):
     source.pop(REVIEW_KEY,None)
     source['employment_match']={'employee_id':employee.pk,'employee_number':employee.employee_number,'zup_ref':employee.zup_ref,
         'matched_by':method,'matched_at':now.isoformat(),'hire_date':hire_date.isoformat() if hire_date else '',
-        'employment_confirmed':confirmed}
+        'employment_confirmed':confirmed,'position':employee.display_position,
+        'position_id':employee.position_id}
     candidate.employed_employee=employee;candidate.source_data=source
     if confirmed:
+        _sync_employment_position(candidate,employee,source)
+        source['employment_match']['position_id']=candidate.position_id
         candidate.stage='EMPLOYED';candidate.is_active=False;candidate.employed_at=employee.zup_synced_at or now
     else:candidate.employed_at=None
     candidate.archived_at=None;candidate.archived_by=None
-    candidate.save(update_fields=['stage','is_active','employed_employee','employed_at','source_data','archived_at','archived_by','updated_at'])
+    candidate.save(update_fields=['stage','is_active','employed_employee','employed_at','position','source_data','archived_at','archived_by','updated_at'])
     if confirmed and previous!='EMPLOYED':
         prefix='Автоматически найден' if method!='ручная проверка соответствия' else 'Связан после ручной проверки'
         TalentPoolStageEvent.objects.create(company=candidate.company,candidate=candidate,from_stage=previous,to_stage='EMPLOYED',actor=actor,
@@ -102,7 +125,8 @@ def sync_linked_stage(candidate,actor):
     hire_date=confirmed_hire_date(employee);source=dict(candidate.source_data or {})
     match=dict(source.get('employment_match') or {})
     match.update({'employee_id':employee.pk,'employee_number':employee.employee_number,'zup_ref':employee.zup_ref,
-        'hire_date':hire_date.isoformat() if hire_date else '','employment_confirmed':bool(hire_date)})
+        'hire_date':hire_date.isoformat() if hire_date else '','employment_confirmed':bool(hire_date),
+        'position':employee.display_position,'position_id':employee.position_id})
     source['employment_match']=match
     if not hire_date:
         previous=candidate.stage
@@ -120,16 +144,22 @@ def sync_linked_stage(candidate,actor):
                 note='Скорректировано по ЗУП: есть карточка и табельный номер, но факт приёма не подтверждён. Восстановлен предыдущий этап воронки.')
         return True
     target='EMPLOYED' if employee.is_active else 'DISMISSED'
-    if candidate.stage==target and not candidate.is_active and candidate.source_data==source:return False
+    previous_position=str(candidate.position or (candidate.source_data or {}).get('position',''))
+    position_changed=_sync_employment_position(candidate,employee,source)
+    match['position_id']=candidate.position_id
+    if candidate.stage==target and not candidate.is_active and candidate.source_data==source and not position_changed:return False
     previous=candidate.stage;candidate.stage=target;candidate.is_active=False
     candidate.employed_at=candidate.employed_at or employee.zup_synced_at or timezone.now();candidate.source_data=source
-    candidate.save(update_fields=['stage','is_active','employed_at','source_data','updated_at'])
+    candidate.save(update_fields=['stage','is_active','employed_at','position','source_data','updated_at'])
     if previous!=target:
         dismissal=(employee.zup_card or {}).get('dismissal_date')
         note=('Автоматически по данным ЗУП: сотрудник снова действует.' if target=='EMPLOYED' else
             'Автоматически по данным ЗУП: сотрудник уволен'+(f' {dismissal}.' if dismissal else '.'))
         TalentPoolStageEvent.objects.create(company=candidate.company,candidate=candidate,from_stage=previous,
             to_stage=target,actor=actor,note=note)
+    elif position_changed:
+        TalentPoolStageEvent.objects.create(company=candidate.company,candidate=candidate,from_stage=target,
+            to_stage=target,actor=actor,note=f'Должность обновлена по ЗУП: {previous_position or "не указана"} → {employee.display_position or candidate.position}.')
     return True
 
 
@@ -150,10 +180,10 @@ def remove_employee_from_other_reviews(company,employee_id,except_candidate_id):
 @transaction.atomic
 def reconcile_company(company,actor):
     """Move unambiguous ZUP matches and retain ambiguous choices for manual review."""
-    employees=list(Employee.objects.filter(company=company,is_active=True).exclude(zup_ref='').order_by('pk'))
+    employees=list(Employee.objects.filter(company=company,is_active=True).exclude(zup_ref='').select_related('position').order_by('pk'))
     employee_by_id={row.pk:row for row in employees}
     candidates=list(TalentPoolCandidate.objects.select_for_update().filter(company=company).select_related(
-        'company','employed_employee').order_by('pk'))
+        'company','position','employed_employee__position').order_by('pk'))
     for candidate in candidates:
         if candidate.employed_employee_id:sync_linked_stage(candidate,actor)
     already={row.employed_employee_id for row in candidates if row.employed_employee_id}
