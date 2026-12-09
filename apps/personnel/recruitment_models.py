@@ -221,6 +221,8 @@ class TalentPoolDocument(PersonnelModel):
 class RecruitmentRequest(PersonnelModel):
     CLOSE_KINDS=[('AUTO','Автоматически'),('FORCED','Принудительно')]
     construction_object = models.ForeignKey('projects.ConstructionObject', on_delete=models.PROTECT, verbose_name='Объект')
+    camp = models.ForeignKey('personnel.Camp', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='recruitment_requests', verbose_name='Местонахождение')
     position = models.CharField('Должность', max_length=250)
     position_ref=models.ForeignKey('resources.Position',on_delete=models.PROTECT,null=True,blank=True,
         related_name='recruitment_requests',verbose_name='Должность из справочника')
@@ -243,7 +245,7 @@ class RecruitmentRequest(PersonnelModel):
     def __str__(self):return f'Заявка №{self.pk} · {self.position}'
     def clean(self):
         super().clean()
-        for field in ('construction_object','position_ref','created_by','assigned_to','closed_by'):
+        for field in ('construction_object','camp','position_ref','created_by','assigned_to','closed_by'):
             if getattr(self, field+'_id') and getattr(self, field).company_id != self.company_id:
                 raise ValidationError({field:'Выберите запись своей компании.'})
         if not self.quantity:raise ValidationError({'quantity':'Укажите хотя бы одного человека.'})

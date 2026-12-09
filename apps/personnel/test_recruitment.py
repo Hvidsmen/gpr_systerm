@@ -43,7 +43,7 @@ class RecruitmentTests(TestCase):
         cls.employee=Employee.objects.create(company=cls.company,last_name='Оформленный',first_name='Сотрудник',employee_number='R-001')
         cls.foreign_employee=Employee.objects.create(company=cls.other,last_name='Чужой',first_name='Сотрудник')
     def values(self,**extra):
-        return {'construction_object':self.obj,'position_ref':self.position,'position':'Монтажник','quantity':2,'required_on':self.day,'requirements':'Удостоверение',**extra}
+        return {'construction_object':self.obj,'camp':self.camp,'position_ref':self.position,'position':'Монтажник','quantity':2,'required_on':self.day,'requirements':'Удостоверение',**extra}
     def setUp(self):
         self._candidate_sequence=0
     def row(self):
@@ -282,7 +282,8 @@ class RecruitmentTests(TestCase):
         other_position=Position.objects.create(company=self.company,name='Сварщик',code='welder')
         other_camp=Camp.objects.create(company=self.company,name='Местонахождение другого проекта')
         CampObjectLink.objects.create(company=self.company,camp=other_camp,construction_object=other_object)
-        other_request=service.save_request(self.dispatch,self.values(construction_object=other_object,position_ref=other_position,position=other_position.name))
+        other_request=service.save_request(self.dispatch,self.values(construction_object=other_object,camp=other_camp,
+            position_ref=other_position,position=other_position.name))
         second=self.candidate(other_request);second.pool_candidate.camp=other_camp;second.pool_candidate.save(update_fields=['camp','updated_at'])
         self.client.force_login(self.dispatch)
         response=self.client.get(reverse('personnel:new_employee_arrivals'),{
@@ -648,6 +649,8 @@ class RecruitmentTests(TestCase):
         page=self.client.get(reverse('personnel:recruitment_create'),{'position':'Сварщик','construction_object':self.obj.pk})
         self.assertEqual(page.context['form'].initial['position_ref'],welder.pk);self.assertEqual(int(page.context['form'].initial['construction_object']),self.obj.pk)
         self.assertContains(page,'<select name="position_ref"',html=False)
+        self.assertContains(page,'name="camp"',html=False);self.assertContains(page,'name="author"',html=False)
+        self.assertContains(page,self.dispatch.username);self.assertContains(page,'Автор заявки определяется автоматически')
     def test_recruiter_landing_menu_and_direct_route_restrictions(self):
         self.client.force_login(self.recruiter)
         self.assertRedirects(self.client.get(reverse('dashboard:index')),reverse('personnel:recruitment_list'))
@@ -671,8 +674,12 @@ class RecruitmentTests(TestCase):
             self.assertEqual(getattr(self.client,method)(reverse('personnel:'+route,args=args),data).status_code,404)
     def test_http_request_candidate_handoff_arrival(self):
         self.client.force_login(self.dispatch)
-        response=self.client.post(reverse('personnel:recruitment_create'),{'construction_object':self.obj.pk,'position_ref':self.position.pk,'quantity':1,'required_on':str(self.day),'requirements':'','revision':0})
+        response=self.client.post(reverse('personnel:recruitment_create'),{'construction_object':self.obj.pk,'camp':self.camp.pk,
+            'position_ref':self.position.pk,'quantity':1,'required_on':str(self.day),'requirements':'','revision':0})
         row=RecruitmentRequest.objects.get();self.assertRedirects(response,reverse('personnel:recruitment_detail',args=[row.pk]))
+        self.assertEqual(row.camp,self.camp);self.assertEqual(row.created_by,self.dispatch)
+        detail=self.client.get(reverse('personnel:recruitment_detail',args=[row.pk]))
+        self.assertContains(detail,f'Автор: {self.dispatch.username}');self.assertContains(detail,self.camp.name)
         self.client.force_login(self.hr_head)
         self.client.post(reverse('personnel:recruitment_detail',args=[row.pk]),{'action':'assign','recruiter':self.recruiter.pk,'revision':row.revision})
         self.client.force_login(self.recruiter)
@@ -1310,8 +1317,9 @@ class RecruitmentTests(TestCase):
         driver=Position.objects.create(company=self.company,name='Водитель фильтра',code='driver-filter')
         second_object=ConstructionObject.objects.create(company=self.company,project=self.project,name='Второй объект фильтра')
         second_camp=Camp.objects.create(company=self.company,name='Второе местонахождение фильтра')
+        CampObjectLink.objects.create(company=self.company,camp=second_camp,construction_object=second_object)
         second_request=service.save_request(self.dispatch,self.values(construction_object=second_object,
-            position_ref=driver,position=driver.name,quantity=1))
+            camp=second_camp,position_ref=driver,position=driver.name,quantity=1))
         second=self.candidate(second_request,status='SCREENING',ready_on=None);second.pool_candidate.camp=second_camp
         second.pool_candidate.save(update_fields=['camp','updated_at'])
         self.client.force_login(self.recruiter);url=reverse('personnel:recruitment_list')

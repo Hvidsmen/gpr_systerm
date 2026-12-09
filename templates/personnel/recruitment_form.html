@@ -1,7 +1,7 @@
 {% extends 'personnel/recruitment_base.html' %}
 {% block title %}{{ title }}{% endblock %}
 {% block recruitment_content %}<p><a href="{% if pool_form %}{% url 'personnel:recruitment_pool' %}{% elif row %}{% url 'personnel:recruitment_detail' row.pk %}{% else %}{% url 'personnel:recruitment_requests' %}{% endif %}">← {% if pool_form %}Ко всем кандидатам{% elif row %}К заявке №{{ row.pk }}{% else %}К заявкам{% endif %}</a></p>
-<h2 class="h4">{{ title }}</h2>{% if row %}<p class="text-muted">{{ row.construction_object }} · {{ row.position }} · требуется {{ row.quantity }}</p>{% else %}<p class="text-muted">Укажите объект, должность, количество и срок. Специалист по подбору увидит заявку во вкладке «Заявки на подбор».</p>{% endif %}
+<h2 class="h4">{{ title }}</h2>{% if row %}<p class="text-muted">{{ row.construction_object }}{% if row.camp %} · {{ row.camp }}{% endif %} · {{ row.position }} · требуется {{ row.quantity }}</p>{% else %}<p class="text-muted">Укажите объект, местонахождение, должность, количество и срок. Автор заявки определяется автоматически.</p>{% endif %}
 <form method="post" enctype="multipart/form-data" class="card card-body recruitment-form" id="candidate-create-form">{% csrf_token %}
 {% if duplicate_candidates %}<section class="candidate-duplicate-alert" role="alert"><h3 class="h6">Найден повторяющийся кандидат</h3><p>ФИО и телефон совпадают. Проверьте существующую карточку или завершите создание новой.</p><ul>{% for duplicate in duplicate_candidates %}<li><strong>{{ duplicate.full_name }}</strong> · {{ duplicate.phone }} · {{ duplicate.stage_label }}{% if duplicate.archived %} · архив{% endif %} — <a href="{% url 'personnel:recruitment_candidate_card' duplicate.pk %}">перейти к созданной</a></li>{% endfor %}</ul><div class="recruitment-actions"><button class="btn btn-outline-secondary" type="button" onclick="document.getElementById('id_full_name').focus()">Продолжить работу с данными</button>{% if not editing_pool_candidate %}<button class="btn btn-warning" type="submit" name="duplicate_action" value="create_anyway">Всё равно завершить создание новой</button>{% endif %}<a class="btn btn-outline-secondary" href="{% url 'personnel:recruitment_pool' %}">Отменить создание</a></div></section>{% endif %}
 {% if pool_form %}{% include 'personnel/_recruitment_pool_fields.html' with form=form %}{% else %}{% include 'forms/fields.html' with form=form %}{% endif %}<div class="recruitment-actions mt-3"><button class="btn btn-primary">Сохранить</button>{% if editing_pool_candidate.stage == 'RESERVE' %}<button class="btn btn-success" type="submit" name="reserve_action" value="work">Сохранить и перевести в работу</button>{% endif %}<a class="btn btn-outline-secondary" href="{% if pool_form %}{% url 'personnel:recruitment_pool' %}{% elif row %}{% url 'personnel:recruitment_detail' row.pk %}{% else %}{% url 'personnel:recruitment_requests' %}{% endif %}">Отмена</a></div></form>
@@ -22,6 +22,28 @@ document.addEventListener('DOMContentLoaded', function () {
     if (phone) phone.value = candidate.phone || '';
     if (notes) notes.value = candidate.notes || '';
   });
+});
+</script>{% endif %}
+{% if request_camps %}{{ request_camps|json_script:'recruitment-request-camps' }}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const object = document.getElementById('id_construction_object');
+  const camp = document.getElementById('id_camp');
+  const data = document.getElementById('recruitment-request-camps');
+  if (!object || !camp || !data) return;
+  const mapping = JSON.parse(data.textContent);
+  const filterCamps = function () {
+    const allowed = new Set((mapping[object.value] || []).map(String));
+    Array.from(camp.options).forEach(function (option) {
+      if (!option.value) return;
+      const available = !object.value || allowed.has(option.value);
+      option.hidden = !available;
+      option.disabled = !available;
+    });
+    if (camp.value && !allowed.has(camp.value) && object.value) camp.value = '';
+  };
+  object.addEventListener('change', filterCamps);
+  filterCamps();
 });
 </script>{% endif %}
 <script>

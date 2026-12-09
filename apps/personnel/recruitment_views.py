@@ -114,7 +114,7 @@ def _position_funnel_summary(candidate_rows,request_rows,application_rows):
 
 
 def requests_for(user):
-    return RecruitmentRequest.objects.filter(company=user.company).select_related('construction_object','assigned_to','created_by').prefetch_related(
+    return RecruitmentRequest.objects.filter(company=user.company).select_related('construction_object','camp','assigned_to','created_by').prefetch_related(
         Prefetch('candidates',queryset=RecruitmentCandidate.objects.select_related('arrival__actual_stay').prefetch_related('documents')))
 
 
@@ -244,12 +244,12 @@ def request_list(request,recruitment_page='bank'):
     )
     rows=requests_for(request.user)
     query=request.GET.get('q','').strip()
-    if query:rows=rows.filter(Q(position__icontains=query)|Q(construction_object__name__icontains=query)|Q(candidates__full_name__icontains=query)).distinct()
+    if query:rows=rows.filter(Q(position__icontains=query)|Q(construction_object__name__icontains=query)|Q(camp__name__icontains=query)|Q(candidates__full_name__icontains=query)).distinct()
     if selected_position_ids:
         rows=rows.filter(Q(position_ref_id__in=selected_position_ids)|Q(candidates__pool_candidate__position_id__in=selected_position_ids)).distinct()
     if selected_object_ids:
         rows=rows.filter(Q(construction_object_id__in=selected_object_ids)|Q(candidates__pool_candidate__construction_object_id__in=selected_object_ids)).distinct()
-    if selected_camp_ids:rows=rows.filter(candidates__pool_candidate__camp_id__in=selected_camp_ids).distinct()
+    if selected_camp_ids:rows=rows.filter(Q(camp_id__in=selected_camp_ids)|Q(candidates__pool_candidate__camp_id__in=selected_camp_ids)).distinct()
     only_mine=request.GET.get('mine')=='1'
     if only_mine:rows=rows.filter(assigned_to=request.user)
     state=request.GET.get('state','active')
@@ -684,18 +684,26 @@ def pool_import(request):
 def request_edit(request,pk=None):
     require_roles(request.user,service.DISPATCH)
     row=get_object_or_404(RecruitmentRequest,company=request.user.company,pk=pk) if pk else None
-    initial={key:request.GET[key] for key in ('construction_object',) if key in request.GET}
+    initial={key:request.GET[key] for key in ('construction_object','camp') if key in request.GET}
     if request.GET.get('position'):
         from apps.resources.models import Position
         matches=list(Position.objects.filter(company=request.user.company,name__iexact=request.GET['position'].strip())[:2])
         if len(matches)==1:initial['position_ref']=matches[0].pk
-    form=RequestForm(request.POST if request.method=='POST' else None,company=request.user.company,instance=row,initial=initial)
+    form=RequestForm(request.POST if request.method=='POST' else None,company=request.user.company,user=request.user,instance=row,initial=initial)
     if request.method=='POST' and form.is_valid():
         try:saved=service.save_request(request.user,form.cleaned_data,pk,form.cleaned_data['revision'])
         except (ValidationError,IntegrityError) as exc:error(form,exc)
         else:
             messages.success(request,'Заявка сохранена.');return redirect('personnel:recruitment_detail',pk=saved.pk)
-    return render(request,'personnel/recruitment_form.html',{**context(request.user),'title':'Изменить заявку' if pk else 'Новая заявка на подбор','form':form,'row':row})
+    objects=list(ConstructionObject.objects.filter(company=request.user.company).values_list('pk','parent_id'))
+    parents=dict(objects);request_camps={str(object_id):set() for object_id,_ in objects}
+    from .models import CampObjectLink
+    for object_id,camp_id in CampObjectLink.objects.filter(company=request.user.company,camp__is_active=True).values_list('construction_object_id','camp_id'):
+        current=object_id;seen=set()
+        while current and current not in seen:
+            seen.add(current);request_camps.setdefault(str(current),set()).add(camp_id);current=parents.get(current)
+    return render(request,'personnel/recruitment_form.html',{**context(request.user),'title':'Изменить заявку' if pk else 'Новая заявка на подбор','form':form,'row':row,
+        'request_camps':{key:sorted(value) for key,value in request_camps.items()}})
 
 
 @login_required

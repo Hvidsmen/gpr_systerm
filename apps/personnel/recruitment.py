@@ -112,12 +112,17 @@ def save_request(user, values, pk=None, revision=None):
             matches=list(Position.objects.filter(company=user.company,name__iexact=' '.join(str(raw).split()))[:2])
             if len(matches)==1:position=matches[0]
     if position is None or position.company_id!=user.company_id:raise ValidationError('Выберите должность из справочника.')
-    for field in ('construction_object','quantity','required_on','requirements'):setattr(row,field,values[field])
+    camp=values.get('camp')
+    if camp is None or camp.company_id!=user.company_id:raise ValidationError('Выберите местонахождение своей компании.')
+    if not allowed_camps(user.company,values['construction_object']).filter(pk=camp.pk).exists():
+        raise ValidationError('Местонахождение не связано с выбранным объектом.')
+    for field in ('construction_object','camp','quantity','required_on','requirements'):setattr(row,field,values[field])
     row.position_ref=position;row.position=position.name
     # Changing the destination after handing candidates off would strand preparations.
     if pk and ArrivalPreparation.objects.filter(candidate__request=row).exists():
         before=RecruitmentRequest.objects.get(pk=pk)
-        if before.construction_object_id!=row.construction_object_id:raise ValidationError('После передачи кандидатов объект менять нельзя. Создайте другую заявку.')
+        if (before.construction_object_id,before.camp_id)!=(row.construction_object_id,row.camp_id):
+            raise ValidationError('После передачи кандидатов объект и местонахождение менять нельзя. Создайте другую заявку.')
     row.revision+=1;row.save()
     audit(user,row,'Заявка изменена.' if pk else 'Создана заявка на подбор.')
     return row
@@ -356,7 +361,7 @@ def ensure_pool_candidate(user,row,candidate,chosen=None):
         return matches[0]
     return TalentPoolCandidate.objects.create(company=user.company,full_name=candidate.full_name,phone=candidate.phone,
         notes='',stage=candidate.status,created_by=user,position=row.position_ref,
-        construction_object=row.construction_object,ready_for_arrival=bool(candidate.ready_on),ready_for_arrival_on=candidate.ready_on,source_data={
+        construction_object=row.construction_object,camp=row.camp,ready_for_arrival=bool(candidate.ready_on),ready_for_arrival_on=candidate.ready_on,source_data={
             'position':row.position,'construction_site':row.construction_object.name,'origin':'recruitment',
         })
 
@@ -384,6 +389,7 @@ def sync_pool_candidate(candidate,stage=None):
         pool.ready_for_arrival=True;pool.ready_for_arrival_on=candidate.ready_on
     arrival=getattr(candidate,'arrival',None)
     if arrival and arrival.camp_id:pool.camp=arrival.camp
+    elif not pool.camp_id:pool.camp=candidate.request.camp
     pool.save(update_fields=['stage','full_name','phone','notes','is_active','source_data','construction_object','position',
         'ready_for_arrival','ready_for_arrival_on','camp','updated_at'])
 

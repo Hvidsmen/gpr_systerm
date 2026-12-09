@@ -62,22 +62,35 @@ class RecruitmentSpecialistForm(forms.ModelForm):
 
 class RequestForm(forms.ModelForm):
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput, initial=0)
+    author = forms.CharField(label='Автор', required=False, disabled=True)
     class Meta:
         model = RecruitmentRequest
-        fields = ['construction_object','position_ref','quantity','required_on','requirements']
+        fields = ['construction_object','camp','position_ref','quantity','required_on','requirements']
         widgets = {'required_on':forms.DateInput(format='%Y-%m-%d', attrs={'type':'date'}),'requirements':forms.Textarea(attrs={'rows':3})}
-    def __init__(self,*args,company,**kwargs):
+    def __init__(self,*args,company,user,**kwargs):
         super().__init__(*args,**kwargs)
         self.instance.company=company
         self.fields['construction_object'].queryset=ConstructionObject.objects.filter(company=company).order_by('name')
+        camps=Camp.objects.filter(company=company,is_active=True)
+        if self.instance.camp_id:camps=Camp.objects.filter(company=company).filter(Q(is_active=True)|Q(pk=self.instance.camp_id))
+        self.fields['camp'].queryset=camps.order_by('name','pk')
+        self.fields['camp'].required=True;self.fields['camp'].empty_label='Выберите местонахождение'
         self.fields['position_ref'].queryset=Position.objects.filter(company=company).order_by('name','pk')
         self.fields['position_ref'].label='Должность';self.fields['position_ref'].empty_label='Выберите должность'
         self.fields['position_ref'].required=True
+        author=self.instance.created_by if self.instance.pk else user
+        self.initial['author']=author.get_full_name() or author.username
         if self.instance.pk and not self.instance.position_ref_id and self.instance.position:
             self.fields['position_ref'].help_text=format_html('В старой заявке указано: <strong>{}</strong>. Выберите соответствующую должность из справочника.',self.instance.position)
         self.fields['quantity'].min_value=1
         self.fields['quantity'].widget.attrs['min']=1
         if self.instance.pk:self.initial['revision']=self.instance.revision
+        self.order_fields(['author','construction_object','camp','position_ref','quantity','required_on','requirements','revision'])
+    def clean(self):
+        data=super().clean();obj=data.get('construction_object');camp=data.get('camp')
+        if obj and camp and not allowed_camps(self.instance.company,obj).filter(pk=camp.pk).exists():
+            self.add_error('camp','Местонахождение не связано с выбранным объектом.')
+        return data
 
 
 class MultipleFiles(forms.ClearableFileInput):allow_multiple_selected=True
