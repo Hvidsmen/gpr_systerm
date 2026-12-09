@@ -582,8 +582,12 @@ def pool_edit(request,pk=None):
             messages.success(request,f'{saved.full_name} переведён из резерва в работу.')
             return redirect('personnel:recruitment_pool_edit',pk=saved.pk)
         messages.success(request,'Кандидат сохранён в общем пуле.');return redirect('personnel:recruitment_pool')
+    documents=list(row.documents.all()) if row else []
     return render(request,'personnel/recruitment_form.html',{**context(request.user),'title':'Карточка кандидата общего пула','form':form,
-        'pool_form':True,'editing_pool_candidate':row,'duplicate_candidates':form.duplicate_candidates})
+        'pool_form':True,'editing_pool_candidate':row,'duplicate_candidates':form.duplicate_candidates,
+        'base_documents':[doc for doc in documents if doc.kind=='BASE'],
+        'manager_documents':[doc for doc in documents if doc.kind=='MANAGER'],
+        'security_documents':[doc for doc in documents if doc.kind=='SECURITY']})
 
 
 @login_required

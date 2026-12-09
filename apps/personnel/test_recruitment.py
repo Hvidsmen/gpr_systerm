@@ -619,6 +619,9 @@ class RecruitmentTests(TestCase):
             self.assertTrue(all(Path(doc.file.path).is_relative_to(Path(root)/'recruitment') for doc in documents))
             card=self.client.get(reverse('personnel:recruitment_candidate_card',args=[pool.pk]))
             for name in ('passport.pdf','customer.jpg','seb.png'):self.assertContains(card,name)
+            edit=self.client.get(reverse('personnel:recruitment_pool_edit',args=[pool.pk]))
+            self.assertContains(edit,'class="candidate-attachment-button"',count=3)
+            for name in ('passport.pdf','customer.jpg','seb.png'):self.assertContains(edit,name)
             download=reverse('personnel:recruitment_pool_document',args=[documents[0].pk])
             file_response=self.client.get(download)
             self.assertEqual(b''.join(file_response.streaming_content),b'%PDF-base')
@@ -1654,6 +1657,10 @@ class RecruitmentTests(TestCase):
         form_page=self.client.get(reverse('personnel:recruitment_pool_create'))
         self.assertContains(form_page,'<select name="responsible_hr"',html=False)
         self.assertContains(form_page,'Петрова')
+        self.assertContains(form_page,'class="candidate-attachment-button"',count=3)
+        self.assertContains(form_page,'📎',count=3)
+        for field_name in ('base_documents','manager_documents','security_documents'):
+            self.assertContains(form_page,f'name="{field_name}"',html=False)
         response=self.client.post(reverse('personnel:recruitment_pool_create'),{
             'full_name':'Ручной Кандидат','position':position.pk,'construction_object':self.obj.pk,'camp':self.camp.pk,'phone':'89990001122',
             'birth_date':'1990-02-03','passport':'1234 567890','base_city':self.base_city.pk,'new_base_city':'',

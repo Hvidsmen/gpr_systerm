@@ -4,7 +4,7 @@
 <h2 class="h4">{{ title }}</h2>{% if row %}<p class="text-muted">{{ row.construction_object }} · {{ row.position }} · требуется {{ row.quantity }}</p>{% else %}<p class="text-muted">Укажите объект, должность, количество и срок. Специалист по подбору увидит заявку во вкладке «Заявки на подбор».</p>{% endif %}
 <form method="post" enctype="multipart/form-data" class="card card-body recruitment-form" id="candidate-create-form">{% csrf_token %}
 {% if duplicate_candidates %}<section class="candidate-duplicate-alert" role="alert"><h3 class="h6">Найден повторяющийся кандидат</h3><p>ФИО и телефон совпадают. Проверьте существующую карточку или завершите создание новой.</p><ul>{% for duplicate in duplicate_candidates %}<li><strong>{{ duplicate.full_name }}</strong> · {{ duplicate.phone }} · {{ duplicate.stage_label }}{% if duplicate.archived %} · архив{% endif %} — <a href="{% url 'personnel:recruitment_candidate_card' duplicate.pk %}">перейти к созданной</a></li>{% endfor %}</ul><div class="recruitment-actions"><button class="btn btn-outline-secondary" type="button" onclick="document.getElementById('id_full_name').focus()">Продолжить работу с данными</button>{% if not editing_pool_candidate %}<button class="btn btn-warning" type="submit" name="duplicate_action" value="create_anyway">Всё равно завершить создание новой</button>{% endif %}<a class="btn btn-outline-secondary" href="{% url 'personnel:recruitment_pool' %}">Отменить создание</a></div></section>{% endif %}
-{% include 'forms/fields.html' with form=form %}<div class="recruitment-actions mt-3"><button class="btn btn-primary">Сохранить</button>{% if editing_pool_candidate.stage == 'RESERVE' %}<button class="btn btn-success" type="submit" name="reserve_action" value="work">Сохранить и перевести в работу</button>{% endif %}<a class="btn btn-outline-secondary" href="{% if pool_form %}{% url 'personnel:recruitment_pool' %}{% elif row %}{% url 'personnel:recruitment_detail' row.pk %}{% else %}{% url 'personnel:recruitment_requests' %}{% endif %}">Отмена</a></div></form>
+{% if pool_form %}{% include 'personnel/_recruitment_pool_fields.html' with form=form %}{% else %}{% include 'forms/fields.html' with form=form %}{% endif %}<div class="recruitment-actions mt-3"><button class="btn btn-primary">Сохранить</button>{% if editing_pool_candidate.stage == 'RESERVE' %}<button class="btn btn-success" type="submit" name="reserve_action" value="work">Сохранить и перевести в работу</button>{% endif %}<a class="btn btn-outline-secondary" href="{% if pool_form %}{% url 'personnel:recruitment_pool' %}{% elif row %}{% url 'personnel:recruitment_detail' row.pk %}{% else %}{% url 'personnel:recruitment_requests' %}{% endif %}">Отмена</a></div></form>
 {% if form.pool_candidate_data %}{{ form.pool_candidate_data|json_script:'candidate-pool-data' }}
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -45,6 +45,12 @@ document.addEventListener('DOMContentLoaded', function () {
     city.addEventListener('change', function () { if (city.value) newCity.value = ''; });
     newCity.addEventListener('input', function () { if (newCity.value.trim()) city.value = ''; });
   }
+  document.querySelectorAll('#candidate-create-form [data-candidate-attachment] input[type="file"]').forEach(function (input) {
+    input.addEventListener('change', function () {
+      const selected = input.closest('[data-candidate-attachment]').querySelector('[data-candidate-attachment-selected]');
+      selected.textContent = input.files.length ? ('+' + input.files.length) : '';
+    });
+  });
 });
 </script>
 {% endblock %}
