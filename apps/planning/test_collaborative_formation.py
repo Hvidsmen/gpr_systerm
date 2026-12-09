@@ -594,6 +594,8 @@ class CollaborativeFormationTests(TestCase):
         url = reverse('planning:workspace_edit', args=[self.version.pk])
         page = self.client.get(url)
         self.assertContains(page, 'data-approval-route-dialog')
+        self.assertContains(page, 'class="approval-route-form"')
+        self.assertContains(page, 'class="approval-route-actions d-flex flex-wrap gap-2"')
         self.assertContains(page, 'Подтвердить маршрут и запустить')
         route = page.context['approval_route']
         data = {
@@ -643,6 +645,8 @@ class CollaborativeFormationTests(TestCase):
         self.client.force_login(self.planner)
         page = self.client.get(reverse('planning:daily_schedule_detail', args=[schedule.pk]))
         self.assertContains(page, 'Согласующие СМГ')
+        self.assertContains(page, 'class="approval-route-form"')
+        self.assertContains(page, 'class="approval-route-actions d-flex flex-wrap gap-2"')
         route = page.context['approval_route']
         data = {
             'action': 'submit', 'return_to_smg': '1',
