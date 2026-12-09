@@ -60,6 +60,19 @@ class SingleGPRTests(TestCase):
         self.assertContains(response,'Уточните объёмы')
         self.assertEqual(response.context['gpr_path'][0]['state'],'current')
 
+    def test_rejected_gpr_shows_actor_reason_and_approval_history_tab(self):
+        self.handoff();self.checked();preparation.ready(self.manager,self.version)
+        version=GlobalPlanService.transition(self.version,self.manager,'submit')
+        version=GlobalPlanService.transition(version,self.approvers['PRODUCTION_HEAD'],'reject','Уточните объёмы')
+        self.client.force_login(self.planner)
+        response=self.client.get(reverse('planning:workspace_edit',args=[version.pk]))
+        self.assertContains(response,'data-approval-tab="history"')
+        self.assertContains(response,'id="gpr-approval-history"')
+        self.assertContains(response,'Последний возврат')
+        self.assertContains(response,'Уточните объёмы')
+        self.assertContains(response,'Вернул: '+self.approvers['PRODUCTION_HEAD'].full_name)
+        self.assertEqual(response.context['latest_rejection'].actor,self.approvers['PRODUCTION_HEAD'])
+
     def test_planner_resource_draft_invalidates_manager_confirmation_and_cannot_submit(self):
         self.handoff();self.checked();preparation.ready(self.manager,self.version)
         position=Position.objects.create(company=self.company,name='Предварительный ресурс')

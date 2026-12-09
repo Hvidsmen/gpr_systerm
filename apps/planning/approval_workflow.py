@@ -141,6 +141,9 @@ def transition(version, user, action, comment=''):
 
 def panel(version, user):
     review = current_review(version)
+    latest_rejection = GlobalPlanDecision.objects.filter(
+        review__version=version, action='REJECT',
+    ).select_related('actor').order_by('-created_at', '-pk').first()
     approved = approved_sections(review)
     role = approval_role(user)
     submitted = version.status == 'SUBMITTED'
@@ -175,4 +178,5 @@ def panel(version, user):
             'admin_price_override':admin_price_override,
             'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
             'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'} and bool(estimator_decision),
-            'review_history': version.review_rounds.prefetch_related('decisions').order_by('-number')}
+            'review_history': version.review_rounds.prefetch_related('decisions').order_by('-number'),
+            'latest_rejection': latest_rejection}

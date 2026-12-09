@@ -275,6 +275,13 @@ class SmgHandoffTests(TestCase):
         self.schedule=transition(self.approvers['PRODUCTION_HEAD'],self.schedule,'reject','Исправить объем')
         self.assertEqual(self.schedule.status,'DRAFT')
         self.assertFalse(WorkTask.objects.filter(schedule=self.schedule,kind='APPROVAL',status='OPEN').exists())
+        self.client.force_login(self.planner)
+        response=self.client.get(reverse('planning:daily_schedule_detail',args=[self.schedule.pk]))
+        self.assertContains(response,'data-approval-tab="history"')
+        self.assertContains(response,'id="smg-approval-history"')
+        self.assertContains(response,'Последний возврат')
+        self.assertContains(response,'Исправить объем')
+        self.assertEqual(response.context['smg_latest_rejection'].actor,self.approvers['PRODUCTION_HEAD'])
         review.refresh_from_db();self.assertEqual(review.snapshot,frozen)
         from . import estimate_review
         estimator=self.schedule.estimate_reviews.order_by('-pk').first().assigned_to

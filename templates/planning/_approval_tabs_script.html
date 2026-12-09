@@ -1,0 +1,12 @@
+<script>
+document.querySelectorAll('[data-approval-tabs]').forEach(root=>{
+  if(root.dataset.approvalTabsReady)return;
+  root.dataset.approvalTabsReady='true';
+  const tabs=Array.from(root.querySelectorAll('[data-approval-tab]'));
+  const panels=Array.from(root.querySelectorAll('[data-approval-panel]'));
+  tabs.forEach(tab=>tab.addEventListener('click',()=>{
+    tabs.forEach(item=>{const active=item===tab;item.classList.toggle('active',active);item.setAttribute('aria-selected',active?'true':'false');});
+    panels.forEach(panel=>panel.hidden=panel.dataset.approvalPanel!==tab.dataset.approvalTab);
+  }));
+});
+</script>
