@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 from importlib import import_module
 import json
+from unittest.mock import patch
 from django.apps import apps as django_apps
 from django.core.exceptions import PermissionDenied,ValidationError
 from django.test import TestCase
@@ -58,6 +59,18 @@ class PriceReviewBatchTests(TestCase):
         self.assertEqual(result['review']['checked'],2)
         result=self.client.post(self.url,{'action':'approve'},HTTP_X_REQUESTED_WITH='XMLHttpRequest').json()
         self.assertEqual(result['review']['task_status'],'APPROVED');self.assertFalse(result['review']['can_review'])
+
+    def test_price_form_remains_valid_after_being_open_overnight(self):
+        token=service.price_edit_token(self.estimator,self.task)
+        with patch('django.core.signing.time.time',return_value=timezone.now().timestamp()+24*3600):
+            response=self.client.post(self.url,{
+                **self.data([{'work_id':self.simple.pk,'price':'12.50'}]),
+                'snapshot':token,
+            },HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertTrue(response.json()['ok'])
+        self.assertEqual(WorkPrice.objects.filter(
+            work=self.simple,effective_from=self.day).latest('pk').price,Decimal('12.50'))
 
     def test_estimator_head_can_save_prices_in_assigned_estimators_review(self):
         self.client.force_login(self.estimator_head)

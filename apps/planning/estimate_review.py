@@ -553,7 +553,12 @@ def price_edit_token(user,task):
 def change_prices(user,task,changes,*,effective_from,reason,snapshot):
     """Validate the entire batch first; any failure rolls back all price changes."""
     task=lock_task(user,task);obj=target(task)
-    try:token=signing.loads(snapshot,salt=PRICE_BATCH_SALT,max_age=8*3600)
+    # A price review can stay open for an entire shift or overnight.  The
+    # signed snapshot is not an authorization token: the current user, company,
+    # task state and the live works fingerprint are all checked below.  Do not
+    # expire an otherwise valid snapshot merely because the page was open for
+    # more than eight hours.
+    try:token=signing.loads(snapshot,salt=PRICE_BATCH_SALT)
     except (signing.BadSignature,TypeError):raise ValidationError('Форма устарела. Обновите страницу после сохранения введённых цен у себя.')
     if (token.get('actor'),token.get('company'),token.get('task'))!=(user.pk,user.company_id,task.pk):raise PermissionDenied('Форма другого пользователя или задания.')
     if token.get('state')!=signature(obj,works_only=True):raise ValidationError('Работы или цены изменились в другой вкладке. Изменения не сохранены; обновите данные перед повторной отправкой.')
