@@ -64,6 +64,15 @@ class PlanWorkbenchTests(TestCase):
         row.refresh_from_db();self.assertEqual((row.count,row.hours,row.rate),(3,124,55))
         self.assertEqual(self.version.resource_allocations.filter(kind='equipment').count(),1)
 
+    def test_gpr_matrix_exposes_delete_only_when_formset_allows_it(self):
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=1)
+        from .workspace_views import WorkspaceEdit
+        from .plan_workbench import month_matrix
+        request=self.client.get(self.url).wsgi_request
+        works,resources=WorkspaceEdit().forms(request,self.version,JAN)
+        equipment=month_matrix(self.version,JAN,works,resources)['sections'][2]['groups'][0]['entries'][0]
+        self.assertTrue(equipment.can_delete)
+
     def test_manager_same_surface_edits_resources_but_cannot_forge_work_changes_or_deletions(self):
         resource=ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='labor',brigade=self.brigade,count=1)
         self.client.force_login(self.manager)

@@ -53,3 +53,24 @@ class CrewRemovalBrowserTests(StaticLiveServerTestCase):
         self.assertTrue(self.equipment.crew_positions.filter(position=self.position).exists())
         self.assertTrue(EquipmentType.objects.filter(pk=other.pk).exists())
         print(result.stdout.strip())
+
+    def test_legacy_gpr_equipment_delete_keeps_management_form(self):
+        fixtures.WorkResourceTests.setUpTestData.__func__(type(self))
+        fixtures.WorkResourceTests.setUp(self)
+        add_month_resource(self.planner,self.version,fixtures.JAN,{'kind':'equipment','equipment':self.equipment,'rate':0})
+        allocation=self.version.resource_allocations.get(kind='equipment',equipment_type=self.equipment)
+        allocation.count=1;allocation.save()
+        # Open the one-month editor used by subobject plans.
+        type(self.version.workspace).objects.filter(pk=self.version.workspace_id).update(parent_gpr_id=self.version.pk)
+        from apps.accounts.models import User,Role
+        admin=User.objects.create_user(username='gpr-equipment-delete-admin',company=self.company,role=Role.objects.get(code='ADMIN'))
+        client=Client();client.force_login(admin)
+        config={'base':self.live_server_url,'cookie':client.cookies['sessionid'].value,'chromium':shutil.which('chromium'),
+            'url':reverse('planning:workspace_edit',args=[self.version.pk]),'label':str(self.equipment)}
+        script=Path(__file__).resolve().parents[2]/'tests/browser/gpr_equipment_delete.js'
+        result=subprocess.run(['node',str(script)],cwd=script.parents[2],capture_output=True,text=True,
+            env=dict(os.environ,GPR_EQUIPMENT_DELETE_CONFIG=json.dumps(config)),timeout=90)
+        self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
+        self.assertFalse(self.version.resource_allocations.filter(pk=allocation.pk).exists())
+        self.assertTrue(EquipmentType.objects.filter(pk=self.equipment.pk).exists())
+        print(result.stdout.strip())

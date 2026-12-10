@@ -243,7 +243,8 @@ def month_matrix(version,month,work_forms,resource_forms):
         quantity=form['quantity'].value()
         entry=SimpleNamespace(pk='work:'+form.prefix,label=work.name,kind='work',native_prefix=form.prefix,work_id=work.pk,
             path=(work.complex_object.name+' → ' if work.complex_object_id else '')+work.name,
-            metadata={'id':work.pk,'kind':work.kind,'unit':work.unit,'catalog_item_count':len(items)},reference='',can_edit=True,comparison=[],
+            metadata={'id':work.pk,'kind':work.kind,'unit':work.unit,'catalog_item_count':len(items)},reference='',can_edit=True,
+            can_delete='DELETE' in form.fields and not form.fields['DELETE'].disabled,comparison=[],
             errors=[str(error) for errors in form.errors.values() for error in errors],profile=True,incomplete=work.kind=='COMPOSITE' and len(included)<len(items))
         if work.kind=='COMPOSITE':
             entry.comparison.append(measure('Готовые комплексы · '+work.unit,quantity))
@@ -261,6 +262,7 @@ def month_matrix(version,month,work_forms,resource_forms):
         if kind not in LABELS or kind=='work':continue
         name=str(row.brigade if kind=='labor' else row.equipment_type if kind=='equipment' else row.get_fuel_type_display())
         entry=SimpleNamespace(pk='resource:'+form.prefix,label=name,kind=kind,native_prefix=form.prefix,path=name,metadata={},reference=row.equipment_number,can_edit=not any(f.disabled for f in form.fields.values()),
+            can_delete='DELETE' in form.fields and not form.fields['DELETE'].disabled,
             comparison=[],errors=[str(error) for errors in form.errors.values() for error in errors])
         fields=[('Средняя численность, чел.' if kind=='labor' else 'Среднее количество, ед.','count',0)] if kind!='fuel' else [('Расход, л','liters',2),('Остаток, л','balance',2)]
         for label,field,digits in fields:entry.comparison.append(measure(label,form[field].value(),field,digits=digits))
