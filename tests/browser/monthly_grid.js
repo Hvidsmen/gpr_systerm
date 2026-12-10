@@ -36,6 +36,9 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   const complex=root.locator('[data-grid-entry][data-kind=work]').filter({has:page.locator(`[data-field="item:${c.item_a}"]`)});
   await cell(complex,'item:'+c.item_a,'2027-02-01').fill('30');await cell(complex,'item:'+c.item_b,'2027-02-01').fill('45');assert.equal(await root.locator('[data-grid-ready-source="'+c.composite+'"] [data-month="2027-02-01"] [data-grid-number]').innerText(),'15');
   await cell(equipment,'count','2026-11-01').fill('2');await cell(equipment,'count','2026-12-01').fill('3');
+  const equipmentSummary=root.locator('[data-grid-section-heading=equipment]>summary');
+  assert.equal(await equipmentSummary.locator('[data-grid-section-total-month="2026-11-01"] [data-grid-total-number]').innerText(),'2');
+  assert.equal(await equipmentSummary.locator('[data-grid-section-total-month="2026-12-01"] [data-grid-total-number]').innerText(),'3');
   const resourceDialog=page.locator('[data-plan-add-dialog]');
   await page.locator('[data-plan-add-resource=equipment]').click();await resourceDialog.waitFor({state:'visible'});
   assert(await resourceDialog.isVisible(),'Equipment dialog must reopen after saving equipment values');
@@ -56,7 +59,7 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   if(!(await root.locator('[data-grid-section-heading=equipment]').evaluate(el=>el.open)))await root.locator('[data-grid-section-heading=equipment]>summary').click();
   assert.equal(await cell(simple,'quantity','2026-12-01').inputValue(),'25.000');assert.equal(await root.locator('[data-grid-ready-source="'+c.composite+'"] [data-month="2027-02-01"] [data-grid-number]').innerText(),'15');
   const people=root.locator('[data-grid-entry][data-section=labor]').first();assert.equal(await cell(people,'count','2026-12-01').inputValue(),'6');
-  const viewport=root.locator('[data-grid-header-scroll]'),top=root.locator('[data-grid-top-scroll]');await top.evaluate(el=>el.scrollLeft=250);await page.waitForFunction(()=>[...document.querySelectorAll('[data-grid-scroll],[data-grid-header-scroll]')].filter(el=>el.getClientRects().length).every(el=>Math.abs(el.scrollLeft-250)<2));
+  const viewport=root.locator('[data-grid-header-scroll]'),top=root.locator('[data-grid-top-scroll]');await top.evaluate(el=>el.scrollLeft=250);await page.waitForFunction(()=>[...document.querySelectorAll('[data-grid-section-scroll],[data-grid-scroll],[data-grid-header-scroll]')].filter(el=>el.getClientRects().length).every(el=>Math.abs(el.scrollLeft-250)<2));
   const alignment=await root.locator('[data-grid-header-scroll] th:nth-child(4)').evaluate(el=>el.getBoundingClientRect().left);const numericLeft=await cell(simple,'quantity','2026-11-01').evaluate(el=>el.closest('td').getBoundingClientRect().left);assert(Math.abs(alignment-numericLeft)<2,'Month columns should align with the common header');
   await root.locator('[data-grid-axis]').evaluate(el=>scrollTo(0,el.getBoundingClientRect().top+scrollY));await page.waitForFunction(()=>{const axis=document.querySelector('[data-grid-axis]'),add=document.querySelector('.plan-workbench-add');return Math.abs(axis.getBoundingClientRect().top-add.getBoundingClientRect().bottom-6)<3;});
   await root.locator('[data-grid-search]').fill('Simple');assert.equal(await root.locator('[data-grid-section-heading]:visible').count(),1);await root.locator('[data-grid-search]').fill('');
