@@ -291,6 +291,11 @@ class SmgHandoffTests(TestCase):
         response=self.client.get(reverse('planning:daily_schedule_detail',args=[self.schedule.pk]))
         self.assertContains(response,'data-approval-tab="history"')
         self.assertContains(response,'id="smg-approval-history"')
+        html=response.content.decode()
+        current_tab=html.split('data-approval-tab="current"',1)[0].rsplit('<button',1)[1]
+        history_panel=html.split('id="smg-approval-history"',1)[1].split('>',1)[0]
+        self.assertIn('active',current_tab);self.assertIn('aria-selected="true"',current_tab)
+        self.assertIn('hidden',history_panel)
         self.assertContains(response,'Последний возврат')
         self.assertContains(response,'Исправить объем')
         self.assertEqual(response.context['smg_latest_rejection'].actor,self.approvers['PRODUCTION_HEAD'])

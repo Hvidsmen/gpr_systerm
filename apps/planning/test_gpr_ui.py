@@ -68,6 +68,11 @@ class SingleGPRTests(TestCase):
         response=self.client.get(reverse('planning:workspace_edit',args=[version.pk]))
         self.assertContains(response,'data-approval-tab="history"')
         self.assertContains(response,'id="gpr-approval-history"')
+        html=response.content.decode()
+        current_tab=html.split('data-approval-tab="current"',1)[0].rsplit('<button',1)[1]
+        history_panel=html.split('id="gpr-approval-history"',1)[1].split('>',1)[0]
+        self.assertIn('active',current_tab);self.assertIn('aria-selected="true"',current_tab)
+        self.assertIn('hidden',history_panel)
         self.assertContains(response,'Последний возврат')
         self.assertContains(response,'Уточните объёмы')
         self.assertContains(response,'Вернул: '+self.approvers['PRODUCTION_HEAD'].full_name)

@@ -1,10 +1,10 @@
 {% include 'accounts/_document_approval.html' %}
 <section class="card approval-compact my-3" data-approval-tabs>
 <nav class="nav nav-tabs approval-history-tabs" role="tablist" aria-label="Согласование ГПР">
-<button class="nav-link {% if object.status != 'REJECTED' %}active{% endif %}" type="button" role="tab" aria-selected="{% if object.status != 'REJECTED' %}true{% else %}false{% endif %}" data-approval-tab="current">Текущее согласование</button>
-<button class="nav-link {% if object.status == 'REJECTED' %}active{% endif %}" type="button" role="tab" aria-selected="{% if object.status == 'REJECTED' %}true{% else %}false{% endif %}" data-approval-tab="history">История согласования <span class="badge text-bg-light">{{ review_history|length }}</span></button>
+<button class="nav-link active" type="button" role="tab" aria-selected="true" data-approval-tab="current">Текущее согласование</button>
+<button class="nav-link" type="button" role="tab" aria-selected="false" data-approval-tab="history">История согласования <span class="badge text-bg-light">{{ review_history|length }}</span></button>
 </nav>
-<div class="pt-3" data-approval-panel="current" {% if object.status == 'REJECTED' %}hidden{% endif %}>
+<div class="pt-3" data-approval-panel="current">
 <div class="approval-compact-title"><h2>Согласование · раунд {{ object.approval_round }}</h2><span>{% if object.status == 'REJECTED' %}На доработке{% else %}{{ object.get_status_display }}{% endif %}</span></div>
 {% if object.status == 'COMPLETED' %}<div class="alert alert-success">План завершён. Дальнейшее изменение статуса и содержания запрещено.</div>{% endif %}
 {% if object.status == 'APPROVED' and not estimator_ready %}<div class="alert alert-warning">План досрочно утверждён администратором. Проверка цен продолжается; после её завершения стоимость обновится автоматически. До этого завершение плана недоступно.</div>{% endif %}
@@ -17,7 +17,7 @@
 {% if can_return and not inline_approval_actions %}<form class="d-flex gap-2 mt-3" method="post" action="{% url 'planning:global_action' object.pk 'reject' %}">{% csrf_token %}<input class="form-control" name="comment" maxlength="4000" required placeholder="Обязательная причина возврата на доработку" aria-label="Причина возврата"><button class="btn btn-outline-danger text-nowrap">На доработку</button></form>{% endif %}
 {% if can_complete and not inline_approval_actions %}<form class="mt-3" method="post" action="{% url 'planning:global_action' object.pk 'complete' %}" onsubmit="return confirm('Завершить план? Изменение статуса и содержания станет недоступно.');">{% csrf_token %}<button class="btn btn-primary">Завершить план</button></form>{% endif %}
 </div>
-<div class="pt-3" id="gpr-approval-history" data-approval-panel="history" {% if object.status != 'REJECTED' %}hidden{% endif %}>
+<div class="pt-3" id="gpr-approval-history" data-approval-panel="history" hidden>
 <h2 class="h5">История согласования ГПР</h2>
 {% if latest_rejection %}<div class="alert alert-danger approval-latest-rejection"><strong>Последний возврат</strong><div>{{ latest_rejection.actor_name }} · {{ latest_rejection.get_section_display }} · {{ latest_rejection.created_at|date:'d.m.Y H:i' }}</div><div><strong>Причина:</strong> {{ latest_rejection.comment|linebreaksbr }}</div></div>{% endif %}
 {% for round in review_history %}<section class="approval-history-round"><h3 class="h6">Раунд {{ round.number }} · {{ round.created_at|date:'d.m.Y H:i' }}</h3><div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Дата</th><th>Этап</th><th>Решение</th><th>Кто</th><th>Комментарий / причина</th></tr></thead><tbody>{% for decision in round.decisions.all %}<tr{% if decision.action == 'REJECT' %} class="table-danger"{% endif %}><td class="text-nowrap">{{ decision.created_at|date:'d.m.Y H:i' }}</td><td>{{ decision.get_section_display }}</td><td>{{ decision.get_action_display }}</td><td>{{ decision.actor_name }}</td><td>{% if decision.comment %}{{ decision.comment|linebreaksbr }}{% else %}—{% endif %}</td></tr>{% empty %}<tr><td colspan="5" class="text-muted">Прежний раунд согласования без детализированных решений.</td></tr>{% endfor %}</tbody></table></div></section>{% empty %}<p class="text-muted">Решений согласования пока нет.</p>{% endfor %}

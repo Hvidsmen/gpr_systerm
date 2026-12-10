@@ -4,9 +4,14 @@ document.querySelectorAll('[data-approval-tabs]').forEach(root=>{
   root.dataset.approvalTabsReady='true';
   const tabs=Array.from(root.querySelectorAll('[data-approval-tab]'));
   const panels=Array.from(root.querySelectorAll('[data-approval-panel]'));
-  tabs.forEach(tab=>tab.addEventListener('click',()=>{
+  const activate=tab=>{
+    if(!tab)return;
     tabs.forEach(item=>{const active=item===tab;item.classList.toggle('active',active);item.setAttribute('aria-selected',active?'true':'false');});
     panels.forEach(panel=>panel.hidden=panel.dataset.approvalPanel!==tab.dataset.approvalTab);
-  }));
+  };
+  tabs.forEach(tab=>tab.addEventListener('click',()=>activate(tab)));
+  const activateHash=()=>{const panel=panels.find(item=>item.id&&'#'+item.id===location.hash);if(panel)activate(tabs.find(item=>item.dataset.approvalTab===panel.dataset.approvalPanel));};
+  window.addEventListener('hashchange',activateHash);
+  activateHash();
 });
 </script>
