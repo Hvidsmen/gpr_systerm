@@ -255,6 +255,7 @@ class ApprovalStageTemplate(BaseTimestampedModel):
     position_groups = models.ManyToManyField('resources.BrigadeGroup', blank=True,
         related_name='approval_stage_templates', verbose_name='Группы должностей')
     include_ungrouped = models.BooleanField('Без группы', default=False)
+    sla_hours = models.PositiveIntegerField('Срок решения, часов', null=True, blank=True)
 
     class Meta:
         ordering = ['position', 'pk']
@@ -262,6 +263,72 @@ class ApprovalStageTemplate(BaseTimestampedModel):
 
     def __str__(self):
         return f'{self.route} · {self.position}. {self.name}'
+
+
+class ApprovalRouteGraphRevision(BaseTimestampedModel):
+    """Versioned graph of a route template. Only a published revision is executable."""
+    STATUS_CHOICES = [('DRAFT', 'Черновик'), ('PUBLISHED', 'Опубликован'), ('ARCHIVED', 'Архивный')]
+    route = models.ForeignKey(ApprovalRouteTemplate, on_delete=models.CASCADE, related_name='graph_revisions')
+    number = models.PositiveIntegerField('Версия', default=1)
+    status = models.CharField('Статус', max_length=12, choices=STATUS_CHOICES, default='DRAFT', db_index=True)
+    based_on = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='drafts')
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['route_id', '-number']
+        constraints = [
+            models.UniqueConstraint(fields=['route', 'number'], name='unique_approval_graph_revision_number'),
+            models.UniqueConstraint(fields=['route'], condition=models.Q(status='DRAFT'),
+                name='unique_draft_approval_graph_revision'),
+            models.UniqueConstraint(fields=['route'], condition=models.Q(status='PUBLISHED'),
+                name='unique_published_approval_graph_revision'),
+        ]
+
+    def __str__(self):
+        return f'{self.route} · v{self.number} · {self.get_status_display()}'
+
+
+class ApprovalGraphNode(BaseTimestampedModel):
+    TYPE_CHOICES = [
+        ('ENTRY', 'Точка входа'), ('STAGE', 'Этап согласования'), ('CONDITION', 'Условие'),
+        ('AND', 'И'), ('OR', 'ИЛИ'), ('XOR', 'Только одна ветка'),
+        ('JOIN', 'Объединение параллельных веток'), ('END', 'Точка завершения'),
+    ]
+    revision = models.ForeignKey(ApprovalRouteGraphRevision, on_delete=models.CASCADE, related_name='nodes')
+    key = models.CharField('Ключ', max_length=64)
+    node_type = models.CharField('Тип узла', max_length=12, choices=TYPE_CHOICES)
+    name = models.CharField('Название', max_length=200)
+    stage = models.ForeignKey(ApprovalStageTemplate, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='graph_nodes')
+    x = models.IntegerField(default=40)
+    y = models.IntegerField(default=40)
+    config = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ['y', 'x', 'pk']
+        constraints = [models.UniqueConstraint(fields=['revision', 'key'], name='unique_approval_graph_node_key')]
+
+    def __str__(self):
+        return f'{self.get_node_type_display()}: {self.name}'
+
+
+class ApprovalGraphEdge(BaseTimestampedModel):
+    revision = models.ForeignKey(ApprovalRouteGraphRevision, on_delete=models.CASCADE, related_name='edges')
+    source = models.ForeignKey(ApprovalGraphNode, on_delete=models.CASCADE, related_name='outgoing_edges')
+    target = models.ForeignKey(ApprovalGraphNode, on_delete=models.CASCADE, related_name='incoming_edges')
+    position = models.PositiveIntegerField(default=10)
+    condition = models.JSONField(default=dict, blank=True)
+    condition_label = models.CharField('Условие', max_length=200, blank=True)
+    is_else = models.BooleanField('Ветка «Иначе»', default=False)
+
+    class Meta:
+        ordering = ['source_id', 'position', 'pk']
+        constraints = [models.UniqueConstraint(fields=['revision', 'source', 'target'],
+            name='unique_approval_graph_edge')]
+
+    def __str__(self):
+        return f'{self.source} → {self.target}'
 
 
 class ApprovalRouteInstance(BaseTimestampedModel):
@@ -298,6 +365,7 @@ class ApprovalRouteInstanceStage(BaseTimestampedModel):
     parallel_group = models.CharField(max_length=50, blank=True)
     decision_rule = models.CharField(max_length=8, choices=ApprovalStageTemplate.DECISION_CHOICES, default='ANY')
     is_required = models.BooleanField(default=True)
+    node_key = models.CharField(max_length=64, blank=True)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='WAITING', db_index=True)
 
     class Meta:

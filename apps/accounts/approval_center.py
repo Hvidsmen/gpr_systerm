@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -8,8 +10,13 @@ from django.shortcuts import get_object_or_404, redirect, render
 from core.permissions import role_codes
 from .approval_assignments import add, assignments, disable
 from .approval_routes import can_change_route, ensure_template, reassign
+from .approval_graphs import (
+    draft_revision, publish as publish_graph_revision, published_revision,
+    validate_revision,
+)
 from .models import (
-    ApprovalAssignment, ApprovalNotice, ApprovalRouteAssignee, ApprovalRouteInstance,
+    ApprovalAssignment, ApprovalGraphEdge, ApprovalGraphNode, ApprovalNotice,
+    ApprovalRouteAssignee, ApprovalRouteGraphRevision, ApprovalRouteInstance,
     ApprovalStageTemplate, User,
 )
 
@@ -25,13 +32,16 @@ def _admin(user):
     return 'ADMIN' in role_codes(user)
 
 
-def _settings_context(user):
+def _settings_context(user, view='table'):
     from apps.resources.models import BrigadeGroup
     from apps.projects.models import ConstructionObject
     from apps.personnel.models import Camp
     routes = []
     for process, _ in ApprovalAssignment.PROCESS_CHOICES:
         route = ensure_template(user.company, process, user)
+        published = published_revision(route, user)
+        draft = route.graph_revisions.filter(status='DRAFT').first()
+        graph = draft or published
         stages = []
         for stage in route.stages.prefetch_related('position_groups'):
             pool = assignments(user.company, process, stage.code,
@@ -49,10 +59,18 @@ def _settings_context(user):
             stages.append({'stage': stage, 'pool': pool, 'choices': choices,
                 'group_choices': [{'group': group, 'selected': group.pk in selected_groups}
                     for group in BrigadeGroup.objects.filter(company=user.company)]})
-        routes.append({'route': route, 'stages': stages})
+        graph_nodes = list(graph.nodes.select_related('stage').order_by('x', 'y', 'pk'))
+        stage_settings = {row['stage'].pk: row for row in stages}
+        for node in graph_nodes:
+            node.settings = stage_settings.get(node.stage_id)
+        graph_edges = list(graph.edges.select_related('source', 'target'))
+        routes.append({'route': route, 'stages': stages, 'graph': graph,
+            'published_graph': published, 'draft_graph': draft, 'graph_nodes': graph_nodes,
+            'graph_edges': graph_edges, 'graph_errors': validate_revision(graph)})
     return {'routes': routes, 'position_groups': BrigadeGroup.objects.filter(company=user.company),
         'approval_objects': ConstructionObject.objects.filter(company=user.company).select_related('project'),
-        'approval_camps': Camp.objects.filter(company=user.company, is_active=True)}
+        'approval_camps': Camp.objects.filter(company=user.company, is_active=True),
+        'settings_view': view, 'graph_node_types': ApprovalGraphNode.TYPE_CHOICES}
 
 
 @transaction.atomic
@@ -76,6 +94,10 @@ def _save_stage(request):
     stage.is_required = bool(request.POST.get('is_required'))
     stage.is_active = bool(request.POST.get('is_active'))
     stage.include_ungrouped = bool(request.POST.get('include_ungrouped'))
+    sla = request.POST.get('sla_hours', '').strip()
+    if sla and (not sla.isdigit() or int(sla) < 1):
+        raise ValidationError('Срок этапа должен быть целым числом часов больше нуля.')
+    stage.sla_hours = int(sla) if sla else None
     from apps.projects.models import ConstructionObject
     from apps.personnel.models import Camp
     object_id = request.POST.get('construction_object', '').strip()
@@ -92,6 +114,100 @@ def _save_stage(request):
     stage.position_groups.set(groups)
     stage.route.changed_by = request.user
     stage.route.save(update_fields=['changed_by', 'updated_at'])
+
+
+def _graph_revision(request, *, draft=True):
+    query = ApprovalRouteGraphRevision.objects.select_related('route').filter(
+        pk=request.POST.get('revision_id'), route__company=request.user.company)
+    if draft:
+        query = query.filter(status='DRAFT')
+    return get_object_or_404(query)
+
+
+@transaction.atomic
+def _graph_action(request, action):
+    if action == 'create_graph_draft':
+        route = get_object_or_404(request.user.company.approval_route_templates,
+            pk=request.POST.get('route_id'), is_active=True)
+        draft_revision(route, request.user)
+        return 'Создан черновик новой версии маршрута.'
+    revision = _graph_revision(request)
+    if action == 'discard_graph_draft':
+        revision.delete()
+        return 'Черновик удалён. Опубликованная версия не изменена.'
+    if action == 'add_graph_node':
+        node_type = request.POST.get('node_type')
+        if node_type not in dict(ApprovalGraphNode.TYPE_CHOICES):
+            raise ValidationError('Выберите тип узла.')
+        name = request.POST.get('name', '').strip() or dict(ApprovalGraphNode.TYPE_CHOICES)[node_type]
+        stage = None
+        if node_type == 'STAGE':
+            stage_id = request.POST.get('stage_id')
+            if stage_id:
+                stage = get_object_or_404(ApprovalStageTemplate, pk=stage_id, route=revision.route)
+            else:
+                code = 'CUSTOM_' + uuid4().hex[:12].upper()
+                position = (revision.route.stages.order_by('-position').values_list('position', flat=True).first() or 0) + 10
+                stage = ApprovalStageTemplate.objects.create(route=revision.route, code=code, name=name,
+                    position=position, is_required=True)
+        config = {}
+        if node_type == 'ENTRY':
+            event = request.POST.get('entry_event', 'DEFAULT')
+            if event not in {'DEFAULT', 'ARRIVAL', 'DEPARTURE', 'TRANSFER'}:
+                raise ValidationError('Выберите допустимую точку входа.')
+            config['event'] = event
+        max_x = revision.nodes.order_by('-x').values_list('x', flat=True).first() or 0
+        ApprovalGraphNode.objects.create(revision=revision, key=f'{node_type}_{uuid4().hex[:12]}',
+            node_type=node_type, name=name, stage=stage, x=max_x + 220, y=80, config=config)
+        return 'Узел добавлен в черновик.'
+    if action == 'save_graph_node':
+        node = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('node_id'), revision=revision)
+        node.name = request.POST.get('name', '').strip() or node.name
+        try:
+            node.x = int(request.POST.get('x', node.x)); node.y = int(request.POST.get('y', node.y))
+        except ValueError:
+            raise ValidationError('Координаты узла должны быть целыми числами.')
+        node.save(update_fields=['name', 'x', 'y', 'updated_at'])
+        if node.stage_id and node.name != node.stage.name:
+            node.stage.name = node.name; node.stage.save(update_fields=['name', 'updated_at'])
+        return 'Узел сохранён.'
+    if action == 'delete_graph_node':
+        node = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('node_id'), revision=revision)
+        node.delete()
+        return 'Узел и связанные переходы удалены из черновика.'
+    if action == 'add_graph_edge':
+        source = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('source_id'), revision=revision)
+        target = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('target_id'), revision=revision)
+        if source.pk == target.pk:
+            raise ValidationError('Нельзя соединить узел с самим собой.')
+        if revision.edges.filter(source=source, target=target).exists():
+            raise ValidationError('Такой переход уже существует.')
+        choice = request.POST.get('condition_choice', 'ALWAYS:')
+        field, _, value = choice.partition(':')
+        if field not in {'ALWAYS', 'MOVEMENT_KIND', 'CONSTRUCTION_OBJECT', 'CAMP'}:
+            raise ValidationError('Выберите условие из справочника.')
+        if field == 'MOVEMENT_KIND' and value not in {'ARRIVAL', 'DEPARTURE', 'TRANSFER'}:
+            raise ValidationError('Выберите допустимый тип заявки.')
+        if field == 'CONSTRUCTION_OBJECT':
+            from apps.projects.models import ConstructionObject
+            if not ConstructionObject.objects.filter(pk=value, company=request.user.company).exists():
+                raise ValidationError('Выберите строительный объект своей компании.')
+        if field == 'CAMP':
+            from apps.personnel.models import Camp
+            if not Camp.objects.filter(pk=value, company=request.user.company).exists():
+                raise ValidationError('Выберите местонахождение своей компании.')
+        condition = {} if field == 'ALWAYS' else {'field': field, 'value': value}
+        ApprovalGraphEdge.objects.create(revision=revision, source=source, target=target,
+            condition=condition, condition_label=request.POST.get('condition_label', '').strip(),
+            is_else=bool(request.POST.get('is_else')))
+        return 'Переход добавлен.'
+    if action == 'delete_graph_edge':
+        get_object_or_404(ApprovalGraphEdge, pk=request.POST.get('edge_id'), revision=revision).delete()
+        return 'Переход удалён из черновика.'
+    if action == 'publish_graph':
+        publish_graph_revision(revision, request.user)
+        return 'Новая версия маршрута опубликована. Запущенные согласования не изменены.'
+    raise ValidationError('Неизвестное действие с графом.')
 
 
 def _add_pool_member(request):
@@ -135,8 +251,9 @@ def _reassign(request):
         task = ensure(instance.company, f'unified-approval:{instance.pk}:{stage.pk}:{replacement.pk}', kind='APPROVAL',
             title=f'Согласовать: {instance.document_label}', description=f'Этап: {stage.name}',
             assigned_to=new_user, created_by=instance.initiated_by)
-        replacement.task_id = task.pk
-        replacement.save(update_fields=['task_id', 'updated_at'])
+        from .approval_routes import link_task
+        link_task(instance, stage.code, new_user, task)
+        replacement.refresh_from_db(fields=['task_id'])
         from .approval_mail import queue_task
         queue_task(task, instance.process, stage.code, new_user)
     return replacement
@@ -153,8 +270,10 @@ def center(request):
         tab = 'mine'
     if request.method == 'POST':
         action = request.POST.get('action')
+        graph_actions = {'create_graph_draft', 'discard_graph_draft', 'add_graph_node', 'save_graph_node',
+            'delete_graph_node', 'add_graph_edge', 'delete_graph_edge', 'publish_graph'}
         try:
-            if action in {'save_stage', 'add_pool', 'remove_pool', 'set_default'} and not _admin(request.user):
+            if action in {'save_stage', 'add_pool', 'remove_pool', 'set_default'} | graph_actions and not _admin(request.user):
                 raise PermissionDenied('Настройки маршрутов доступны только администратору.')
             if action == 'save_stage':
                 _save_stage(request); messages.success(request, 'Настройки этапа сохранены. Запущенные маршруты не изменены.')
@@ -172,11 +291,15 @@ def center(request):
                     if replacement.task_id else
                     'Согласующий заменён. Новое задание и письмо будут созданы при запуске этого этапа.')
                 messages.success(request, text)
+            elif action in graph_actions:
+                messages.success(request, _graph_action(request, action))
             else:
                 raise ValidationError('Неизвестное действие.')
         except ValidationError as exc:
             messages.error(request, '; '.join(exc.messages))
-        return redirect(request.path + '?tab=' + ('settings' if action in {'save_stage','add_pool','remove_pool','set_default'} else tab))
+        settings_actions = {'save_stage','add_pool','remove_pool','set_default'} | graph_actions
+        suffix = '&view=graph' if action in graph_actions or request.POST.get('return_view') == 'graph' else ''
+        return redirect(request.path + '?tab=' + ('settings' if action in settings_actions else tab) + suffix)
 
     instances = ApprovalRouteInstance.objects.filter(company=request.user.company).select_related(
         'initiated_by', 'template').prefetch_related('stages__assignees__user', 'events__actor')
@@ -192,7 +315,8 @@ def center(request):
         instances = instances.filter(Q(initiated_by=request.user) | Q(stages__assignees__user=request.user)).distinct()
     context = {'tabs': TABS, 'active_tab': tab, 'instances': instances[:300], 'is_approval_admin': _admin(request.user)}
     if tab == 'settings':
-        context.update(_settings_context(request.user))
+        view = request.GET.get('view', 'table')
+        context.update(_settings_context(request.user, 'graph' if view == 'graph' else 'table'))
     if tab == 'mail':
         from apps.planning.models import TaskEmailNotice
         context['approval_notices'] = ApprovalNotice.objects.filter(company=request.user.company).select_related('intended_user')[:300]
@@ -222,5 +346,21 @@ def detail(request, pk):
     stages = list(instance.stages.all())
     for stage in stages:
         stage.pool_users = [users[pk] for pk in snapshot.get(stage.code, {}).get('pool', []) if pk in users]
+    stage_by_key = {stage.node_key: stage for stage in stages if stage.node_key}
+    graph = instance.snapshot.get('graph') or {}
+    graph_nodes = []
+    by_key = {}
+    for source in graph.get('nodes', []):
+        node = dict(source)
+        node['stage_obj'] = stage_by_key.get(node.get('key'))
+        graph_nodes.append(node); by_key[node.get('key')] = node
+    graph_edges = []
+    for source in graph.get('edges', []):
+        edge = dict(source)
+        edge['source_node'] = by_key.get(edge.get('source'))
+        edge['target_node'] = by_key.get(edge.get('target'))
+        if edge['source_node'] and edge['target_node']:
+            graph_edges.append(edge)
     return render(request, 'accounts/approval_detail.html', {'instance': instance, 'stages': stages,
-        'can_change': can_change_route(request.user, instance)})
+        'can_change': can_change_route(request.user, instance), 'graph_nodes': graph_nodes,
+        'graph_edges': graph_edges, 'detail_view': 'graph' if request.GET.get('view') == 'graph' else 'table'})

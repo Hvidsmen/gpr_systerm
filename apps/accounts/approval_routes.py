@@ -153,22 +153,49 @@ def route_preview(document, process, selections=None):
     route = ensure_template(document.company, process)
     selections = selections or {}
     result = []
-    for stage in route.stages.filter(is_active=True).prefetch_related('position_groups'):
+    from .approval_graphs import execution_plan
+    revision, graph_stages = execution_plan(route, document)
+    # Version 1 is generated automatically during migration. Keep unconfigured legacy stages
+    # skipped until an administrator publishes the first validated graph version.
+    legacy_initial = revision.number == 1 and not revision.based_on_id
+    wave_counts = {}
+    for _, wave in graph_stages:
+        wave_counts[wave] = wave_counts.get(wave, 0) + 1
+    for node, wave in graph_stages:
+        stage = node.stage
+        if not stage.is_active:
+            continue
         applies = stage_applies(stage, document)
         pool, _ = stage_pool(stage, document) if applies else ([], [])
+        legacy_extra = []
+        if legacy_initial and process == 'MOVEMENT' and stage.code == 'MANAGER' and applies:
+            construction_object, camp = document_scope(document)
+            legacy_extra = [row.user for row in assignments(document.company, process, 'SITE_CHIEF',
+                construction_object=construction_object, camp=camp)
+                if row.user.is_active and not row.user.archived_at]
+            pool = list(OrderedDict((user.pk, user) for user in [*pool, *legacy_extra]).values())
+        legacy_unconfigured = (legacy_initial and applies and not pool and
+            not ApprovalAssignment.objects.filter(company=document.company, process=process,
+                stage_code=stage.code).exists())
         requested = selections.get(stage.code)
         if requested is None:
             selected = stage_defaults(stage, document) if applies else []
+            if legacy_extra:
+                selected = list(OrderedDict((user.pk, user) for user in [*selected, *legacy_extra]).values())
         else:
             ids = [int(value) for value in requested if str(value).isdigit()]
             allowed = {user.pk: user for user in pool}
             if not set(ids) <= allowed.keys():
                 raise ValidationError(f'Для этапа «{stage.name}» выбран сотрудник вне допустимого пула.')
             selected = [allowed[pk] for pk in ids]
-        missing = applies and stage.is_required and not selected
+        missing = applies and stage.is_required and not selected and not legacy_unconfigured
         result.append({'stage': stage, 'code': stage.code, 'label': stage.name, 'applies': applies,
             'pool': pool, 'selected': selected, 'missing': missing,
-            'status': 'SKIPPED' if not applies or not selected and not stage.is_required else 'WAITING'})
+            'node_key': node.key, 'graph_revision': revision,
+            'position': wave * 10,
+            'launch_mode': 'PARALLEL' if wave_counts[wave] > 1 else 'SEQUENTIAL',
+            'parallel_group': f'GRAPH_WAVE_{wave}' if wave_counts[wave] > 1 else '',
+            'status': 'SKIPPED' if not applies or not selected and (not stage.is_required or legacy_unconfigured) else 'WAITING'})
     return result
 
 
@@ -219,17 +246,20 @@ def start(document, process, initiator, selections=None, round_number=1):
     instance = ApprovalRouteInstance.objects.create(company=document.company, process=process, template=template,
         document_type=document_type, document_id=document_id, document_label=label, document_url=url,
         round=round_number, initiated_by=initiator)
-    snapshot = {'template_id': template.pk, 'process': process, 'stages': []}
+    from .approval_graphs import revision_payload
+    graph_revision = rows[0]['graph_revision'] if rows else None
+    snapshot = {'template_id': template.pk, 'process': process, 'stages': [],
+        'graph': revision_payload(graph_revision) if graph_revision else {}}
     for row in rows:
         source = row['stage']
         stage = ApprovalRouteInstanceStage.objects.create(instance=instance, template_stage=source,
-            code=source.code, name=source.name, position=source.position, launch_mode=source.launch_mode,
-            parallel_group=source.parallel_group, decision_rule=source.decision_rule,
-            is_required=source.is_required, status=row['status'])
+            code=source.code, name=source.name, position=row['position'], launch_mode=row['launch_mode'],
+            parallel_group=row['parallel_group'], decision_rule=source.decision_rule,
+            is_required=source.is_required, node_key=row['node_key'], status=row['status'])
         for user in row['selected']:
             ApprovalRouteAssignee.objects.create(stage=stage, user=user)
-        snapshot['stages'].append({'code': source.code, 'name': source.name, 'position': source.position,
-            'launch_mode': source.launch_mode, 'parallel_group': source.parallel_group,
+        snapshot['stages'].append({'code': source.code, 'name': source.name, 'position': row['position'],
+            'node_key': row['node_key'], 'launch_mode': row['launch_mode'], 'parallel_group': row['parallel_group'],
             'decision_rule': source.decision_rule, 'required': source.is_required,
             'pool': [user.pk for user in row['pool']], 'assignees': [user.pk for user in row['selected']],
             'applies': row['applies']})
@@ -305,8 +335,17 @@ def decision(instance, stage_code, user, approved, comment=''):
 
 
 def link_task(instance, stage_code, user, task):
-    ApprovalRouteAssignee.objects.filter(stage__instance=instance, stage__code=stage_code,
-        user=user, is_active=True).update(task_id=task.pk)
+    assignment = ApprovalRouteAssignee.objects.select_related('stage__template_stage').filter(
+        stage__instance=instance, stage__code=stage_code, user=user, is_active=True).first()
+    if not assignment:
+        return
+    assignment.task_id = task.pk
+    assignment.save(update_fields=['task_id', 'updated_at'])
+    template = assignment.stage.template_stage
+    if template and template.sla_hours and not task.due_date:
+        from datetime import timedelta
+        task.due_date = timezone.localdate() + timedelta(days=max(1, (template.sla_hours + 23) // 24))
+        task.save(update_fields=['due_date', 'updated_at'])
 
 
 @transaction.atomic

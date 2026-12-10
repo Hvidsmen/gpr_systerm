@@ -10,7 +10,8 @@ from apps.personnel import recruitment_request_workflow
 
 from .approval_assignments import add
 from .approval_routes import decision, ensure_template, reassign, require_route, stage_applies
-from .models import ApprovalNotice, ApprovalRouteEvent, Company, Role, User
+from .approval_graphs import draft_revision, publish, published_revision, validate_revision
+from .models import ApprovalGraphNode, ApprovalNotice, ApprovalRouteEvent, Company, Role, User
 
 
 class UnifiedApprovalTests(TestCase):
@@ -116,3 +117,30 @@ class UnifiedApprovalTests(TestCase):
         for label in ('Требуют моего решения', 'Все согласования', 'История',
                       'Настройки маршрутов', 'Шаблоны заданий', 'Письма'):
             self.assertContains(response, label)
+
+    def test_graph_has_explicit_entry_and_is_frozen_in_document_snapshot(self):
+        template = ensure_template(self.company, 'RECRUITMENT', self.admin)
+        graph = published_revision(template, self.admin)
+        self.assertTrue(graph.nodes.filter(node_type='ENTRY').exists())
+        self.assertTrue(graph.nodes.filter(node_type='END').exists())
+        row = self.request()
+        recruitment_request_workflow.submit(row, self.admin, self.selections())
+        instance = self.company.approval_route_instances.get(process='RECRUITMENT', document_id=str(row.pk))
+        self.assertEqual(instance.snapshot['graph']['revision_id'], graph.pk)
+        self.assertTrue(instance.snapshot['graph']['edges'])
+
+    def test_graph_draft_is_validated_before_publication(self):
+        template = ensure_template(self.company, 'RECRUITMENT', self.admin)
+        draft = draft_revision(template, self.admin)
+        ApprovalGraphNode.objects.create(revision=draft, key='BROKEN', node_type='CONDITION',
+            name='Оторванное условие', x=100, y=100)
+        self.assertTrue(any('Оторванное условие' in error for error in validate_revision(draft)))
+        with self.assertRaises(ValidationError):
+            publish(draft, self.admin)
+
+    def test_graph_view_is_available_in_route_settings(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('accounts:approval_center') + '?tab=settings&view=graph')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Создать черновик')
+        self.assertContains(response, 'Точка входа')

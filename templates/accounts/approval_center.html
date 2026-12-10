@@ -7,8 +7,12 @@
 </nav>
 {% if active_tab == 'settings' %}
 <div class="alert alert-info">Шаблон применяется только к новым запускам. Каждый запущенный документ хранит собственную копию маршрута. Текстовые совпадения должностей и подразделений не используются.</div>
+<div class="btn-group mb-3" role="group" aria-label="Представление настроек"><a class="btn btn-outline-primary {% if settings_view == 'table' %}active{% endif %}" href="?tab=settings&view=table">Таблица</a><a class="btn btn-outline-primary {% if settings_view == 'graph' %}active{% endif %}" href="?tab=settings&view=graph">Граф</a></div>
+{% if settings_view == 'graph' %}
+{% include 'accounts/_approval_graph_settings.html' %}
+{% else %}
 {% for item in routes %}<section class="card mb-4"><div class="card-header d-flex justify-content-between"><h2 class="h5 mb-0">{{ item.route.get_process_display }}</h2><span class="text-muted">{{ item.route.name }}</span></div>
-  <div class="card-body">{% for row in item.stages %}<details class="border rounded p-3 mb-2"><summary><strong>{{ row.stage.position }}. {{ row.stage.name }}</strong> · {{ row.stage.get_launch_mode_display }} · {{ row.stage.get_decision_rule_display }}{% if not row.stage.is_required %} · необязательный{% endif %}</summary>
+  <div class="card-body">{% for row in item.stages %}<details class="border rounded p-3 mb-2" id="stage-{{ row.stage.pk }}"><summary><strong>{{ row.stage.position }}. {{ row.stage.name }}</strong> · {{ row.stage.get_launch_mode_display }} · {{ row.stage.get_decision_rule_display }}{% if not row.stage.is_required %} · необязательный{% endif %}</summary>
     <form method="post" class="row g-2 mt-2">{% csrf_token %}<input type="hidden" name="action" value="save_stage"><input type="hidden" name="stage_id" value="{{ row.stage.pk }}">
       <div class="col-lg-5"><label class="form-label">Название</label><input class="form-control" name="name" value="{{ row.stage.name }}" required></div>
       <div class="col-lg-1"><label class="form-label">Порядок</label><input class="form-control" type="number" min="1" name="position" value="{{ row.stage.position }}" required></div>
@@ -18,6 +22,7 @@
       <div class="col-lg-4"><label class="form-label">Строительный объект</label><select class="form-select" name="construction_object"><option value="">Все объекты</option>{% for object in approval_objects %}<option value="{{ object.pk }}" {% if row.stage.construction_object_id == object.pk %}selected{% endif %}>{{ object.project.name }} → {{ object.name }}</option>{% endfor %}</select></div>
       {% if item.route.process == 'MOVEMENT' or item.route.process == 'RECRUITMENT' %}<div class="col-lg-4"><label class="form-label">Местонахождение</label><select class="form-select" name="camp"><option value="">Все местонахождения</option>{% for camp in approval_camps %}<option value="{{ camp.pk }}" {% if row.stage.camp_id == camp.pk %}selected{% endif %}>{{ camp.name }}</option>{% endfor %}</select></div>{% else %}<input type="hidden" name="camp" value="">{% endif %}
       <div class="col-lg-5"><label class="form-label">Условия по группам должностей</label><select class="form-select" name="position_groups" multiple size="3">{% for option in row.group_choices %}<option value="{{ option.group.pk }}" {% if option.selected %}selected{% endif %}>{{ option.group.name }}</option>{% endfor %}</select></div>
+      <div class="col-lg-2"><label class="form-label">Срок, часов</label><input class="form-control" type="number" min="1" name="sla_hours" value="{{ row.stage.sla_hours|default:'' }}" placeholder="Без срока"></div>
       <div class="col-lg-3 d-flex flex-column justify-content-end"><label><input type="checkbox" name="is_active" {% if row.stage.is_active %}checked{% endif %}> Этап действует</label><label><input type="checkbox" name="include_ungrouped" {% if row.stage.include_ungrouped %}checked{% endif %}> Без группы</label><label><input type="checkbox" name="is_required" {% if row.stage.is_required %}checked{% endif %}> Обязательный этап</label></div>
       <div class="col-12"><button class="btn btn-outline-primary btn-sm">Сохранить этап</button></div>
     </form>
@@ -25,6 +30,7 @@
     <div class="d-flex flex-wrap gap-2 mb-2">{% for assignment in row.pool %}<span class="border rounded px-2 py-1">{{ assignment.user.full_name }}{% if assignment.is_default %} <span class="badge bg-primary">по умолчанию</span>{% else %}<form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="set_default"><input type="hidden" name="assignment_id" value="{{ assignment.pk }}"><button class="btn btn-link btn-sm p-0">сделать основным</button></form>{% endif %}<form method="post" class="d-inline ms-1">{% csrf_token %}<input type="hidden" name="action" value="remove_pool"><input type="hidden" name="assignment_id" value="{{ assignment.pk }}"><input type="hidden" name="reason" value="Изменение пула в настройках маршрута"><button class="btn btn-link text-danger btn-sm p-0" aria-label="Удалить">×</button></form></span>{% empty %}<span class="text-danger">Пул не заполнен</span>{% endfor %}</div>
     <form method="post" class="d-flex flex-wrap gap-2">{% csrf_token %}<input type="hidden" name="action" value="add_pool"><input type="hidden" name="stage_id" value="{{ row.stage.pk }}"><select class="form-select form-select-sm" style="max-width:28rem" name="user_id" required><option value="">Добавить сотрудника…</option>{% for person in row.choices %}<option value="{{ person.pk }}">{{ person.full_name }} · {{ person.role.name|default:'без роли' }}</option>{% endfor %}</select><label class="small align-self-center"><input type="checkbox" name="is_default"> по умолчанию</label><button class="btn btn-primary btn-sm">Добавить в пул</button></form>
   </details>{% endfor %}</div></section>{% endfor %}
+{% endif %}
 {% elif active_tab == 'tasks' %}
 {% include 'planning/_task_template_catalog.html' %}
 {% elif active_tab == 'mail' %}
