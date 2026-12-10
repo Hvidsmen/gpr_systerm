@@ -181,6 +181,10 @@ def matrix(user,version):
                 group['unit']='чел.' if section['kind']=='labor' else 'ед.'
                 group['totals']=[{'month':month,'value':sum((Decimal(str(measure['cells'][index]['value'] or 0)) for entry in group['entries'] for measure in entry['measures'] if measure.get('field')=='count'),ZERO)} for index,month in enumerate(months)]
                 group['period_total']=rounded_period_average([row['value'] for row in group['totals']],len(group['totals']))
+            section['unit']='чел.' if section['kind']=='labor' else 'ед.'
+            section['total_label']='Средняя численность' if section['kind']=='labor' else 'Среднее количество'
+            section['totals']=[{'month':month,'value':sum((group['totals'][index]['value'] for group in section['groups']),ZERO)} for index,month in enumerate(months)]
+            section['period_total']=rounded_period_average([row['value'] for row in section['totals']],len(section['totals']))
         section['count']=sum(len(group['entries']) for group in section['groups'])
     return {'months':months,'sections':sections,'can_work':can_work,'can_resource':can_resource,'finance_summary':total(finance.values())}
 

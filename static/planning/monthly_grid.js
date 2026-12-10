@@ -24,6 +24,12 @@
    const periodTotal=Math.max(0,Math.ceil(periodSum/Math.max(1,periodCount)-Number.EPSILON*Math.max(1,Math.abs(periodSum))));
    const period=group.querySelector('[data-grid-total-period]');if(period){period.dataset.value=String(periodTotal);period.querySelector('[data-grid-total-number]').textContent=periodNumber.format(periodTotal);}
   });
+  root.querySelectorAll('[data-grid-resource-section]').forEach(section=>{
+   const rows=[...section.querySelectorAll('[data-grid-entry]')].filter(entry=>!entry.hidden),months=[...new Set([...section.querySelectorAll('[data-grid-total-month]')].map(cell=>cell.dataset.gridTotalMonth))];let periodSum=0;
+   for(const month of months){let total=0;for(const entry of rows){const cell=entry.querySelector('[data-field="count"] [data-month="'+month+'"]');if(cell){const value=numeric(cell.querySelector('input')?.value??cell.dataset.value);if(Number.isFinite(value))total+=value;}}periodSum+=total;}
+   const total=Math.max(0,Math.ceil(periodSum/Math.max(1,months.length)-Number.EPSILON*Math.max(1,Math.abs(periodSum)))),target=section.querySelector('[data-grid-section-total-period]');
+   if(target){target.dataset.value=String(total);target.querySelector('[data-grid-total-number]').textContent=periodNumber.format(total);}
+  });
  }
  function workHierarchyTotals(){
   root.querySelectorAll('[data-grid-work-summary]').forEach(summary=>{

@@ -6,7 +6,7 @@
 .month-grid-header-scroll::-webkit-scrollbar,.month-grid-scroll::-webkit-scrollbar{display:none}
 .month-grid-header-scroll:focus-visible,.month-grid-scroll:focus-visible{outline:2px solid #087fa0;outline-offset:-2px}
 .month-grid-top-scroll{overflow-x:auto;overflow-y:hidden;height:14px;max-width:100%;scrollbar-width:thin;border-bottom:1px solid #dce6ef}.month-grid-top-scroll>div{height:1px}
-.month-grid-section>summary{cursor:pointer}.month-grid-group>summary{cursor:pointer;position:sticky;left:8px;margin-bottom:8px;width:calc(var(--month-grid-viewport,100%) - 24px)}
+.month-grid-section>summary{cursor:pointer}.month-grid-section>summary.month-grid-section-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.month-grid-section-total{font-size:13px;font-weight:400;color:#36566f;background:#e8f2f8;border:1px solid #c5dbe8;border-radius:4px;padding:4px 8px;font-variant-numeric:tabular-nums}.month-grid-section-total strong{font-size:14px}.month-grid-group>summary{cursor:pointer;position:sticky;left:8px;margin-bottom:8px;width:calc(var(--month-grid-viewport,100%) - 24px)}
 .month-grid-scroll{margin:0 -16px;width:calc(100% + 32px);max-width:none}
 .month-grid-canvas{width:var(--grid-width);min-width:100%}
 .month-grid-scroll .month-grid-table{margin-left:calc(-1 * var(--grid-inset,0px))}.month-grid-name{padding-left:calc(10px + var(--grid-inset,0px))!important}

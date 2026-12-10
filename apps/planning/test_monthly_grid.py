@@ -52,6 +52,19 @@ class MonthlyGridTests(TestCase):
         for route,pk in [('brigade_update',self.brigade.pk),('equipment_type_update',self.equipment.pk)]:
             self.assertContains(page,'href="'+reverse('resources:'+route,args=[pk])+'" target="_blank" rel="noopener noreferrer" data-resource-catalogue')
 
+    def test_collapsed_resource_sections_show_period_totals(self):
+        ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,
+            kind='equipment',equipment_type=self.equipment,count=4)
+        page=self.client.get(self.url);self.assertEqual(page.status_code,200)
+        labor=next(section for section in page.context['sections'] if section['kind']=='labor')
+        equipment=next(section for section in page.context['sections'] if section['kind']=='equipment')
+        self.assertEqual(labor['period_total'],1)
+        self.assertEqual(equipment['period_total'],2)
+        self.assertContains(page,'data-grid-resource-section',count=2)
+        self.assertContains(page,'data-grid-section-total-period',count=2)
+        self.assertContains(page,'Средняя численность')
+        self.assertContains(page,'Среднее количество')
+
     def test_remove_resource_deletes_the_same_row_from_every_month(self):
         ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=FEB,kind='labor',brigade=self.brigade,count=3)
         response=self.client.post(self.url,{'action':'remove_resource','source':self.people.pk,'key':monthly_grid.identity(self.people)})
