@@ -36,8 +36,13 @@ def _admin(user):
 
 def _settings_context(user, view='table'):
     from apps.resources.models import BrigadeGroup
+    from apps.production.dispatch_models import EmployeeActivity
     from apps.projects.models import ConstructionObject
     from apps.personnel.models import Camp
+    from .approval_availability import timesheet_day
+    attendance_day = timesheet_day()
+    present_employee_ids = set(EmployeeActivity.objects.filter(
+        company=user.company, date=attendance_day).values_list('employee_id', flat=True))
     routes = []
     for process, _ in ApprovalAssignment.PROCESS_CHOICES:
         route = ensure_template(user.company, process, user)
@@ -48,6 +53,9 @@ def _settings_context(user, view='table'):
         for stage in route.stages.prefetch_related('position_groups'):
             pool = assignments(user.company, process, stage.code,
                 construction_object=stage.construction_object, camp=stage.camp)
+            for assignment in pool:
+                assignment.timesheet_linked = bool(assignment.user.timesheet_employee_id)
+                assignment.was_present = assignment.user.timesheet_employee_id in present_employee_ids
             if process == 'MOVEMENT':
                 choices = User.objects.filter(company=user.company, is_active=True, archived_at__isnull=True)
             else:
@@ -72,6 +80,7 @@ def _settings_context(user, view='table'):
     return {'routes': routes, 'position_groups': BrigadeGroup.objects.filter(company=user.company),
         'approval_objects': ConstructionObject.objects.filter(company=user.company).select_related('project'),
         'approval_camps': Camp.objects.filter(company=user.company, is_active=True),
+        'approval_attendance_day': attendance_day,
         'settings_view': view, 'graph_node_types': ApprovalGraphNode.TYPE_CHOICES}
 
 

@@ -101,7 +101,7 @@ class CollaborativeFormationTests(TestCase):
         for role, action in [
             ('PRODUCTION_HEAD', 'approve_production'), ('HR_HEAD', 'approve_hr'),
             ('TECH_HEAD', 'approve_tech'), ('SECURITY_HEAD', 'approve_security'),
-            ('SBO_HEAD', 'approve_sbo'),
+            ('RMM_SERVICE', 'approve_rmm'), ('SBO_HEAD', 'approve_sbo'),
         ]:
             submitted = GlobalPlanService.transition(submitted, self.approvers[role], action)
         approved = GlobalPlanService.transition(submitted, self.approvers['CEO'], 'approve')

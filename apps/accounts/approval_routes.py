@@ -124,12 +124,14 @@ def stage_applies(stage, document):
 
 
 def stage_pool(stage, document):
+    from .approval_availability import available_approvers
     if stage.route.process in {'GPR', 'SMG'}:
         try:
             from apps.accounts.approval_assignments import stage as stage_definition
             from apps.planning.approval_route import pool as planning_pool
             expected = stage_definition(stage.route.process, stage.code)[1]
-            return planning_pool(document, stage.code, expected), []
+            return available_approvers(
+                planning_pool(document, stage.code, expected), document.company), []
         except (ValidationError, AttributeError):
             pass
     construction_object, camp = document_scope(document)
@@ -139,7 +141,7 @@ def stage_pool(stage, document):
     for row in rows:
         if row.user.is_active and not row.user.archived_at and row.user.company_id == document.company_id:
             people[row.user_id] = row.user
-    return list(people.values()), rows
+    return available_approvers(people.values(), document.company), rows
 
 
 def stage_defaults(stage, document):
@@ -174,6 +176,9 @@ def route_preview(document, process, selections=None):
                 construction_object=construction_object, camp=camp)
                 if row.user.is_active and not row.user.archived_at]
             pool = list(OrderedDict((user.pk, user) for user in [*pool, *legacy_extra]).values())
+            from .approval_availability import available_approvers
+            pool = available_approvers(pool, document.company)
+            legacy_extra = [user for user in legacy_extra if user in pool]
         legacy_unconfigured = (legacy_initial and applies and not pool and
             not ApprovalAssignment.objects.filter(company=document.company, process=process,
                 stage_code=stage.code).exists())
@@ -266,7 +271,9 @@ def start(document, process, initiator, selections=None, round_number=1):
         round=round_number, initiated_by=initiator)
     from .approval_graphs import revision_payload
     graph_revision = rows[0]['graph_revision'] if rows else None
-    snapshot = {'template_id': template.pk, 'process': process, 'stages': [],
+    from .approval_availability import timesheet_day
+    snapshot = {'template_id': template.pk, 'process': process,
+        'timesheet_day': timesheet_day().isoformat(), 'stages': [],
         'graph': revision_payload(graph_revision) if graph_revision else {}}
     for row in rows:
         source = row['stage']

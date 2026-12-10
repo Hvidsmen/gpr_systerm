@@ -69,6 +69,12 @@ class User(AbstractUser):
         related_name='users', verbose_name=_('компания'),
         null=True, blank=True
     )
+    timesheet_employee = models.OneToOneField(
+        'resources.Employee', on_delete=models.PROTECT,
+        related_name='portal_user', verbose_name='Сотрудник по табелю',
+        null=True, blank=True,
+        help_text='Связывает учётную запись с сотрудником производственного табеля для выбора доступных согласующих.',
+    )
     role = models.ForeignKey(
         Role, on_delete=models.SET_NULL,
         related_name='users', verbose_name=_('роль'),
@@ -429,6 +435,11 @@ def validate_object_assignments(sender, instance, action, reverse, pk_set, **kwa
 @receiver(pre_save, sender=User)
 def protect_assignment_company(sender, instance, raw=False, **kwargs):
     if raw:return
+    if instance.timesheet_employee_id:
+        from apps.resources.models import Employee
+        if not instance.company_id or not Employee.objects.filter(
+                pk=instance.timesheet_employee_id, company_id=instance.company_id).exists():
+            raise ValidationError('Сотрудник по табелю должен относиться к компании пользователя.')
     if instance.pk and (instance.assigned_objects.exclude(company_id=instance.company_id).exists() or instance.production_additional_objects.exclude(company_id=instance.company_id).exists()):
         raise ValidationError('Перед сменой компании удалите назначения строительных объектов.')
 

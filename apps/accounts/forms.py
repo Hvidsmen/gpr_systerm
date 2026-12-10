@@ -78,7 +78,8 @@ class UserLoginForm(AuthenticationForm):
 class CompanyUserAccessForm(forms.ModelForm):
     class Meta:
         model = User
-        fields = ('first_name', 'last_name', 'email', 'phone', 'position', 'access_groups', 'role', 'assigned_objects', 'production_additional_objects', 'is_active')
+        fields = ('first_name', 'last_name', 'email', 'phone', 'position', 'timesheet_employee',
+            'access_groups', 'role', 'assigned_objects', 'production_additional_objects', 'is_active')
 
     def __init__(self, *args, company, **kwargs):
         source = args[0] if args else kwargs.get('data')
@@ -95,6 +96,7 @@ class CompanyUserAccessForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         from core.permissions import ASSIGNABLE_ROLES
         from apps.projects.models import ConstructionObject
+        from apps.resources.models import Employee
         self.instance.company = company
         if self.instance.archived_at:
             self.fields['is_active'].disabled = True
@@ -105,6 +107,13 @@ class CompanyUserAccessForm(forms.ModelForm):
         self.fields['role'].queryset = self.fields['role'].queryset.filter(code__in=ASSIGNABLE_ROLES)
         self.fields['assigned_objects'].queryset = ConstructionObject.objects.filter(company=company)
         self.fields['production_additional_objects'].queryset = ConstructionObject.objects.filter(company=company)
+        self.fields['timesheet_employee'].queryset = Employee.objects.filter(
+            company=company, is_active=True).order_by('last_name', 'first_name', 'middle_name', 'pk')
+        self.fields['timesheet_employee'].required = False
+        self.fields['timesheet_employee'].help_text = (
+            'Нужен для согласований по фактической явке: при запуске маршрута пользователь доступен, '
+            'если связанный сотрудник отмечен в табеле за предыдущий день.'
+        )
         self.fields['assigned_objects'].help_text = 'Планировщик видит и редактирует ГПР, СМГ и плановые данные только по назначенным объектам; без назначений доступа к объектным планам нет. Мастер и диспетчер видят и вводят факты только на назначенных объектах. Диспетчеру ежедневно создаются задания за вчера по каждому назначенному объекту.'
         for field in self.fields.values():
             if not isinstance(field.widget, forms.CheckboxInput):

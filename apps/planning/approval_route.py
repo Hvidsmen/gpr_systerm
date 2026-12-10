@@ -67,7 +67,8 @@ def pool(owner, stage_code, expected_role):
         # without one we retain the existing matrix behaviour.
         people=list(eligible_users(owner.company,
             accepted_roles(route_process,stage_code,expected_role),include_admin=True))
-    return people
+    from apps.accounts.approval_availability import available_approvers
+    return available_approvers(people, owner.company)
 
 
 def assignees(owner, stage_code, expected_role=None):

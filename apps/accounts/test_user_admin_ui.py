@@ -7,6 +7,7 @@ from .test_user_filters import UserFilterTests
 from .forms import CompanyUserAccessForm, CompanyUserCreateForm
 from .models import User, Role
 from apps.projects.models import Project, ConstructionObject
+from apps.resources.models import Employee
 
 
 class UserAdminUITests(TestCase):
@@ -52,6 +53,15 @@ class UserAdminUITests(TestCase):
         page = self.client.get(reverse('accounts:user_access',args=[self.user.pk]))
         self.assertTrue(page.context['form'].fields['role'].disabled)
         self.assertTrue(page.context['form'].fields['assigned_objects'].disabled)
+
+    def test_timesheet_employee_choices_are_limited_to_user_company(self):
+        own = Employee.objects.create(company=self.company, first_name='Свой', last_name='Сотрудник')
+        other_company = type(self.company).objects.create(name='Другая компания')
+        foreign = Employee.objects.create(company=other_company, first_name='Чужой', last_name='Сотрудник')
+        page = self.client.get(reverse('accounts:user_access', args=[self.user.pk]))
+        choices = page.context['form'].fields['timesheet_employee'].queryset
+        self.assertIn(own, choices)
+        self.assertNotIn(foreign, choices)
 
     def test_group_overrides_forged_rights_and_invalid_submission_preserves_input(self):
         obj = ConstructionObject.objects.create(company=self.company, project=Project.objects.create(company=self.company,name='P'),name='Один объект')

@@ -1,5 +1,6 @@
 <div class="approval-route-fields">
-  <p class="mb-3">Проверьте маршрут перед запуском. Выбранные сотрудники получат задания и письма по своим этапам.</p>
+  <p class="mb-1">Проверьте маршрут перед запуском. Выбранные сотрудники получат задания и письма по своим этапам.</p>
+  <p class="small text-muted mb-3">Для пользователей, связанных с сотрудниками по табелю, показаны только работавшие в предыдущий день.</p>
   {% for row in approval_route %}
     <div class="mb-3">
       <label class="form-label" for="approval-{{ row.code }}"><strong>{{ row.label }}</strong><span class="d-block small text-muted">{{ row.launch_label }} · {{ row.decision_label }}</span></label>

@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
@@ -5,11 +7,12 @@ from django.utils import timezone
 
 from apps.personnel.models import Camp, RecruitmentRequest
 from apps.projects.models import ConstructionObject, Project
-from apps.resources.models import Brigade, BrigadeGroup, Position, PositionPlanningBrigade
+from apps.production.dispatch_models import EmployeeActivity
+from apps.resources.models import Brigade, BrigadeGroup, Employee, Position, PositionPlanningBrigade
 from apps.personnel import recruitment_request_workflow
 
 from .approval_assignments import add
-from .approval_routes import decision, ensure_template, reassign, require_route, stage_applies
+from .approval_routes import decision, ensure_template, reassign, require_route, route_preview, stage_applies
 from .approval_graphs import draft_revision, publish, published_revision, validate_revision
 from .models import ApprovalGraphNode, ApprovalNotice, ApprovalRouteEvent, Company, Role, User
 
@@ -64,6 +67,37 @@ class UnifiedApprovalTests(TestCase):
         self.company.approval_assignments.filter(process='RECRUITMENT', stage_code='LABOR').update(is_active=False)
         with self.assertRaisesMessage(ValidationError, 'Главный эксперт'):
             require_route(row, 'RECRUITMENT')
+
+    def test_new_route_pool_uses_previous_day_timesheet(self):
+        present = Employee.objects.create(company=self.company, last_name='Работающий', first_name='Руководитель')
+        absent = Employee.objects.create(company=self.company, last_name='Отсутствующий', first_name='Руководитель')
+        labor = Employee.objects.create(company=self.company, last_name='Работающий', first_name='Эксперт')
+        self.manager.timesheet_employee = present
+        self.manager.save(update_fields=['timesheet_employee'])
+        self.manager_alt.timesheet_employee = absent
+        self.manager_alt.save(update_fields=['timesheet_employee'])
+        self.labor.timesheet_employee = labor
+        self.labor.save(update_fields=['timesheet_employee'])
+        yesterday = timezone.localdate() - timedelta(days=1)
+        EmployeeActivity.objects.create(company=self.company, construction_object=self.object,
+            date=yesterday, employee=present, position=self.position, reported_by=self.admin)
+        EmployeeActivity.objects.create(company=self.company, construction_object=self.object,
+            date=yesterday, employee=labor, position=self.position, reported_by=self.admin)
+
+        preview = route_preview(self.request(), 'RECRUITMENT')
+        project = next(item for item in preview if item['code'] == 'PROJECT')
+        self.assertEqual([user.pk for user in project['pool']], [self.manager.pk])
+        self.assertEqual([user.pk for user in project['selected']], [self.manager.pk])
+
+        with self.assertRaisesMessage(ValidationError, 'вне допустимого пула'):
+            route_preview(self.request(), 'RECRUITMENT', self.selections(self.manager_alt.pk))
+
+    def test_route_snapshot_records_timesheet_date(self):
+        row = self.request()
+        recruitment_request_workflow.submit(row, self.admin, self.selections())
+        instance = row.company.approval_route_instances.get(process='RECRUITMENT', document_id=str(row.pk))
+        expected = (timezone.localdate() - timedelta(days=1)).isoformat()
+        self.assertEqual(instance.snapshot['timesheet_day'], expected)
 
     def test_all_rule_waits_for_every_selected_person(self):
         template = ensure_template(self.company, 'RECRUITMENT', self.admin)
