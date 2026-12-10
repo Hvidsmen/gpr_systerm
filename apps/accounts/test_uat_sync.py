@@ -266,7 +266,59 @@ class UatSynchronizationTests(TestCase):
         self.admin.role = dispatcher_role
         self.admin.save(update_fields=['role'])
         self.assertEqual(self.client.get(reverse('accounts:uat_waybills')).status_code, 200)
-        self.assertEqual(self.client.post(reverse('accounts:uat_departments'), {'source': 1}).status_code, 403)
+        source = UatVehicle.objects.create(
+            company=self.company, source_id='MANUAL-DISPATCHER', name='Ручное сопоставление',
+            match_status='UNMATCHED',
+        )
+        target = Equipment.objects.create(
+            company=self.company, type=self.kind, name='Техника для диспетчера',
+            plate_number='Т111ТТ00', vin='MANUAL-DISPATCHER-VIN',
+        )
+        vehicle_page = self.client.get(reverse('accounts:uat_vehicles'), {'q':'Ручное сопоставление'})
+        self.assertEqual(vehicle_page.status_code, 200)
+        self.assertTrue(vehicle_page.context['can_map'])
+        self.assertContains(vehicle_page, 'Сохранить')
+        saved_vehicle = self.client.post(reverse('accounts:uat_vehicles'), {
+            'source': source.pk, 'equipment': target.pk,
+        })
+        self.assertRedirects(saved_vehicle, reverse('accounts:uat_vehicles'))
+        source.refresh_from_db()
+        self.assertEqual((source.equipment, source.match_status, source.match_basis),
+            (target, 'MATCHED', 'MANUAL'))
+        department_page = self.client.get(reverse('accounts:uat_departments'), {'focus':department.pk})
+        self.assertEqual(department_page.status_code, 200)
+        self.assertTrue(department_page.context['can_map'])
+        saved_department = self.client.post(reverse('accounts:uat_departments'), {
+            'source': department.pk, 'project': self.project.pk,
+            'construction_object': self.obj.pk, 'camp': self.camp.pk,
+        })
+        self.assertRedirects(saved_department, mapping_url, fetch_redirect_response=False)
+        journal = self.client.get(reverse('accounts:uat_journal'))
+        self.assertEqual(journal.status_code, 200)
+        self.assertTrue(journal.context['can_manage'])
+        self.assertContains(journal, 'Сохранить расписание')
+        scheduled = self.client.post(reverse('accounts:uat_journal'), {
+            'action': 'schedule', 'enabled': 'on', 'time': '02:30', 'lookback': '14',
+        })
+        self.assertRedirects(scheduled, reverse('accounts:uat_journal'))
+        self.connection.refresh_from_db()
+        self.assertEqual((self.connection.uat_sync_enabled, self.connection.uat_sync_time,
+                          self.connection.uat_sync_lookback_days), (True, time(2, 30), 14))
+        self.assertEqual(self.client.get(reverse('accounts:uat')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('accounts:uat_status')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('resources:equipment_unit_create')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('resources:equipment_type_create')).status_code, 200)
+
+        planner_role, _ = Role.objects.get_or_create(code='PLANNER', defaults={'name': 'Планировщик'})
+        self.admin.role = planner_role
+        self.admin.save(update_fields=['role'])
+        self.assertEqual(self.client.post(reverse('accounts:uat_vehicles'), {
+            'source': source.pk, 'equipment': '',
+        }).status_code, 403)
+        self.assertEqual(self.client.post(reverse('accounts:uat_departments'), {
+            'source': department.pk, 'project': self.project.pk,
+            'construction_object': self.obj.pk, 'camp': self.camp.pk,
+        }).status_code, 403)
 
     def test_waybills_can_be_filtered_by_header_or_task_department(self):
         apply_uat_report(self.run, self.report())

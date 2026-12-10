@@ -93,11 +93,13 @@ class CatalogueGroupUpdateTests(TestCase):
             rows,errors=read_rows(upload);self.assertTrue(errors)
         rows,errors=read_rows(self.file([[self.root.name,self.root.name,self.b.name,'=1+1']]))
         self.assertFalse(errors);self.assertEqual(len(rows),1)
-    def test_four_column_template_is_supported_and_read_only_role_is_denied(self):
+    def test_four_column_template_is_supported_and_mechanization_can_update(self):
         rows,errors=read_rows(self.file([[self.root.name,self.b.name,'ед.','Да']],['Название','Группа техники','Единица измерения','Активна']))
         self.assertFalse(errors);self.assertEqual(service.preview(self.user,rows)['positions'],1)
-        actor=User.objects.create_user(username='read-only-mechanization',company=self.company,role=Role.objects.get(code='MECHANIZATION_DISPATCHER'))
-        self.client.force_login(actor);self.assertEqual(self.client.get(self.url).status_code,403);self.assertEqual(self.client.post(self.url,{'file':self.file([[self.root.name,self.root.name,self.b.name]])}).status_code,403)
+        actor=User.objects.create_user(username='mechanization-editor',company=self.company,role=Role.objects.get(code='MECHANIZATION_DISPATCHER'))
+        self.client.force_login(actor);self.assertEqual(self.client.get(self.url).status_code,200)
+        response=self.client.post(self.url,{'file':self.file([[self.root.name,self.root.name,self.b.name]])})
+        self.assertEqual(response.status_code,200);self.assertContains(response,'Подтвердить обновление групп')
 
     def test_unique_model_parent_mismatch_is_previewed_and_group_updates_actual_family(self):
         # The export refers to an older parent; the current parent must be kept.

@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from core.permissions import require_roles, role_code
+from core.permissions import require_roles, role_codes
 from apps.personnel.models import Camp
 from apps.projects.models import ConstructionObject, Project
 from apps.resources.models import Equipment
@@ -19,6 +19,7 @@ from .uat_sync import auto_match_vehicles_by_vin, next_scheduled_slot, rebuild_f
 
 
 READERS = {'ADMIN', 'MECHANIZATION_DISPATCHER', 'ALL_FACT_DISPATCHER', 'PLANNER', 'MANAGER', 'OBSERVER'}
+MAPPING_ROLES = {'ADMIN', 'MECHANIZATION_DISPATCHER'}
 
 
 def period(request):
@@ -89,7 +90,7 @@ def repairs(request):
 @login_required
 @require_http_methods(['GET','POST'])
 def vehicles(request):
-    require_roles(request.user, READERS if request.method == 'GET' else {'ADMIN'})
+    require_roles(request.user, READERS if request.method == 'GET' else MAPPING_ROLES)
     if request.method == 'POST':
         source = get_object_or_404(UatVehicle, company=request.user.company, pk=request.POST.get('source'))
         equipment = get_object_or_404(Equipment, company=request.user.company, pk=request.POST.get('equipment')) if request.POST.get('equipment') else None
@@ -113,13 +114,13 @@ def vehicles(request):
     if status in dict(UatVehicle._meta.get_field('match_status').choices):rows = rows.filter(match_status=status)
     page = Paginator(rows, 50).get_page(request.GET.get('page'))
     equipment = Equipment.objects.filter(company=request.user.company).select_related('type').order_by('plate_number','inventory_number','name')
-    return render(request, 'accounts/uat_vehicles.html', {**common(request, 'vehicles'), 'page': page, 'q': query, 'status': status, 'statuses': UatVehicle._meta.get_field('match_status').choices, 'equipment_choices': equipment, 'can_map': role_code(request.user) == 'ADMIN'})
+    return render(request, 'accounts/uat_vehicles.html', {**common(request, 'vehicles'), 'page': page, 'q': query, 'status': status, 'statuses': UatVehicle._meta.get_field('match_status').choices, 'equipment_choices': equipment, 'can_map': not role_codes(request.user).isdisjoint(MAPPING_ROLES)})
 
 
 @login_required
 @require_http_methods(['GET','POST'])
 def departments(request):
-    require_roles(request.user, READERS if request.method == 'GET' else {'ADMIN'})
+    require_roles(request.user, READERS if request.method == 'GET' else MAPPING_ROLES)
     if request.method == 'POST':
         source = get_object_or_404(UatDepartment, company=request.user.company, pk=request.POST.get('source'))
         target = get_object_or_404(ConstructionObject, company=request.user.company, pk=request.POST.get('construction_object')) if request.POST.get('construction_object') else None
@@ -147,13 +148,13 @@ def departments(request):
     for camp in camps:
         camp.uat_project_ids = ','.join(str(value) for value in camp.object_links.filter(company=request.user.company).values_list('construction_object__project_id', flat=True).distinct())
     projects = Project.objects.filter(company=request.user.company).order_by('name','pk')
-    return render(request, 'accounts/uat_departments.html', {**common(request, 'departments'), 'page': page, 'q': query, 'focus': int(focus) if focus.isdigit() else None, 'mapping': mapping, 'projects': projects, 'objects': objects, 'camps': camps, 'can_map': role_code(request.user) == 'ADMIN'})
+    return render(request, 'accounts/uat_departments.html', {**common(request, 'departments'), 'page': page, 'q': query, 'focus': int(focus) if focus.isdigit() else None, 'mapping': mapping, 'projects': projects, 'objects': objects, 'camps': camps, 'can_map': not role_codes(request.user).isdisjoint(MAPPING_ROLES)})
 
 
 @login_required
 @require_http_methods(['GET','POST'])
 def journal(request):
-    require_roles(request.user, READERS if request.method == 'GET' else {'ADMIN'})
+    require_roles(request.user, READERS if request.method == 'GET' else MAPPING_ROLES)
     connection, _ = OneCConnection.objects.get_or_create(company=request.user.company)
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -184,5 +185,5 @@ def journal(request):
         **common(request, 'journal'), 'connection': connection, 'page': page,
         'last': last, 'last_success': last_success, 'ready': source_ready(connection),
         'next_run': next_scheduled_slot(connection) if connection.uat_sync_enabled else None,
-        'can_manage': role_code(request.user) == 'ADMIN',
+        'can_manage': not role_codes(request.user).isdisjoint(MAPPING_ROLES),
     })

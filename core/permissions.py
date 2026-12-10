@@ -6,7 +6,7 @@ from django.core.exceptions import PermissionDenied
 from .plan_approval import DEPARTMENT_ROLES, ACTION_ROLES
 GLOBAL_APPROVAL_ROLES = DEPARTMENT_ROLES | {'CEO'}
 ALL_FACT_DISPATCHER = 'ALL_FACT_DISPATCHER'
-UAT_INTEGRATION_ROLES = {'ADMIN', 'MECHANIZATION_DISPATCHER', ALL_FACT_DISPATCHER}
+UAT_INTEGRATION_ROLES = {'ADMIN', ALL_FACT_DISPATCHER}
 FUEL_WAREHOUSE = 'FUEL_WAREHOUSE'
 TRANSPORT_DISPATCHER='TRANSPORT_DISPATCHER'
 ESTIMATOR='ESTIMATOR'
@@ -34,7 +34,7 @@ ASSIGNABLE_ROLES=ROLES | {RMM_SERVICE}
 RMM_REPORT_ROLES=READ_ROLES | {RMM_SERVICE}
 PERSONNEL_CATALOG_EDIT_ROLES = PLAN_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
 PERSONNEL_CATALOG_READ_ROLES = READ_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
-EQUIPMENT_CATALOG_EDIT_ROLES = PLAN_ROLES | {EQUIPMENT_CATALOG_MANAGER}
+EQUIPMENT_CATALOG_EDIT_ROLES = PLAN_ROLES | {EQUIPMENT_CATALOG_MANAGER, 'MECHANIZATION_DISPATCHER'}
 EQUIPMENT_CATALOG_READ_ROLES = READ_ROLES | {EQUIPMENT_CATALOG_MANAGER,'MECHANIZATION_DISPATCHER'}
 FACT_ROLES = {'ADMIN', 'FOREMAN'} | DISPATCHER_ROLES
 APPROVAL_ROLES = {'ADMIN', 'MANAGER'}
@@ -215,7 +215,8 @@ def check_route(user, match, method):
         ('resources', 'equipment_unit_create'),
     }
     if (namespace, name) in admin_only_catalogue_creation:
-        require_roles(user, {'ADMIN'})
+        equipment_creation = namespace == 'resources' and name.startswith('equipment_')
+        require_roles(user, {'ADMIN', 'MECHANIZATION_DISPATCHER'} if equipment_creation else {'ADMIN'})
         return
     if namespace == 'works' and name == 'complex_object_list' and method not in SAFE_VIEW_METHODS:
         require_roles(user, {'ADMIN'})
@@ -355,11 +356,32 @@ def check_route(user, match, method):
         require_roles(user,PERSONNEL_CATALOG_READ_ROLES if read else PERSONNEL_CATALOG_EDIT_ROLES);return
     if namespace == 'accounts' and name in {'password_change','access_pending','impersonation_stop'}:
         return
-    if namespace == 'accounts' and name in {'uat_waybills', 'uat_repairs', 'uat_vehicles', 'uat_departments', 'uat_journal'}:
+    if namespace == 'accounts' and name == 'uat_vehicles':
+        require_roles(
+            user,
+            READ_ROLES | {'MECHANIZATION_DISPATCHER', ALL_FACT_DISPATCHER}
+            if method in {'GET', 'HEAD'} else {'ADMIN', 'MECHANIZATION_DISPATCHER'},
+        )
+        return
+    if namespace == 'accounts' and name == 'uat_departments':
+        require_roles(
+            user,
+            READ_ROLES | {'MECHANIZATION_DISPATCHER', ALL_FACT_DISPATCHER}
+            if method in {'GET', 'HEAD'} else {'ADMIN', 'MECHANIZATION_DISPATCHER'},
+        )
+        return
+    if namespace == 'accounts' and name in {'uat_waybills', 'uat_repairs'}:
         require_roles(
             user,
             READ_ROLES | {'MECHANIZATION_DISPATCHER', ALL_FACT_DISPATCHER}
             if method in {'GET', 'HEAD'} else {'ADMIN'},
+        )
+        return
+    if namespace == 'accounts' and name == 'uat_journal':
+        require_roles(
+            user,
+            READ_ROLES | {'MECHANIZATION_DISPATCHER', ALL_FACT_DISPATCHER}
+            if method in {'GET', 'HEAD'} else {'ADMIN', 'MECHANIZATION_DISPATCHER'},
         )
         return
     if namespace == 'accounts' and name in {'uat', 'uat_status'}:
@@ -530,6 +552,13 @@ def check_route(user, match, method):
             require_roles(user, {'ADMIN'}); return
         if namespace=='resources' and (name in {'catalogue_purge','brigade_delete','equipment_type_delete'} or name=='bulk_delete' and match.kwargs.get('kind') in {'brigades','equipment'}):
             require_roles(user,{'ADMIN'});return
+        if namespace == 'resources' and (
+            name.startswith('equipment_')
+            or name == 'catalogue_association_import' and match.kwargs.get('kind') == 'equipment'
+        ):
+            read = name.endswith(('_list', '_detail', '_export', '_template'))
+            require_roles(user, EQUIPMENT_CATALOG_READ_ROLES if read else EQUIPMENT_CATALOG_EDIT_ROLES)
+            return
         if namespace=='works' and (name in {'work_delete','work_item_delete','work_purge','complex_purge'} or name=='bulk_delete' and match.kwargs.get('kind')=='works'):
             require_roles(user,{'ADMIN'});return
         require_roles(user, READ_ROLES if name.endswith(('_list', '_detail')) or namespace == 'resources' and name.endswith('_export') else PLAN_ROLES)
