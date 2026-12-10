@@ -74,6 +74,25 @@ class AccessGroupTests(TestCase):
         with self.assertRaises(ValidationError):
             self.group.assigned_objects.add(foreign)
 
+    def test_empty_mechanization_group_is_presented_as_company_wide(self):
+        from apps.projects.models import Project, ConstructionObject
+        from core.permissions import scope_queryset
+        project=Project.objects.create(company=self.company,name='Механизация')
+        first=ConstructionObject.objects.create(company=self.company,project=project,name='Первый объект')
+        second=ConstructionObject.objects.create(company=self.company,project=project,name='Второй объект')
+        self.group.role=Role.objects.get(code='MECHANIZATION_DISPATCHER');self.group.save()
+        self.user.access_groups.set([self.group]);self.user.refresh_from_db()
+        self.assertSetEqual(set(scope_queryset(ConstructionObject.objects.all(),self.user,production_scope=True)),{first,second})
+        page=self.client.get(self.url)
+        self.assertContains(page,'Без ограничения по объектам')
+        self.assertNotContains(page,'Доступ к объектам закрыт')
+        edit=self.client.get(reverse('accounts:access_group_edit',args=[self.group.pk]))
+        self.assertContains(edit,'оба пустых списка означают доступ ко всем объектам компании')
+        self.group.assigned_objects.add(first);self.user.refresh_from_db()
+        self.assertSetEqual(set(scope_queryset(ConstructionObject.objects.all(),self.user,production_scope=True)),{first})
+        self.group.assigned_objects.clear();self.group.production_additional_objects.add(second);self.user.refresh_from_db()
+        self.assertSetEqual(set(scope_queryset(ConstructionObject.objects.all(),self.user,production_scope=True)),{second})
+
     def test_personal_form_inherits_role_and_objects(self):
         from .forms import CompanyUserAccessForm
         form=CompanyUserAccessForm({'access_group':self.group.pk,'is_active':'on'},company=self.company,instance=self.user)

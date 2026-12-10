@@ -150,6 +150,9 @@ class TransportTests(TestCase):
         self.save(session=other_session)
 
     def test_scope_future_dates_foreign_ids_and_signed_form_tampering(self):
+        self.assertFalse(service.camps_for(self.operator).filter(pk=self.unrelated.pk).exists())
+        with self.assertRaises(PermissionDenied):service.authorize(self.operator,self.unrelated)
+        self.operator.assigned_objects.clear()
         self.assertTrue(service.camps_for(self.operator).filter(pk=self.unrelated.pk).exists())
         service.authorize(self.operator,self.unrelated)
         foreign_company=Company.objects.create(name='Other transport company')

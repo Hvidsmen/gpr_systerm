@@ -163,8 +163,8 @@ class GroupForm(forms.ModelForm):
             self.initial['members'] = group_members(self.instance).values_list('pk', flat=True)
         self.fields['role'].label='Роль участников'
         self.fields['assigned_objects'].label='Основные объекты · с ежедневными заданиями'
-        self.fields['assigned_objects'].help_text='По этим объектам диспетчер заполняет факт и получает ежедневные задания. Для других ролей — обычная область доступа.'
-        self.fields['production_additional_objects'].help_text='Для диспетчеров производства и всех направлений: можно просматривать и изменять факт, сотрудников, связи и акты, но ежедневные задания по этим объектам не создаются. Основные объекты уже доступны; повторять их не нужно.'
+        self.fields['assigned_objects'].help_text='По этим объектам диспетчер заполняет факт и получает ежедневные задания. Для диспетчера по механизации оба пустых списка означают доступ ко всем объектам компании без ежедневных заданий.'
+        self.fields['production_additional_objects'].help_text='Можно просматривать и изменять факт, сотрудников, связи и акты, но ежедневные задания по этим объектам не создаются. Основные объекты уже доступны; повторять их не нужно. Для диспетчера по механизации оба пустых списка означают доступ ко всем объектам.'
         self.fields['assigned_camps'].label='Местонахождения коменданта'
         self.fields['assigned_camps'].help_text='Обязательно для роли «Комендант участка». Участники группы увидят проживание, вагоны, места, историю и отчёты только по выбранным местонахождениям.'
         self.fields['assigned_objects'].queryset=self.fields['assigned_objects'].queryset.select_related('project','parent').order_by('project__name','parent_id','name','pk')
@@ -238,7 +238,12 @@ def groups(request, pk=None):
     limited={'PLANNER','FOREMAN','DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER','TRANSPORT_DISPATCHER','ALL_FACT_DISPATCHER','FUEL_WAREHOUSE','COMMANDANT'}
     for row in page:
         row.scope_limited=row.role.code in limited
-        row.scope_empty=(not row.assigned_camps.all()) if row.role.code=='COMMANDANT' else row.scope_limited and not row.assigned_objects.all()
+        if row.role.code=='COMMANDANT':
+            row.scope_empty=not row.assigned_camps.all()
+        elif row.role.code=='MECHANIZATION_DISPATCHER':
+            row.scope_empty=False
+        else:
+            row.scope_empty=row.scope_limited and not row.assigned_objects.all()
         row.ad_label=row.ad_group_dn.split(',')[0].removeprefix('CN=').removeprefix('cn=')
     params=request.GET.copy();params.pop('page',None)
     return render(request,'accounts/access_groups.html',{'form':form,'editing':bool(pk),'edited_group':group,'groups':page.object_list,'page':page,'stats':stats,'q':search,'role_filter':role,'ad_filter':ad,'filter_query':params.urlencode(),'roles':Role.objects.filter(code__in=ASSIGNABLE_ROLES-{'ADMIN'}),'editor_open':bool(pk or request.method=='POST' or request.GET.get('create')=='1')})

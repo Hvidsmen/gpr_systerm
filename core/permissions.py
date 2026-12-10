@@ -130,7 +130,20 @@ def require_global_action(user, action):
         raise PermissionDenied('Действие доступно планировщику, ответственному согласующему, генеральному директору или администратору.')
 
 
-PRODUCTION_DISPATCHERS = {'DISPATCHER', 'ALL_FACT_DISPATCHER'}
+PRODUCTION_DISPATCHERS = {'DISPATCHER', 'MECHANIZATION_DISPATCHER', 'ALL_FACT_DISPATCHER'}
+EMPTY_OBJECT_SCOPE_MEANS_ALL = {'MECHANIZATION_DISPATCHER'}
+
+
+def object_scope_is_unrestricted(user, codes=None):
+    """Mechanization without an explicit object selection works company-wide."""
+    codes = role_codes(user) if codes is None else codes
+    if codes.isdisjoint(EMPTY_OBJECT_SCOPE_MEANS_ALL):
+        return False
+    company = user.company
+    return (
+        not user.assigned_objects.filter(company=company).exists()
+        and not user.production_additional_objects.filter(company=company).exists()
+    )
 
 
 def scope_queryset(queryset, user, include_archived=False, *, production_scope=False):
@@ -151,6 +164,8 @@ def scope_queryset(queryset, user, include_archived=False, *, production_scope=F
     codes = role_codes(user)
     scoped_roles = {'FOREMAN','PLANNER'} | DISPATCHER_ROLES
     if not codes or not codes.issubset(scoped_roles):
+        return queryset
+    if object_scope_is_unrestricted(user, codes):
         return queryset
     permitted_objects = user.assigned_objects.filter(company=user.company)
     if production_scope and not codes.isdisjoint(PRODUCTION_DISPATCHERS):

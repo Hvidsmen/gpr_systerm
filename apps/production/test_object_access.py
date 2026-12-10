@@ -115,10 +115,13 @@ class ProductionObjectAccessTests(TestCase):
             response=self.client.get(reverse(route),self.query);self.assertEqual(response.status_code,200)
             if response.streaming:response.close()
 
-    def test_other_roles_do_not_gain_rights_from_additional_production_objects(self):
-        for code in ['PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER']:
-            user=self.users[code];user.production_additional_objects.add(self.other)
-            self.assertFalse(scope_queryset(ConstructionObject.objects.all(),user,production_scope=True).filter(pk=self.other.pk).exists())
+    def test_mechanization_uses_both_lists_and_empty_lists_mean_all(self):
+        personnel=self.users['PERSONNEL_DISPATCHER'];personnel.production_additional_objects.add(self.other)
+        self.assertFalse(scope_queryset(ConstructionObject.objects.all(),personnel,production_scope=True).filter(pk=self.other.pk).exists())
+        user=self.users['MECHANIZATION_DISPATCHER'];user.production_additional_objects.add(self.other)
+        self.assertSetEqual(set(scope_queryset(ConstructionObject.objects.all(),user,production_scope=True)),{self.obj,self.other})
+        user.assigned_objects.clear();user.production_additional_objects.clear()
+        self.assertSetEqual(set(scope_queryset(ConstructionObject.objects.all(),user,production_scope=True)),{self.obj,self.other,self.hidden})
 
     def test_all_direction_dispatcher_can_edit_without_automatic_task(self):
         user=User.objects.create_user(username='all-object-scope',company=self.company,role=Role.objects.get(code='ALL_FACT_DISPATCHER'))

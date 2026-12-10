@@ -9,7 +9,8 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction, connection
 from django.db.models import F, Q
 from django.utils import timezone
-from core.permissions import READ_ROLES, require_roles, role_code, scope_queryset
+from core.permissions import (READ_ROLES, object_scope_is_unrestricted,
+                              require_roles, role_codes, scope_queryset)
 from apps.accounts.models import Company
 from apps.personnel.models import Camp
 from apps.projects.models import ConstructionObject, Project
@@ -24,7 +25,12 @@ TTL = timedelta(minutes=5)
 
 def camps_for(user):
     camps = Camp.objects.filter(company=user.company)
-    if role_code(user) in {'ALL_FACT_DISPATCHER', 'PLANNER', 'FUEL_WAREHOUSE'}:
+    codes = role_codes(user)
+    if 'MECHANIZATION_DISPATCHER' in codes and not object_scope_is_unrestricted(user, codes):
+        objects = (user.assigned_objects.filter(company=user.company)
+                   | user.production_additional_objects.filter(company=user.company)).distinct()
+        camps = camps.filter(object_links__construction_object__in=objects)
+    elif not codes.isdisjoint({'ALL_FACT_DISPATCHER', 'PLANNER', 'FUEL_WAREHOUSE'}):
         camps = camps.filter(object_links__construction_object__in=user.assigned_objects.filter(company=user.company))
     return camps.distinct().order_by('name', 'pk')
 
