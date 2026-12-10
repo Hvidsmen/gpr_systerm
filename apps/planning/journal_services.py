@@ -55,6 +55,7 @@ def journal_matrix(user, filters, kind):
         result['column_count'] = 1 + len(result['columns']) + 1
         for obj in result['objects']:
             obj['warnings'] = []
+            obj['warning_entries'] = []
         return result
     objects = selected_objects(user, filters)
     selected = defaultdict(list)
@@ -84,4 +85,8 @@ def journal_matrix(user, filters, kind):
     result = build_matrix(user, filters, source_overrides=selected, plan_only=True)
     for obj in result["objects"]:
         obj["warnings"] = [warning.replace("Согласованный план", "План") for warning in obj["warnings"]]
+        obj['warning_entries'] = [
+            {**warning,'text':warning['text'].replace('Согласованный план','План')}
+            for warning in obj['warning_entries']
+        ]
     return result

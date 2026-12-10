@@ -84,6 +84,20 @@ class GlobalMatrixTests(TestCase):
         labor = next(s for s in response.context["objects"][0]["sections"] if s["kind"] == "labor")
         self.assertEqual(labor["subtotals"][0]["total"]["plan"], sum((row["total"]["plan"] or Decimal(0) for row in self.rows(response, "labor")), Decimal(0)))
 
+    def test_cost_share_warning_links_directly_to_work_structure(self):
+        self.b.weight=50;self.b.save(update_fields=['weight','updated_at'])
+
+        response=self.client.get(self.url)
+
+        warning=next(row for row in response.context['objects'][0]['warning_entries'] if row['url'])
+        self.assertEqual(warning['url'],reverse('works:work_detail',args=[self.composite.pk]))
+        self.assertIn('сумма долей стоимости работ должна быть 100%',warning['text'])
+        self.assertContains(response,'Перейти к работе →')
+        self.assertContains(response,'#work-structure')
+        work_page=self.client.get(warning['url'])
+        self.assertEqual(work_page.status_code,200)
+        self.assertContains(work_page,'id="work-structure"')
+
     def test_work_money_totals_sum_main_rows_once(self):
         response = self.client.get(self.url)
         section = next(s for s in response.context["objects"][0]["sections"] if s["kind"] == "works")

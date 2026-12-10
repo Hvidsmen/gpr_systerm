@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from calendar import monthrange
+from django.urls import reverse
 from apps.projects.models import ConstructionObject
 from apps.works.models import ProjectWork, WorkPrice
 from apps.works.progress import work_specification, cumulative_fact_series, quantity_from_totals
@@ -518,7 +519,10 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             for work_id, stored in work_specs.items():
                 spec = dict(stored)
                 if spec['kind']=='COMPOSITE' and Decimal(str(spec.get('unit_price') or 0))>0 and sum((Decimal(str(item['weight'])) for item in spec.get('items',[])),ZERO)!=100:
-                    valuation_warnings.append(f"{spec['name']}: сумма долей стоимости работ должна быть 100%. Оценочная стоимость рассчитана по введённым долям; реальная стоимость по составляющим пока не распределена.")
+                    valuation_warnings.append({
+                        'text':f"{spec['name']}: сумма долей стоимости работ должна быть 100%. Оценочная стоимость рассчитана по введённым долям; реальная стоимость по составляющим пока не распределена.",
+                        'url':reverse('works:work_detail',args=[work_id]),
+                    })
                 work = work_catalog.get(work_id)
                 if "group_name" not in spec:
                     spec.update(
@@ -808,28 +812,25 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                     "rows": section["subtotals"],
                 } if section["subtotals"] else None
         used = [s for s in available if any(chosen[day] is s for day in all_days)]
-        warnings = list(valuation_warnings)
+        warning_entries = list(valuation_warnings)
+        warnings = [warning['text'] for warning in warning_entries]
         for source in used:
             if source.member:
                 if source.version.status not in ["APPROVED", "COMPLETED"]:
-                    warnings.append(
-                        f"План объекта v{source.version.version_number} возвращён на доработку. Используется сохранённый снимок сводной версии."
-                    )
+                    text=f"План объекта v{source.version.version_number} возвращён на доработку. Используется сохранённый снимок сводной версии."
+                    warnings.append(text);warning_entries.append({'text':text,'url':''})
                 elif (
                     source.member.review_id
                     and source.member.review.number != source.version.approval_round
                 ):
-                    warnings.append(
-                        f"План объекта v{source.version.version_number} пересогласован. Используется сохранённый раунд сводной версии."
-                    )
+                    text=f"План объекта v{source.version.version_number} пересогласован. Используется сохранённый раунд сводной версии."
+                    warnings.append(text);warning_entries.append({'text':text,'url':''})
         if not covered:
-            warnings.append(
-                "Согласованный план для выбранного периода отсутствует; план показан прочерком."
-            )
+            text="Согласованный план для выбранного периода отсутствует; план показан прочерком."
+            warnings.append(text);warning_entries.append({'text':text,'url':''})
         elif len(covered) < len(all_days):
-            warnings.append(
-                f"План покрывает {len(covered)} из {len(all_days)} дней периода."
-            )
+            text=f"План покрывает {len(covered)} из {len(all_days)} дней периода."
+            warnings.append(text);warning_entries.append({'text':text,'url':''})
         result.append(
             {
                 "object": obj,
@@ -841,6 +842,7 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                 "sections": sections,
                 "sources": used,
                 "warnings": warnings,
+                "warning_entries": warning_entries,
             }
         )
     return {
