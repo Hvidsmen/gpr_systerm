@@ -16,12 +16,22 @@ def approved_sections(review):
     return set(review.decisions.filter(action='APPROVE').values_list('section', flat=True)) if review else set()
 
 
+def route_sections(review):
+    if not review:
+        return set(REQUIRED_SECTIONS)
+    from apps.accounts.approval_routes import current_instance
+    instance = current_instance(review.version, 'GPR')
+    if not instance:
+        return set(REQUIRED_SECTIONS)
+    return set(instance.stages.exclude(status='SKIPPED').exclude(code='CEO').values_list('code', flat=True)) & set(REQUIRED_SECTIONS)
+
+
 def ready(review):
-    return REQUIRED_SECTIONS | {'ESTIMATE'} <= approved_sections(review)
+    return route_sections(review) | {'ESTIMATE'} <= approved_sections(review)
 
 
 def departments_ready(review):
-    return REQUIRED_SECTIONS <= approved_sections(review)
+    return route_sections(review) <= approved_sections(review)
 
 
 def baseline_snapshot(version):
@@ -73,6 +83,11 @@ def transition(version, user, action, comment=''):
         version.approval_round += 1
         review = GlobalPlanReview.objects.create(company=version.company, version=version,
             number=version.approval_round, snapshot=version.snapshot, submitted_by=user, input_fingerprint=submitted_fingerprint)
+        from apps.accounts.approval_routes import start as start_unified_route
+        from .preparation import record as preparation_record
+        saved_route=(preparation_record(version).approval_route or {})
+        start_unified_route(version,'GPR',user,{code:(value if isinstance(value,list) else [value])
+            for code,value in saved_route.items()},version.approval_round)
         if estimator_review:
             approved_event=estimator_review.events.filter(action='APPROVED').select_related('actor').order_by('-pk').first()
             estimator_actor=approved_event.actor if approved_event else estimator_review.assigned_to
@@ -125,6 +140,20 @@ def transition(version, user, action, comment=''):
         version.status = 'COMPLETED'
     else:
         raise ValidationError('Неизвестное действие согласования.')
+    if action not in {'submit','complete'}:
+        from apps.accounts.approval_routes import current_instance,decision as unified_decision
+        instance=current_instance(version,'GPR')
+        if instance and instance.status=='ACTIVE' and instance.stages.filter(code=section,status='PENDING').exists():
+            unified_decision(instance,section,user,action!='reject',comment)
+            instance_stage=instance.stages.get(code=section)
+            if action!='reject' and instance_stage.status=='PENDING':
+                if action=='approve':
+                    version.status='SUBMITTED';version.approved_by=None;version.approved_at=None
+                with authorized_transition(version.pk):
+                    version.save()
+                from .task_services import sync_version
+                sync_version(version)
+                return version
     GlobalPlanDecision.objects.create(company=version.company, review=review, section=section,
         action=event, actor=user, actor_name=user.get_full_name() or user.username,
         actor_role=role, comment=comment)
@@ -158,7 +187,9 @@ def panel(version, user):
     sections.append({'label':'Сметчик — цены работ','decision':estimator_decision,
                      'approved':bool(estimator_decision) and version.status not in {'DRAFT','REJECTED'},
                      'can_approve':False,'owners':[estimator_review.assigned_to] if estimator_review else []})
+    applicable_sections=route_sections(review)
     for section, label, assigned, action in SECTIONS:
+        if review and section not in applicable_sections:continue
         if section in {'SECURITY','SBO'} and version.status in {'APPROVED','COMPLETED'} and section not in approved:continue
         decision = review.decisions.filter(section=section, action='APPROVE').first() if review else None
         allowed=authorized(user,version,section,assigned)
@@ -175,6 +206,8 @@ def panel(version, user):
     admin_price_override=submitted and role=='ADMIN' and profile_ready and not estimator_decision
     own_section=ROLE_SECTIONS.get(role)
     own_stage_open=bool(own_section and own_section not in approved)
+    from apps.accounts.approval_routes import current_instance,route_block
+    unified_instance=current_instance(version,'GPR')
     return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),
             'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),
             'approval_route_editable':any(row['editable'] for row in route),
@@ -183,4 +216,5 @@ def panel(version, user):
             'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES and own_stage_open or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
             'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'} and bool(estimator_decision),
             'review_history': version.review_rounds.prefetch_related('decisions').order_by('-number'),
-            'latest_rejection': latest_rejection}
+            'latest_rejection': latest_rejection,'unified_approval_instance':unified_instance,
+            'unified_approval':route_block(version,'GPR',user)}

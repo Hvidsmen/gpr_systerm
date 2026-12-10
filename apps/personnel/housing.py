@@ -223,7 +223,7 @@ def move(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=
 
 
 @transaction.atomic
-def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',approval_batch=None,base_city='',phone_by_employee=None):
+def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',approval_batch=None,base_city='',phone_by_employee=None,approval_selections=None):
     if camp.company_id!=user.company_id or target and target.company_id!=user.company_id:raise ValidationError('Местонахождение другой компании.')
     # A request contains a planned movement date, so it may be in the future.
     # The fact-editing window applies only to today and historical dates.
@@ -271,7 +271,7 @@ def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',
         row.save()
         if row.status=='PENDING_APPROVAL':
             from .departure_workflow import create_approval,log
-            create_approval(row);log(row,user,'Отправлено на согласование руководителю')
+            create_approval(row,approval_selections);log(row,user,'Отправлено на согласование руководителю')
     return len(rows)
 
 

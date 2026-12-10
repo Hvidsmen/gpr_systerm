@@ -1,0 +1,6 @@
+{% extends 'base.html' %}
+{% block title %}Шаблоны заданий{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3"><div><h1>Шаблоны заданий</h1><p class="text-muted mb-0">Какие задания создаёт портал и кто может их получать.</p></div><a class="btn btn-outline-secondary" href="{% url 'planning:task_list' %}">Вернуться к заданиям</a></div>
+{% include 'planning/_task_template_catalog.html' %}
+{% endblock %}

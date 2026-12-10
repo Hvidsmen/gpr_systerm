@@ -17,10 +17,13 @@ from .email_log_views import sent_emails
 from .email_template_views import email_templates
 from .approval_views import settings_view as approval_settings
 from .approval_action import action as approval_email_action
+from .approval_center import center as approval_center, detail as approval_detail
 
 app_name = 'accounts'
 
 urlpatterns = [
+    path('approvals/', approval_center, name='approval_center'),
+    path('approvals/<int:pk>/', approval_detail, name='approval_detail'),
     path('approval/action/<str:token>/',approval_email_action,name='approval_email_action'),
     path('approval-settings/',approval_settings,name='approval_settings'),
     path('approval-settings/mail/',invitation_views.settings_view,name='approval_mail_settings'),

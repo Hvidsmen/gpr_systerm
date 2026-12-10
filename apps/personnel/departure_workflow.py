@@ -14,6 +14,8 @@ from .models import ArrivalPreparation,CampStay,HousingEvent,MovementRecommendat
 ROUTE=[
     ('MANAGER','Руководитель подразделения / проекта'),('SITE_CHIEF','Начальник участка'),
     ('PEREVAKHTA_SPECIALIST','Специалист перевахты'),
+    ('SBO_RMM','СБО и РММ'),('RMM_MECHANIZATION','РММ и механизация'),
+    ('DINING','Столовая'),('AHO','АХО'),
     ('DUDINKA_HEAD','Руководитель ОП Дудинка'),
     ('DUDINKA_SECURITY_DEPUTY','Заместитель руководителя ОП по безопасности'),
     ('CHIEF_MECHANIC','Главный механик'),('PARAMEDIC','Фельдшер'),
@@ -25,7 +27,8 @@ FIRST_GATE=('MANAGER','SITE_CHIEF')
 ROLE_LABELS=dict(ROUTE)
 
 def initial_route():
-    return {code:{'status':'PENDING' if code in FIRST_GATE else 'WAITING','comment':'','actor':'','at':''} for code,_ in ROUTE}
+    return {code:{'status':'PENDING' if code in FIRST_GATE else 'WAITING','comment':'','actor':'','at':'',
+        'assignees':[],'pool':[]} for code,_ in ROUTE}
 
 def normalize_first_gate(route):
     """Keep legacy active routes compatible with the manager OR site-chief gate."""
@@ -59,12 +62,7 @@ def task_route_rows(task):
 
 def movement_scope(row):
     camp=row.to_camp if row.kind in {'ARRIVAL','TRANSFER'} else row.from_camp
-    employee=row.person.employee if row.person_id and row.person.employee_id else None
-    department=(row.department_name or (employee.display_department if employee else '') or '')
-    position=(row.planning_position_name or row.position_name or
-        (employee.display_position if employee else '') or '')
-    return {'construction_object':row.construction_object,'camp':camp,
-        'department':department,'position':position}
+    return {'construction_object':row.construction_object,'camp':camp}
 
 def task_route_roles(task):
     result=set()
@@ -152,17 +150,28 @@ def sync_approval_task(row,user=None):
         for item in pending_rows:roles|=active_route_roles(item)
         target=next(iter(roles)) if len(roles)==1 else 'MOVEMENT_PARALLEL'
         from apps.accounts.approval_assignments import assignees
+        from apps.accounts.models import User
         stage_owners={}
         for item in pending_rows:
+            item_route=route_for(item)
             for stage in active_route_roles(item):
-                for owner in assignees(row.company,'MOVEMENT',stage,stage,**movement_scope(item)):
+                selected=item_route.get(stage,{}).get('assignees')
+                owners=(list(User.objects.filter(company=row.company,is_active=True,archived_at__isnull=True,
+                    pk__in=selected)) if selected is not None and selected else
+                    assignees(row.company,'MOVEMENT',stage,stage,**movement_scope(item)))
+                for owner in owners:
                     stage_owners[(stage,owner.pk)]=owner
         owners={owner.pk:owner for owner in stage_owners.values()}
         owner=next(iter(owners.values())) if target!='MOVEMENT_PARALLEL' and len(owners)==1 else None
         if task.target_role!=target or task.assigned_to_id!=(owner.pk if owner else None):
             task.target_role=target;task.assigned_to=owner;task.save(update_fields=['target_role','assigned_to','updated_at'])
         from apps.accounts.approval_mail import queue_task
-        for (stage,_),stage_owner in stage_owners.items():queue_task(task,'MOVEMENT',stage,stage_owner)
+        for (stage,_),stage_owner in stage_owners.items():
+            queue_task(task,'MOVEMENT',stage,stage_owner)
+            from apps.accounts.approval_routes import current_instance,link_task
+            instance=current_instance(next((item for item in pending_rows
+                if stage in active_route_roles(item) and stage_owner.pk in route_for(item).get(stage,{}).get('assignees',[])),pending_rows[0]),'MOVEMENT')
+            if instance:link_task(instance,stage,stage_owner,task)
     return task
 
 
@@ -189,6 +198,8 @@ def cancel_request(user,row,reason,cancellation_kind='OTHER'):
     row.save(update_fields=['status','cancellation_kind','cancellation_reason','withholding_statement_required',
         'withholding_statement_received_at','withholding_statement_received_by','cancelled_from_status','cancelled_from_travel_status',
         'cancelled_by','cancelled_at','travel_status','updated_at'])
+    from apps.accounts.approval_routes import cancel as cancel_approval_route
+    cancel_approval_route(row, 'MOVEMENT', user, reason)
     restore_recommendation(row)
     comment=f'{kinds[cancellation_kind]}. {reason}'
     if row.withholding_statement_required:comment+=' Необходимо получить заявление на удержание при следующем заезде.'
@@ -227,6 +238,8 @@ def restore_cancelled_request(user,row,comment):
     row.save(update_fields=['status','travel_status','cancellation_kind','cancellation_reason','withholding_statement_required',
         'withholding_statement_received_at','withholding_statement_received_by','cancelled_by','cancelled_at',
         'cancelled_from_status','cancelled_from_travel_status','updated_at'])
+    from apps.accounts.approval_routes import reopen as reopen_approval_route
+    reopen_approval_route(row, 'MOVEMENT', user, comment)
     if row.recommendation_planned_on:
         camp=row.to_camp if row.kind=='ARRIVAL' else row.from_camp
         MovementRecommendationOverride.objects.update_or_create(company=row.company,person=row.person,camp=camp,
@@ -275,12 +288,29 @@ def delete_request(user,row):
         else:task.delete()
 
 
-def create_approval(row):
+@transaction.atomic
+def create_approval(row,selections=None):
     if row.kind not in {'ARRIVAL','DEPARTURE','TRANSFER'} or row.source!='DISPATCHER':return None
     direction={'ARRIVAL':'заезд','DEPARTURE':'выезд','TRANSFER':'перевод'}[row.kind]
     rows=approval_rows(row).select_related('person','from_camp','to_camp').order_by('pk');count=rows.count()
     names='\n'.join(f'• {item.person.display_name}' for item in rows[:30])
     package=f'Пакет {str(row.approval_batch)[:8]} · ' if row.approval_batch else ''
+    from apps.accounts.approval_routes import start
+    instances={}
+    for item in rows:
+        instance=start(item,'MOVEMENT',item.requested_by or row.requested_by,selections,1)
+        instances[item.pk]=instance
+        route=initial_route();route['SITE_CHIEF']['status']='SKIPPED'
+        snapshot={stage.code:stage for stage in instance.stages.prefetch_related('assignees')}
+        snap_rows={stage['code']:stage for stage in instance.snapshot.get('stages',[])}
+        for code,data in route.items():
+            source=snapshot.get(code)
+            if not source:continue
+            data.update(status=source.status,assignees=[a.user_id for a in source.assignees.all() if a.is_active],
+                pool=snap_rows.get(code,{}).get('pool',[]),label=source.name,
+                decision_rule=source.decision_rule,position=source.position)
+        route['_meta']={'instance_id':instance.pk,'version':2}
+        item.approval_route=route;item.save(update_fields=['approval_route','updated_at'])
     task=ensure(row.company,approval_task_key(row),kind='APPROVAL',
         title=package+(f'Согласовать {direction}: {count} сотрудник' if count==1 else f'Согласовать {direction}: {count} сотрудников'),
         description=(f'{names}\nМестонахождение: {(row.to_camp if row.kind in {"ARRIVAL","TRANSFER"} else row.from_camp) or "—"}\n'
@@ -288,9 +318,6 @@ def create_approval(row):
                      f'Вид: {"Заезд" if row.kind=="ARRIVAL" else "Перевод" if row.kind=="TRANSFER" else "Выезд с увольнением" if row.departure_destination=="DISMISSAL" else "Выезд на межвахтовый отдых"}'),
         target_role='MOVEMENT_PARALLEL',created_by=row.requested_by,due_date=timezone.localdate()+timedelta(days=1),
         construction_object=row.construction_object)
-    for item in rows:
-        if not item.approval_route:
-            item.approval_route=initial_route();item.save(update_fields=['approval_route','updated_at'])
     title=package+(f'Согласовать {direction}: {count} сотрудник' if count==1 else f'Согласовать {direction}: {count} сотрудников')
     description=(f'{names}\nМестонахождение: {(row.to_camp if row.kind in {"ARRIVAL","TRANSFER"} else row.from_camp) or "—"}\nПлановая дата: {row.movement_date:%d.%m.%Y}\n\n'
                  'Маршрут: Руководитель подразделения / проекта ИЛИ Начальник участка → Специалист перевахты → '
@@ -313,9 +340,13 @@ def decide(user,row,approved,comment='',sync_task=True,step=None):
     from apps.accounts.approval_assignments import authorized
     if step is not None:
         if step not in pending:raise PermissionDenied('Этот этап уже завершён или ещё не начался.')
-        if actor_role!='ADMIN' and not authorized(user,'MOVEMENT',step,step,**movement_scope(row)):raise PermissionDenied('На этом этапе назначен другой согласующий.')
+        selected=route.get(step,{}).get('assignees')
+        if actor_role!='ADMIN' and not authorized(user,'MOVEMENT',step,step,
+                selected_user_ids=selected if selected else None,**movement_scope(row)):
+            raise PermissionDenied('На этом этапе назначен другой согласующий.')
     elif actor_role!='ADMIN':
-        step=next((code for code,_ in ROUTE if code in pending and authorized(user,'MOVEMENT',code,code,**movement_scope(row))),None)
+        step=next((code for code,_ in ROUTE if code in pending and authorized(user,'MOVEMENT',code,code,
+            selected_user_ids=route.get(code,{}).get('assignees') or None,**movement_scope(row))),None)
         if not step:raise PermissionDenied('Сейчас решение ожидается от другого участника маршрута.')
     if row.status not in {'PENDING_APPROVAL','RETURNED'}:raise ValidationError('Заявка уже обработана или находится на другом этапе.')
     if not approved and not comment.strip():raise ValidationError('При несогласовании укажите причину.')
@@ -323,7 +354,23 @@ def decide(user,row,approved,comment='',sync_task=True,step=None):
     if not step:raise ValidationError('В маршруте нет этапа, ожидающего решения.')
     if step=='PEREVAKHTA_SPECIALIST' and approved and not travel_details_complete(row):
         raise ValidationError('Сначала заполните обязательные первичные данные поездки. Только после этого можно запустить параллельные согласования.')
-    route[step]={'status':'APPROVED' if approved else 'CANCELLED','comment':comment.strip(),'actor':user.full_name,'at':timezone.now().isoformat()}
+    route[step].update(status='APPROVED' if approved else 'CANCELLED',comment=comment.strip(),
+        actor=user.full_name,at=timezone.now().isoformat())
+    instance_id=(route.get('_meta') or {}).get('instance_id')
+    if instance_id:
+        from apps.accounts.models import ApprovalRouteInstance
+        from apps.accounts.approval_routes import decision as unified_decision
+        instance=ApprovalRouteInstance.objects.filter(pk=instance_id,company=row.company).first()
+        if instance and instance.stages.filter(code=step).exists():
+            unified_decision(instance,step,user,approved,comment)
+            instance_stage=instance.stages.get(code=step)
+            if approved and instance_stage.status=='PENDING':
+                route[step]['assignees']=list(instance_stage.assignees.filter(
+                    is_active=True,status='PENDING').values_list('user_id',flat=True))
+                row.approval_route=route;row.save(update_fields=['approval_route','updated_at'])
+                log(row,user,'Решение по этапу сохранено',f'{ROLE_LABELS[step]}: ожидаются остальные согласующие этапа.')
+                if sync_task:sync_approval_task(row,user)
+                return row
     terminal_rejection=not approved
     if approved:
         if step in FIRST_GATE:
@@ -337,7 +384,7 @@ def decide(user,row,approved,comment='',sync_task=True,step=None):
         alternative=next(code for code in FIRST_GATE if code!=step)
         if route[alternative]['status'] in {'PENDING','WAITING'}:
             route[alternative]['status']='PENDING';terminal_rejection=False
-    complete=all(route[code]['status']=='APPROVED' for code in PARALLEL)
+    complete=all(route[code]['status'] in {'APPROVED','SKIPPED'} for code in PARALLEL)
     row.status=('OPEN' if row.kind=='TRANSFER' else 'PEREVAKHTA') if complete else 'CANCELLED' if terminal_rejection else 'PENDING_APPROVAL'
     row.approval_route=route;row.approved_by=user if complete else None;row.approved_at=timezone.now() if complete else None;row.approval_comment=comment.strip()
     fields=['status','approval_route','approved_by','approved_at','approval_comment','updated_at']
@@ -379,7 +426,8 @@ def decide_many(user,task,ids,approved,comment='',all_pending=False,comments=Non
         query=query.filter(pk__in=selected)
     from apps.accounts.approval_assignments import authorized
     rows=[row for row in query.select_related('person__employee__position','construction_object','from_camp','to_camp').order_by('pk')
-        if role_code(user)=='ADMIN' or any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
+        if role_code(user)=='ADMIN' or any(authorized(user,'MOVEMENT',stage,stage,
+            selected_user_ids=route_for(row).get(stage,{}).get('assignees') or None,**movement_scope(row))
             for stage in active_route_roles(row))]
     if not rows:raise ValidationError('Выбранные заявки уже обработаны или недоступны.')
     row_comments={}

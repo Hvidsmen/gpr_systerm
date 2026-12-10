@@ -23,11 +23,12 @@ def movement_task_filter(user,codes):
     if not ApprovalAssignment.objects.filter(company=user.company,process='MOVEMENT',user=user,is_active=True).exists():
         return Q(pk__in=[])
     from apps.accounts.approval_assignments import authorized
-    from apps.personnel.departure_workflow import active_route_roles,movement_scope,task_route_rows
+    from apps.personnel.departure_workflow import active_route_roles,movement_scope,route_for,task_route_rows
     task_ids=[]
     for task in WorkTask.objects.filter(company=user.company,status__in=ACTIVE,
             key__startswith='personnel-movement-').only('pk','key','company_id'):
-        if any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
+        if any(authorized(user,'MOVEMENT',stage,stage,
+                selected_user_ids=route_for(row).get(stage,{}).get('assignees') or None,**movement_scope(row))
                 for row in task_route_rows(task) for stage in active_route_roles(row)):
             task_ids.append(task.pk)
     return Q(pk__in=task_ids)
@@ -135,10 +136,11 @@ def visible(user):
 
 def is_executor(user,task):
     if task.key.startswith(('personnel-movement-batch:','personnel-movement-approval:')):
-        from apps.personnel.departure_workflow import active_route_roles,movement_scope,task_route_rows
+        from apps.personnel.departure_workflow import active_route_roles,movement_scope,route_for,task_route_rows
         if role_code(user)=='ADMIN':return True
         from apps.accounts.approval_assignments import authorized
-        return any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
+        return any(authorized(user,'MOVEMENT',stage,stage,
+            selected_user_ids=route_for(row).get(stage,{}).get('assignees') or None,**movement_scope(row))
             for row in task_route_rows(task) for stage in active_route_roles(row))
     if task.key.startswith('personnel-recruitment-approval:'):
         from apps.personnel.models import RecruitmentRequest
@@ -208,6 +210,9 @@ def sync_version(version):
             if task.status=='OPEN':
                 from apps.accounts.approval_mail import queue_task
                 queue_task(task,'GPR',section,owner)
+                from apps.accounts.approval_routes import current_instance,link_task
+                instance=current_instance(version,'GPR')
+                if instance:link_task(instance,section,owner,task)
         for stale in WorkTask.objects.filter(company=version.company,review=review,kind='APPROVAL',
                 key__startswith=base_key,status__in=ACTIVE).exclude(pk__in=active_ids):
             state(stale,'SUPERSEDED',text='Согласующий этапа больше не назначен.')

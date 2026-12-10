@@ -60,6 +60,14 @@ def handoff(estimate):
 def current(schedule):return schedule.approval_reviews.defer('snapshot').filter(number=schedule.approval_round).first()
 
 
+def route_sections(schedule):
+    from apps.accounts.approval_routes import current_instance
+    instance = current_instance(schedule, 'SMG')
+    if not instance:
+        return set(REQUIRED_SECTIONS)
+    return set(instance.stages.exclude(status='SKIPPED').exclude(code='CEO').values_list('code', flat=True)) & set(REQUIRED_SECTIONS)
+
+
 def sync(schedule):
     from .task_services import ensure,state,ACTIVE
     latest=schedule.estimate_reviews.select_related('created_by','assigned_to','schedule__source').defer('schedule__source__snapshot').order_by('-pk').first()
@@ -70,6 +78,7 @@ def sync(schedule):
         if not review or task.schedule_review_id!=review.pk or schedule.status not in {'SUBMITTED','APPROVED','APPLIED'}:state(task,'SUPERSEDED',text='Раунд согласования СМГ завершен или заменен.')
     if not review:return
     decisions={d.section:d for d in review.decisions.filter(action='APPROVE')}
+    required=route_sections(schedule)
     if schedule.status=='APPLIED':
         for task in WorkTask.objects.filter(schedule_review=review,kind='APPROVAL',status__in=ACTIVE):state(task,'DONE')
         key=f'smg-apply:{schedule.pk}:{review.number}'
@@ -77,11 +86,11 @@ def sync(schedule):
         return
     if schedule.status!='SUBMITTED':return
     checked=estimate_review.check_valid(schedule,latest)
-    if not REQUIRED_SECTIONS<=decisions.keys() or not checked:
-        reason='Требуется завершить проверку цен сметчиком.' if REQUIRED_SECTIONS<=decisions.keys() else 'Требуется согласование всех служб, включая Службу РММ и Службу СБО.'
+    if not required<=decisions.keys() or not checked:
+        reason='Требуется завершить проверку цен сметчиком.' if required<=decisions.keys() else 'Требуется согласование применимых служб маршрута.'
         for old in WorkTask.objects.filter(schedule_review=review,target_role='CEO',kind='APPROVAL',status__in=ACTIVE):state(old,'SUPERSEDED',text=reason)
     roles=list(SECTIONS)
-    if REQUIRED_SECTIONS<=decisions.keys() and checked:roles.append(('CEO','Утверждение СМГ','CEO'))
+    if required<=decisions.keys() and checked:roles.append(('CEO','Утверждение СМГ','CEO'))
     for section,label,role in roles:
         from .approval_route import assignees
         owners=assignees(schedule,section,role)
@@ -100,6 +109,9 @@ def sync(schedule):
             if task.status=='OPEN':
                 from apps.accounts.approval_mail import queue_task
                 queue_task(task,'SMG',section,owner)
+                from apps.accounts.approval_routes import current_instance,link_task
+                instance=current_instance(schedule,'SMG')
+                if instance:link_task(instance,section,owner,task)
         for stale in WorkTask.objects.filter(company=schedule.company,schedule_review=review,kind='APPROVAL',
                 key__startswith=base_key,status__in=ACTIVE).exclude(pk__in=active_ids):
             state(stale,'SUPERSEDED',text='Согласующий этапа больше не назначен.')
@@ -123,6 +135,11 @@ def transition(user,schedule,action,comment=''):
         if not requires_approval(schedule):raise ValidationError('Месячные итоги совпадают с ГПР: сохраните СМГ как оперативный план без нового согласования.')
         schedule.approval_round+=1
         review=DailyScheduleReview.objects.create(company=user.company,schedule=schedule,number=schedule.approval_round,fingerprint=estimate_review.signature(schedule),snapshot=list(schedule.entries.values('id','key','kind','label','metadata','original','rows','revision')),submitted_by=user)
+        from apps.accounts.approval_routes import start as start_unified_route
+        from .preparation import record as preparation_record
+        saved_route=(preparation_record(schedule).approval_route or {})
+        start_unified_route(schedule,'SMG',user,{code:(value if isinstance(value,list) else [value])
+            for code,value in saved_route.items()},schedule.approval_round)
         schedule.status='SUBMITTED'
     else:
         section={**ROLE_SECTIONS,'CEO':'CEO','ESTIMATOR':'ESTIMATE',ESTIMATOR_HEAD:'ESTIMATE'}.get(role)
@@ -142,7 +159,8 @@ def transition(user,schedule,action,comment=''):
         late_estimator_reject=schedule.status=='APPROVED' and action=='reject' and role in ESTIMATOR_ROLES|{'ADMIN'}
         if (schedule.status!='SUBMITTED' and not late_estimator_reject) or not review:raise ValidationError('СМГ не находится на согласовании.')
         approved=set(review.decisions.filter(action='APPROVE').values_list('section',flat=True))
-        if role=='CEO' and not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу РММ и Службу СБО.')
+        required=route_sections(schedule)
+        if role=='CEO' and not required<=approved:raise ValidationError('Дождитесь согласования всех применимых служб маршрута.')
         if action=='reject':
             if schedule.status=='SUBMITTED' and role in DEPARTMENT_ROLES and section in approved:
                 raise ValidationError('Ваш этап уже согласован. Отменить принятое решение и вернуть СМГ на доработку нельзя.')
@@ -154,11 +172,21 @@ def transition(user,schedule,action,comment=''):
             if review.fingerprint!=estimate_review.signature(schedule):raise ValidationError('СМГ изменился после отправки. Верните его на доработку.')
             if section in approved:raise ValidationError('Раздел уже согласован.')
             if action=='approve':
-                if not REQUIRED_SECTIONS<=approved:raise ValidationError('Дождитесь согласования всех служб, включая Службу РММ и Службу СБО.')
+                if not required<=approved:raise ValidationError('Дождитесь согласования всех применимых служб маршрута.')
                 if role!='ADMIN':estimate_review.require_approved(schedule)
                 from .smg_variants import require_available
                 require_available(schedule)
                 schedule.status='APPROVED'
+        from apps.accounts.approval_routes import current_instance,decision as unified_decision
+        instance=current_instance(schedule,'SMG')
+        if instance and instance.status=='ACTIVE' and instance.stages.filter(code=section,status='PENDING').exists():
+            unified_decision(instance,section,user,action!='reject',comment)
+            instance_stage=instance.stages.get(code=section)
+            if action!='reject' and instance_stage.status=='PENDING':
+                if action=='approve':schedule.status='SUBMITTED'
+                schedule.save(update_fields=['status','approval_round','updated_at'])
+                sync(schedule)
+                return schedule
         DailyScheduleDecision.objects.create(company=user.company,review=review,section=section,action='REJECT' if action=='reject' else 'APPROVE',actor=user,actor_name=user.get_full_name() or user.username,actor_role=role,comment=comment)
     schedule.save(update_fields=['status','approval_round','updated_at'])
     if action=='approve':

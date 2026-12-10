@@ -3,7 +3,8 @@ from django.core.exceptions import PermissionDenied, ValidationError
 
 from core.permissions import role_codes
 from apps.accounts.approval_assignments import (
-    PROCESS_STAGES, accepted_roles, assignees as default_assignees, eligible_users,
+    PROCESS_STAGES, accepted_roles, assignments as assignment_pool,
+    assignees as default_assignees, eligible_users,
 )
 from .models import DailySchedule
 from . import preparation
@@ -29,6 +30,14 @@ def _record(owner):
     return record
 
 
+def configured_stages(owner):
+    from apps.accounts.approval_routes import ensure_template, stage_applies
+    route = ensure_template(owner.company, process(owner))
+    definitions = PROCESS_STAGES[process(owner)][1]
+    return [(stage.code, definitions[stage.code]) for stage in route.stages.filter(is_active=True)
+        if stage.code in definitions and stage_applies(stage, owner)]
+
+
 def _saved_ids(owner, stage_code):
     record = preparation.record(owner)
     if not record:
@@ -40,10 +49,50 @@ def _saved_ids(owner, stage_code):
     return [int(pk) for pk in values if str(pk).isdigit()]
 
 
+def pool(owner, stage_code, expected_role):
+    route_process=process(owner)
+    rows=assignment_pool(owner.company,route_process,stage_code,
+        construction_object=owner.construction_object)
+    people=[];seen=set()
+    for row in rows:
+        if row.user_id not in seen and row.user.is_active and not row.user.archived_at:
+            people.append(row.user);seen.add(row.user_id)
+    record=preparation.record(owner)
+    if stage_code=='PROJECT' and record and record.manager_id and record.manager_id not in seen:
+        allowed=accepted_roles(route_process,stage_code,expected_role)
+        if not role_codes(record.manager).isdisjoint(allowed|{'ADMIN'}):people.insert(0,record.manager)
+    if not people:
+        # GPR/SMG historically used all active users of the stage roles as the
+        # selectable pool.  An explicitly configured pool narrows that list;
+        # without one we retain the existing matrix behaviour.
+        people=list(eligible_users(owner.company,
+            accepted_roles(route_process,stage_code,expected_role),include_admin=True))
+    return people
+
+
 def assignees(owner, stage_code, expected_role=None):
     route_process = process(owner)
     label, default_role = PROCESS_STAGES[route_process][1][stage_code]
     expected_role = expected_role or default_role
+    from apps.accounts.approval_routes import current_instance
+    instance = current_instance(owner, route_process)
+    if instance:
+        instance_stage = instance.stages.filter(code=stage_code).first()
+        if instance_stage:
+            if instance_stage.status == 'PENDING':
+                instance_selected = list(instance_stage.assignees.filter(
+                    is_active=True, status='PENDING').values_list('user_id', flat=True))
+            elif instance_stage.status == 'APPROVED':
+                instance_selected = list(instance_stage.assignees.filter(
+                    status='APPROVED').values_list('user_id', flat=True))
+            else:
+                instance_selected = list(instance_stage.assignees.filter(
+                    is_active=True).values_list('user_id', flat=True))
+            from apps.accounts.models import User
+            users = {user.pk: user for user in User.objects.filter(company=owner.company, pk__in=instance_selected,
+                is_active=True, archived_at__isnull=True)}
+            return [users[pk] for pk in instance_selected if pk in users]
+        return []
     selected = _saved_ids(owner, stage_code)
     if selected is None:
         record = preparation.record(owner)
@@ -53,8 +102,7 @@ def assignees(owner, stage_code, expected_role=None):
                 return [record.manager]
         return default_assignees(owner.company, route_process, stage_code, expected_role,
             construction_object=owner.construction_object)
-    allowed = accepted_roles(route_process, stage_code, expected_role)
-    users = {user.pk: user for user in eligible_users(owner.company, allowed, include_admin=True).filter(pk__in=selected)}
+    users = {user.pk:user for user in pool(owner,stage_code,expected_role)}
     result = [users[pk] for pk in selected if pk in users]
     if len(result) != len(set(selected)):
         raise ValidationError(f'В маршруте этапа «{label}» указан недоступный сотрудник.')
@@ -71,19 +119,23 @@ def authorized(user, owner, stage_code, expected_role=None):
 
 
 def preview(owner, user=None):
-    route_process = process(owner)
     editable = bool(user and can_edit(user, owner) and owner.status in {'DRAFT', 'REJECTED'})
+    from apps.accounts.approval_routes import ensure_template
+    templates = {stage.code: stage for stage in ensure_template(owner.company, process(owner)).stages.filter(is_active=True)}
     rows = []
-    for code, (label, role) in PROCESS_STAGES[route_process][1].items():
+    for code, (label, role) in configured_stages(owner):
+        template = templates[code]
         owners = assignees(owner, code, role)
         owner_ids = {person.pk for person in owners}
         choices = [
             {'user': person, 'selected': person.pk in owner_ids}
-            for person in eligible_users(owner.company, accepted_roles(route_process, code, role), include_admin=True)
+            for person in pool(owner,code,role)
         ] if editable else []
         rows.append({
             'code': code, 'label': label, 'role': role, 'owner': owners[0] if owners else None,
             'owners': owners, 'missing': not owners, 'choices': choices, 'editable': editable,
+            'launch_label': template.get_launch_mode_display(),
+            'decision_label': template.get_decision_rule_display(),
         })
     return rows
 
@@ -91,9 +143,8 @@ def preview(owner, user=None):
 def save_from_post(user, owner, data):
     if not can_edit(user, owner):
         raise PermissionDenied('Изменить маршрут согласования может планировщик или администратор.')
-    route_process = process(owner)
     selected_route = {}
-    for code, (label, role) in PROCESS_STAGES[route_process][1].items():
+    for code, (label, role) in configured_stages(owner):
         values = data.getlist('approval_' + code) if hasattr(data, 'getlist') else data.get('approval_' + code, [])
         if not isinstance(values, list):
             values = [values]
@@ -101,8 +152,7 @@ def save_from_post(user, owner, data):
         for value in values:
             if str(value).isdigit() and int(value) not in ids:
                 ids.append(int(value))
-        allowed_ids = set(eligible_users(owner.company,
-            accepted_roles(route_process, code, role), include_admin=True).values_list('pk', flat=True))
+        allowed_ids = {person.pk for person in pool(owner,code,role)}
         if not ids:
             raise ValidationError(f'Выберите согласующего для этапа «{label}».')
         if not set(ids) <= allowed_ids:

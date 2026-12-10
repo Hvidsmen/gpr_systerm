@@ -74,8 +74,10 @@ def can_decide(user, row, stage=None):
     stage = stage or current_stage(row)
     if not stage:
         return False
+    from apps.accounts.approval_routes import selected_ids
+    selected = selected_ids(row, 'RECRUITMENT', stage)
     return authorized(user, 'RECRUITMENT', stage, ROUTE_ROLES[stage],
-        construction_object=row.construction_object)
+        construction_object=row.construction_object, selected_user_ids=selected)
 
 
 def _event(row, actor, description):
@@ -88,8 +90,16 @@ def _sync_task(row):
         return None
     label = ROUTE_LABELS[stage]
     role = ROUTE_ROLES[stage]
-    owners = assignees(row.company, 'RECRUITMENT', stage, role,
-        construction_object=row.construction_object)
+    from apps.accounts.approval_routes import selected_ids
+    selected = selected_ids(row, 'RECRUITMENT', stage)
+    if selected is None:
+        owners = assignees(row.company, 'RECRUITMENT', stage, role,
+            construction_object=row.construction_object)
+    else:
+        from apps.accounts.models import User
+        users = {user.pk: user for user in User.objects.filter(company=row.company, pk__in=selected,
+            is_active=True, archived_at__isnull=True)}
+        owners = [users[pk] for pk in selected if pk in users]
     owner = owners[0] if len(owners) == 1 else None
     task = ensure(row.company, task_key(row, stage), kind='APPROVAL',
         title=f'Согласовать заявку на подбор №{row.pk}',
@@ -108,6 +118,10 @@ def _sync_task(row):
     from apps.accounts.approval_mail import queue_task
     for approver in owners:
         queue_task(task, 'RECRUITMENT', stage, approver)
+        from apps.accounts.approval_routes import current_instance, link_task
+        instance = current_instance(row, 'RECRUITMENT')
+        if instance:
+            link_task(instance, stage, approver, task)
     return task
 
 
@@ -118,7 +132,7 @@ def cancel_tasks(row, actor, reason=''):
 
 
 @transaction.atomic
-def submit(row, actor):
+def submit(row, actor, selections=None):
     row = RecruitmentRequest.objects.select_for_update().get(pk=row.pk, company=actor.company)
     if row.cancelled_at or row.completed_at or row.closed_at:
         raise ValidationError('Закрытую, выполненную или отменённую заявку нельзя отправить на согласование.')
@@ -134,6 +148,8 @@ def submit(row, actor):
     row.approved_at = None
     row.save(update_fields=['approval_round', 'approval_status', 'approval_route',
         'approved_by', 'approved_at', 'updated_at'])
+    from apps.accounts.approval_routes import start
+    start(row, 'RECRUITMENT', actor, selections, row.approval_round)
     _event(row, actor, f'Заявка отправлена на согласование. Раунд {row.approval_round}.')
     _sync_task(row)
     return row
@@ -155,6 +171,15 @@ def decide(user, row, approved, comment='', stage=None):
     comment = ' '.join((comment or '').split())
     if not approved and not comment:
         raise ValidationError('При возврате на доработку укажите причину.')
+    from apps.accounts.approval_routes import current_instance, decision as unified_decision
+    instance = current_instance(row, 'RECRUITMENT')
+    if instance:
+        unified_decision(instance, current, user, approved, comment)
+        instance_stage = instance.stages.get(code=current)
+        if approved and instance_stage.status == 'PENDING':
+            _event(row, user, f'{ROUTE_LABELS[current]}: решение сотрудника сохранено, ожидаются остальные согласующие этапа.')
+            _sync_task(row)
+            return row
     route = route_for(row)
     route[current].update(
         status='APPROVED' if approved else 'RETURNED',

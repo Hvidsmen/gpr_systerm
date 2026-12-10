@@ -101,7 +101,7 @@ def sync_auto_closure(user,row):
 
 
 @transaction.atomic
-def save_request(user, values, pk=None, revision=None):
+def save_request(user, values, pk=None, revision=None, approval_selections=None):
     serialize(user,DISPATCH)
     created=pk is None
     row=current(user,pk,revision) if pk else RecruitmentRequest(company=user.company,created_by=user)
@@ -131,7 +131,7 @@ def save_request(user, values, pk=None, revision=None):
     row.revision+=1;row.save()
     audit(user,row,'Заявка изменена.' if pk else 'Создана заявка на подбор.')
     from .recruitment_request_workflow import submit
-    submit(row,user)
+    submit(row,user,approval_selections)
     row.refresh_from_db()
     return row
 
@@ -169,6 +169,8 @@ def cancel_request(user, pk, revision, reason):
     for prep in ArrivalPreparation.objects.select_for_update().filter(candidate__request=row,status='EXPECTED'):
         prep.status='CANCELLED';prep.revision+=1;prep.save()
     audit(user,row,'Заявка отменена: '+reason.strip())
+    from apps.accounts.approval_routes import cancel as cancel_approval_route
+    cancel_approval_route(row, 'RECRUITMENT', user, reason)
     from .recruitment_request_workflow import cancel_tasks
     cancel_tasks(row,user,reason.strip())
     return row

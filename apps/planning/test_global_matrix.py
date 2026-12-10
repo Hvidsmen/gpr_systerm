@@ -98,6 +98,20 @@ class GlobalMatrixTests(TestCase):
         self.assertEqual(work_page.status_code,200)
         self.assertContains(work_page,'id="work-structure"')
 
+    def test_fixed_cost_shares_clear_warning_from_approved_plan_card(self):
+        self.b.weight=50
+        self.b.save(update_fields=['weight','updated_at'])
+        version=self.approve(self.version)
+        frozen=deepcopy(version.snapshot)
+
+        self.b.weight=60
+        self.b.save(update_fields=['weight','updated_at'])
+        response=self.client.get(self.url)
+
+        self.assertNotContains(response,'сумма долей стоимости работ должна быть 100%')
+        version.refresh_from_db()
+        self.assertEqual(version.snapshot,frozen)
+
     def test_work_money_totals_sum_main_rows_once(self):
         response = self.client.get(self.url)
         section = next(s for s in response.context["objects"][0]["sections"] if s["kind"] == "works")

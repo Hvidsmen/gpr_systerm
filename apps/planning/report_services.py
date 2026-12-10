@@ -278,6 +278,7 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
     else:
         # Only internal detail views supply drafts; ordinary reports still require approval.
         from django.core.exceptions import PermissionDenied
+        from apps.works.live_catalogue import overlay_snapshot
 
         allowed = {obj.pk for obj in objects}
         for object_id, entries in source_overrides.items():
@@ -287,7 +288,24 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                 for source in entries
             ):
                 raise PermissionDenied
-        sources = source_overrides
+        # A document-local matrix must follow the same catalogue rule as the
+        # general plan/fact report: work identity, names, norms and cost shares
+        # are current; only prices retain effective-dated history.  Previously
+        # this path read the frozen snapshot directly, so a corrected 100%
+        # distribution still produced a stale warning in the GPR card.
+        sources = {
+            object_id: [
+                Source(
+                    source.version,
+                    overlay_snapshot(source.snapshot, user.company, start=start, end=end),
+                    source.start,
+                    source.end,
+                    source.member,
+                )
+                for source in entries
+            ]
+            for object_id, entries in source_overrides.items()
+        }
     from .macro_history import history_coverage
     history_owned = history_coverage(objects,sources,all_days)
     history_objects = {link['object_id'] for entries in sources.values() for source in entries for link in source.snapshot.get('macro_history_sources',[])}

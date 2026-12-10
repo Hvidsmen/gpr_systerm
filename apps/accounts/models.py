@@ -152,29 +152,23 @@ class ApprovalAssignment(BaseTimestampedModel):
         on_delete=models.PROTECT, related_name='approval_assignments', verbose_name='Строительный объект')
     camp = models.ForeignKey('personnel.Camp', null=True, blank=True, on_delete=models.PROTECT,
         related_name='approval_assignments', verbose_name='Местонахождение')
-    department_pattern = models.CharField('Подразделение содержит', max_length=500, blank=True,
-        help_text='Несколько вариантов разделяются точкой с запятой.')
-    position_pattern = models.CharField('Должность содержит', max_length=500, blank=True,
-        help_text='Несколько вариантов разделяются точкой с запятой.')
     user = models.ForeignKey(User, on_delete=models.PROTECT, related_name='approval_assignments', verbose_name='Согласующий')
+    is_default = models.BooleanField('По умолчанию', default=False,
+        help_text='Автоматически выбирается при запуске маршрута.')
     is_active = models.BooleanField('Действует', default=True)
     changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 
     class Meta:
-        ordering = ['process', 'stage_code', 'construction_object_id', 'camp_id', 'department_pattern', 'position_pattern']
+        ordering = ['process', 'stage_code', 'construction_object_id', 'camp_id', '-is_default', 'pk']
         constraints = [
-            models.UniqueConstraint(fields=['company','process','stage_code','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=True,camp__isnull=True), name='unique_global_approval_assignee'),
-            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=False,camp__isnull=True), name='unique_object_approval_assignee'),
-            models.UniqueConstraint(fields=['company','process','stage_code','camp','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=True,camp__isnull=False), name='unique_camp_approval_assignee'),
-            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','camp','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=False,camp__isnull=False), name='unique_object_camp_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','user'], condition=models.Q(construction_object__isnull=True,camp__isnull=True), name='unique_global_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','user'], condition=models.Q(construction_object__isnull=False,camp__isnull=True), name='unique_object_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','camp','user'], condition=models.Q(construction_object__isnull=True,camp__isnull=False), name='unique_camp_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','camp','user'], condition=models.Q(construction_object__isnull=False,camp__isnull=False), name='unique_object_camp_approval_assignee'),
         ]
 
     def __str__(self):
         scope=' · '.join(str(value) for value in (self.construction_object,self.camp) if value) or 'все объекты и местонахождения'
-        conditions='; '.join(value for value in (
-            f'подразделение: {self.department_pattern}' if self.department_pattern else '',
-            f'должность: {self.position_pattern}' if self.position_pattern else '') if value)
-        if conditions:scope+=' · '+conditions
         return f'{self.get_process_display()} · {self.stage_code} · {scope}: {self.user}'
 
 
@@ -218,10 +212,130 @@ class ApprovalNotice(models.Model):
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    invalidated_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         ordering = ['-created_at', '-pk']
         constraints = [models.UniqueConstraint(fields=['company', 'process', 'stage_code', 'task_id', 'intended_user'], name='unique_approval_notice')]
+
+
+class ApprovalRouteTemplate(BaseTimestampedModel):
+    """Editable company template. A launched document receives its own snapshot."""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='approval_route_templates')
+    process = models.CharField('Процесс', max_length=20, choices=ApprovalAssignment.PROCESS_CHOICES)
+    name = models.CharField('Название', max_length=200)
+    is_active = models.BooleanField('Действует', default=True)
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['process', 'pk']
+        constraints = [models.UniqueConstraint(fields=['company', 'process'], condition=models.Q(is_active=True),
+            name='unique_active_approval_route_template')]
+
+    def __str__(self):
+        return f'{self.get_process_display()} · {self.name}'
+
+
+class ApprovalStageTemplate(BaseTimestampedModel):
+    LAUNCH_CHOICES = [('SEQUENTIAL', 'Последовательно'), ('PARALLEL', 'Параллельно')]
+    DECISION_CHOICES = [('ANY', 'Достаточно одного решения'), ('ALL', 'Должны согласовать все')]
+    route = models.ForeignKey(ApprovalRouteTemplate, on_delete=models.CASCADE, related_name='stages')
+    code = models.CharField('Код', max_length=50)
+    name = models.CharField('Название', max_length=200)
+    position = models.PositiveIntegerField('Порядок', default=100)
+    launch_mode = models.CharField('Запуск', max_length=12, choices=LAUNCH_CHOICES, default='SEQUENTIAL')
+    parallel_group = models.CharField('Группа параллельного запуска', max_length=50, blank=True)
+    decision_rule = models.CharField('Правило решения', max_length=8, choices=DECISION_CHOICES, default='ANY')
+    is_required = models.BooleanField('Обязательный этап', default=True)
+    is_active = models.BooleanField('Действует', default=True)
+    construction_object = models.ForeignKey('projects.ConstructionObject', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='approval_stage_templates', verbose_name='Строительный объект')
+    camp = models.ForeignKey('personnel.Camp', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='approval_stage_templates', verbose_name='Местонахождение')
+    position_groups = models.ManyToManyField('resources.BrigadeGroup', blank=True,
+        related_name='approval_stage_templates', verbose_name='Группы должностей')
+    include_ungrouped = models.BooleanField('Без группы', default=False)
+
+    class Meta:
+        ordering = ['position', 'pk']
+        constraints = [models.UniqueConstraint(fields=['route', 'code'], name='unique_approval_template_stage_code')]
+
+    def __str__(self):
+        return f'{self.route} · {self.position}. {self.name}'
+
+
+class ApprovalRouteInstance(BaseTimestampedModel):
+    STATUS_CHOICES = [('ACTIVE', 'На согласовании'), ('APPROVED', 'Согласовано'),
+        ('RETURNED', 'Возвращено на доработку'), ('CANCELLED', 'Отменено')]
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='approval_route_instances')
+    process = models.CharField('Процесс', max_length=20, choices=ApprovalAssignment.PROCESS_CHOICES)
+    template = models.ForeignKey(ApprovalRouteTemplate, null=True, on_delete=models.SET_NULL, related_name='instances')
+    document_type = models.CharField('Тип документа', max_length=80)
+    document_id = models.CharField('Идентификатор документа', max_length=80)
+    document_label = models.CharField('Документ', max_length=300)
+    document_url = models.CharField('Ссылка', max_length=500, blank=True)
+    round = models.PositiveIntegerField('Раунд', default=1)
+    status = models.CharField('Статус', max_length=12, choices=STATUS_CHOICES, default='ACTIVE', db_index=True)
+    initiated_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='initiated_approval_routes')
+    snapshot = models.JSONField('Снимок маршрута', default=dict, editable=False)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [models.UniqueConstraint(fields=['company', 'process', 'document_type', 'document_id', 'round'],
+            name='unique_document_approval_round')]
+
+
+class ApprovalRouteInstanceStage(BaseTimestampedModel):
+    STATUS_CHOICES = [('WAITING', 'Ожидает предыдущего этапа'), ('PENDING', 'Ожидает решения'),
+        ('APPROVED', 'Согласовано'), ('RETURNED', 'Возвращено'), ('CANCELLED', 'Отменено'), ('SKIPPED', 'Не требуется')]
+    instance = models.ForeignKey(ApprovalRouteInstance, on_delete=models.CASCADE, related_name='stages')
+    template_stage = models.ForeignKey(ApprovalStageTemplate, null=True, on_delete=models.SET_NULL, related_name='instance_stages')
+    code = models.CharField(max_length=50)
+    name = models.CharField(max_length=200)
+    position = models.PositiveIntegerField(default=100)
+    launch_mode = models.CharField(max_length=12, choices=ApprovalStageTemplate.LAUNCH_CHOICES, default='SEQUENTIAL')
+    parallel_group = models.CharField(max_length=50, blank=True)
+    decision_rule = models.CharField(max_length=8, choices=ApprovalStageTemplate.DECISION_CHOICES, default='ANY')
+    is_required = models.BooleanField(default=True)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='WAITING', db_index=True)
+
+    class Meta:
+        ordering = ['position', 'pk']
+        constraints = [models.UniqueConstraint(fields=['instance', 'code'], name='unique_approval_instance_stage')]
+
+
+class ApprovalRouteAssignee(BaseTimestampedModel):
+    STATUS_CHOICES = [('PENDING', 'Ожидает'), ('APPROVED', 'Согласовано'), ('RETURNED', 'Возвращено'), ('CANCELLED', 'Отменено')]
+    stage = models.ForeignKey(ApprovalRouteInstanceStage, on_delete=models.CASCADE, related_name='assignees')
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name='approval_route_assignments')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='PENDING')
+    is_active = models.BooleanField(default=True)
+    task_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    comment = models.TextField(blank=True, max_length=4000)
+
+    class Meta:
+        ordering = ['pk']
+        constraints = [models.UniqueConstraint(fields=['stage', 'user'], condition=models.Q(is_active=True),
+            name='unique_active_approval_stage_assignee')]
+
+
+class ApprovalRouteEvent(models.Model):
+    EVENT_CHOICES = [('START', 'Запущено'), ('DECISION', 'Решение'), ('RETURN', 'Возврат'),
+        ('REASSIGN', 'Переназначение'), ('CANCEL', 'Отмена'), ('COMPLETE', 'Завершено')]
+    instance = models.ForeignKey(ApprovalRouteInstance, on_delete=models.CASCADE, related_name='events')
+    stage = models.ForeignKey(ApprovalRouteInstanceStage, null=True, blank=True, on_delete=models.CASCADE, related_name='events')
+    event = models.CharField(max_length=12, choices=EVENT_CHOICES)
+    actor = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='+')
+    previous_user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    new_user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    comment = models.TextField(blank=True, max_length=4000)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'pk']
 
 from django.core.exceptions import ValidationError
 from django.db.models.signals import m2m_changed, pre_save

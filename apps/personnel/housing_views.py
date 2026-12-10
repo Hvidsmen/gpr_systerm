@@ -288,6 +288,11 @@ def workspace(request, movements=False, movement_page='new'):
             operation=housing.move if direct else housing.request_moves
             options={'setup_direct':True} if direct else {'approval_batch':uuid4()}
             if not direct:
+                from apps.accounts.approval_routes import ensure_template
+                movement_template=ensure_template(request.user.company,'MOVEMENT',request.user)
+                if any(key.startswith('approval_') for key in request.POST):
+                    options['approval_selections']={stage.code:request.POST.getlist('approval_'+stage.code)
+                        for stage in movement_template.stages.filter(is_active=True)}
                 phone_by_employee={}
                 for employee in selected:
                     field_name=f'phone_{employee.pk}'
@@ -351,8 +356,24 @@ def workspace(request, movements=False, movement_page='new'):
         from .movement_recommendations import build
         recommendations=prepared_recommendations or build(request.user.company,recommendation_day,camps=selected_camps)
         events=HousingEvent.objects.filter(company=request.user.company).filter(Q(from_camp__in=selected_camps)|Q(to_camp__in=selected_camps)).select_related('person','from_camp','to_camp','recorded_by')[:50]
+        from apps.accounts.approval_routes import ensure_template
+        from apps.accounts.approval_assignments import assignments
+        movement_template=ensure_template(request.user.company,'MOVEMENT',request.user)
+        movement_route_fields=[]
+        scope_camp=camp
+        if form.is_bound and form.is_valid():
+            scope_camp=(form.cleaned_data.get('target') if form.cleaned_data.get('kind')=='TRANSFER'
+                else form.cleaned_data.get('camp')) or camp
+        for stage in movement_template.stages.filter(is_active=True).prefetch_related('position_groups'):
+            pool_rows=assignments(request.user.company,'MOVEMENT',stage.code,camp=scope_camp)
+            pool=[assignment.user for assignment in pool_rows]
+            selected_ids=set(request.POST.getlist('approval_'+stage.code)) if request.method=='POST' else {
+                str(assignment.user_id) for assignment in pool_rows
+                if assignment.is_default or len(pool)==1}
+            movement_route_fields.append({'stage':stage,'choices':[{'user':person,'selected':str(person.pk) in selected_ids} for person in pool]})
         return render(request,template,{**extra,'rotation_filter':selector,'day':day,'camp':camp,'camps':camps,'selected_camps':selected_camps,'form':form,'events':events,
             'movement_exclusions':movement_exclusions,
+            'movement_approval_route_fields':movement_route_fields,
             'arrival_recommendations':recommendations['ARRIVAL'],'departure_recommendations':recommendations['DEPARTURE'],
             'arrival_recommendation_count':len(recommendations['ARRIVAL']),'departure_recommendation_count':len(recommendations['DEPARTURE']),
             'arrival_recommendation_form':arrival_recommendation_form,'departure_recommendation_form':departure_recommendation_form,**housing.movement_window_context(request.user,day)})
@@ -1027,12 +1048,14 @@ def movement_review_accept(request,pk):
         status='CANCELLED',withholding_statement_required=True,withholding_statement_received_at__isnull=True).exclude(pk=row.pk).order_by('-cancelled_at','-pk')
     can_receive_withholding=user_role in {'ADMIN','HR_HEAD','PEREVAKHTA_SPECIALIST','PERSONNEL_SPECIALIST'}
     from .departure_workflow import route_summary
+    from apps.accounts.approval_routes import route_block
     return render(request,'personnel/movement_review.html',{'row':row,'form':form,'edit_mode':edit_mode,'perevakhta_data_stage':perevakhta_data_stage,'travel_details_complete':details_complete,'approval_route_steps':route_summary(row),'workflow_today':timezone.localdate(),'can_manage_workflow':can_manage_workflow,'can_cancel_request':can_cancel_request,'can_restore_request':can_restore_request,'can_delete_request':can_delete_request,
         'needs_zup_registration':needs_zup_registration,'can_register_employee':can_register_employee,'registration_form':registration_form,
         'pending_withholding_requests':pending_withholding_requests,'can_receive_withholding':can_receive_withholding,
         'personnel_section':'reviews','project_camps':{key:sorted(value) for key,value in pairs.items()},'dudinka_work_location':dudinka_work_location,
         'movement_cancellation_kinds':MovementReviewRequest.CANCELLATION_KINDS,
-        'back_url':back_url,'back_label':back_label})
+        'back_url':back_url,'back_label':back_label,
+        'unified_approval':route_block(row,'MOVEMENT',request.user)})
 
 
 @login_required

@@ -1,6 +1,5 @@
 """Company approval-stage owners and audited manual replacement."""
 from collections import OrderedDict
-import re
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -12,9 +11,13 @@ from .models import ApprovalAssignment, ApprovalAssignmentChange, User
 
 
 MOVEMENT_STAGES = OrderedDict([
-    ('MANAGER', ('Руководитель подразделения / проекта', 'MANAGER')),
+    ('MANAGER', ('Руководитель проекта или начальник участка', 'MANAGER')),
     ('SITE_CHIEF', ('Начальник участка', 'SITE_CHIEF')),
     ('PEREVAKHTA_SPECIALIST', ('Специалист перевахты', 'PEREVAKHTA_SPECIALIST')),
+    ('SBO_RMM', ('СБО и РММ', 'SBO_RMM')),
+    ('RMM_MECHANIZATION', ('РММ и механизация', 'RMM_MECHANIZATION')),
+    ('DINING', ('Столовая', 'DINING')),
+    ('AHO', ('АХО', 'AHO')),
     ('DUDINKA_HEAD', ('Руководитель ОП Дудинка', 'DUDINKA_HEAD')),
     ('DUDINKA_SECURITY_DEPUTY', ('Заместитель руководителя ОП по безопасности', 'DUDINKA_SECURITY_DEPUTY')),
     ('CHIEF_MECHANIC', ('Главный механик', 'CHIEF_MECHANIC')),
@@ -53,6 +56,8 @@ def stage(process, stage_code):
 def accepted_roles(process, stage_code, expected_role=None):
     """Roles that may perform one route stage; PROJECT deliberately has two."""
     expected_role = expected_role or stage(process, stage_code)[1]
+    if process in {'RECRUITMENT', 'MOVEMENT'} and stage_code == 'MANAGER':
+        return {'MANAGER', 'SITE_CHIEF'}
     if process == 'RECRUITMENT' and stage_code == 'PROJECT':
         return {'MANAGER', 'SITE_CHIEF'}
     if process in {'GPR', 'SMG'} and stage_code in SECTION_ROLES:
@@ -84,21 +89,8 @@ def _object_path(company, construction_object):
     return result
 
 
-def _tokens(value):
-    return [' '.join(item.casefold().replace('ё','е').split()) for item in re.split(r'[;,\n]+',value or '') if item.strip()]
-
-
-def _matches(row,department='',position=''):
-    checks=[]
-    department=' '.join(str(department or '').casefold().replace('ё','е').split())
-    position=' '.join(str(position or '').casefold().replace('ё','е').split())
-    if row.department_pattern:checks.append(any(token in department for token in _tokens(row.department_pattern)))
-    if row.position_pattern:checks.append(any(token in position for token in _tokens(row.position_pattern)))
-    return not checks or any(checks)
-
-
-def _resolved(company, process, stage_code, *, construction_object=None, camp=None, department='', position=''):
-    """Return matching rules and whether this spatial scope is configured."""
+def _resolved(company, process, stage_code, *, construction_object=None, camp=None, **unused):
+    """Return the configured pool from the most specific object/location scope."""
     object_path=_object_path(company,construction_object);camp_id=getattr(camp,'pk',camp)
     rows=list(ApprovalAssignment.objects.select_related('user__role','construction_object','camp').filter(
         company=company,process=process,stage_code=stage_code,is_active=True).order_by('pk'))
@@ -115,33 +107,28 @@ def _resolved(company, process, stage_code, *, construction_object=None, camp=No
         ranked.append((base+object_rank,row))
     if not ranked:return [],False
     best=max(rank for rank,_ in ranked)
-    scoped=[row for rank,row in ranked if rank==best]
-    return [row for row in scoped if _matches(row,department,position)],True
+    return [row for rank,row in ranked if rank==best],True
 
 
-def assignments(company, process, stage_code, *, construction_object=None, camp=None, department='', position=''):
-    """Resolve all approvers from the most specific matching rule scope and personnel condition."""
-    return _resolved(company,process,stage_code,construction_object=construction_object,camp=camp,
-        department=department,position=position)[0]
+def assignments(company, process, stage_code, *, construction_object=None, camp=None, **unused):
+    """Resolve the complete allowed pool from the most specific scope."""
+    return _resolved(company,process,stage_code,construction_object=construction_object,camp=camp)[0]
 
 
-def assignment(company, process, stage_code, *, construction_object=None, camp=None, department='', position=''):
+def assignment(company, process, stage_code, *, construction_object=None, camp=None, **unused):
     """Backwards-compatible first approver for callers that require one user."""
-    rows=assignments(company,process,stage_code,construction_object=construction_object,camp=camp,
-        department=department,position=position)
+    rows=assignments(company,process,stage_code,construction_object=construction_object,camp=camp)
     return rows[0] if rows else None
 
 
-def assignees(company, process, stage_code, expected_role=None, *, construction_object=None, camp=None,
-        department='', position=''):
-    """All explicitly configured approvers; any one of them may decide the stage."""
+def assignees(company, process, stage_code, expected_role=None, *, construction_object=None, camp=None, **unused):
+    """Default assignees selected from the configured pool for a new route."""
     expected_role=expected_role or stage(process,stage_code)[1]
-    rows,configured=_resolved(company,process,stage_code,construction_object=construction_object,camp=camp,
-        department=department,position=position)
+    rows,configured=_resolved(company,process,stage_code,construction_object=construction_object,camp=camp)
     allowed=accepted_roles(process,stage_code,expected_role)
     if rows:
         result=[];seen=set()
-        for row in rows:
+        for row in ([item for item in rows if item.is_default] or rows):
             if (row.user_id in seen or not row.user.is_active or row.user.company_id!=company.pk or row.user.archived_at is not None
                     or process!='MOVEMENT' and role_codes(row.user).isdisjoint(allowed|{'ADMIN'})):continue
             seen.add(row.user_id);result.append(row.user)
@@ -151,34 +138,31 @@ def assignees(company, process, stage_code, expected_role=None, *, construction_
     return people[:1] if len(people)==1 else []
 
 
-def assignee(company, process, stage_code, expected_role=None, *, construction_object=None, camp=None,
-        department='', position=''):
+def assignee(company, process, stage_code, expected_role=None, *, construction_object=None, camp=None, **unused):
     """Backwards-compatible first owner for callers that require one user."""
     people=assignees(company,process,stage_code,expected_role,
-        construction_object=construction_object,camp=camp,department=department,position=position)
+        construction_object=construction_object,camp=camp)
     return people[0] if people else None
 
 
 def authorized(user, process, stage_code, expected_role=None, *, construction_object=None, camp=None,
-        department='', position=''):
+        selected_user_ids=None, **unused):
     codes=role_codes(user)
     if 'ADMIN' in codes:return True
+    if selected_user_ids is not None:
+        return user.pk in {int(value) for value in selected_user_ids if str(value).isdigit()}
     expected_role=expected_role or stage(process,stage_code)[1]
-    rows,configured=_resolved(user.company,process,stage_code,construction_object=construction_object,camp=camp,
-        department=department,position=position)
+    rows,configured=_resolved(user.company,process,stage_code,construction_object=construction_object,camp=camp)
     allowed = accepted_roles(process, stage_code, expected_role)
     if rows:
-        selected=any(row.user_id==user.pk and row.user.is_active for row in rows)
+        selected=any(row.user_id==user.pk and row.user.is_active for row in ([item for item in rows if item.is_default] or rows))
         return selected if process=='MOVEMENT' else selected and not codes.isdisjoint(allowed)
     if configured:return False
     return not codes.isdisjoint(allowed)
 
 
-def _validate_assignment(*,company,process,stage_code,user,construction_object=None,camp=None,
-        department_pattern='',position_pattern=''):
+def _validate_assignment(*,company,process,stage_code,user,construction_object=None,camp=None):
     label,expected_role=stage(process,stage_code)
-    if camp and process!='MOVEMENT':
-        raise ValidationError('Условие по местонахождению применяется только к заявкам на заезд и выезд.')
     if user.company_id!=company.pk or not user.is_active or user.archived_at is not None:
         raise ValidationError('Выберите активного пользователя своей компании.')
     allowed=accepted_roles(process,stage_code,expected_role)
@@ -186,17 +170,13 @@ def _validate_assignment(*,company,process,stage_code,user,construction_object=N
         raise ValidationError(f'Для этапа «{label}» нужен пользователь с допустимой ролью или администратор.')
     if construction_object and construction_object.company_id!=company.pk:raise ValidationError('Строительный объект другой компании.')
     if camp and camp.company_id!=company.pk:raise ValidationError('Местонахождение другой компании.')
-    if (department_pattern or position_pattern) and process!='MOVEMENT':
-        raise ValidationError('Условия по подразделению и должности применяются только к заявкам на заезд и выезд.')
 
 
-def _add_one(*,company,process,stage_code,user,actor,construction_object=None,camp=None,
-        department_pattern='',position_pattern=''):
+def _add_one(*,company,process,stage_code,user,actor,construction_object=None,camp=None):
     _validate_assignment(company=company,process=process,stage_code=stage_code,user=user,
-        construction_object=construction_object,camp=camp,department_pattern=department_pattern,position_pattern=position_pattern)
+        construction_object=construction_object,camp=camp)
     scope=ApprovalAssignment.objects.select_for_update().filter(company=company,process=process,
-        stage_code=stage_code,construction_object=construction_object,camp=camp,
-        department_pattern=department_pattern,position_pattern=position_pattern)
+        stage_code=stage_code,construction_object=construction_object,camp=camp)
     current=scope.filter(user=user).first()
     if current and current.is_active:raise ValidationError('Этот согласующий уже назначен для выбранного условия.')
     if current is None:current=scope.filter(is_active=False).first()
@@ -205,32 +185,29 @@ def _add_one(*,company,process,stage_code,user,actor,construction_object=None,ca
         current.save(update_fields=['user','is_active','changed_by','updated_at'])
     else:
         current=ApprovalAssignment.objects.create(company=company,process=process,stage_code=stage_code,
-            construction_object=construction_object,camp=camp,department_pattern=department_pattern,
-            position_pattern=position_pattern,user=user,changed_by=actor)
+            construction_object=construction_object,camp=camp,user=user,changed_by=actor)
     ApprovalAssignmentChange.objects.create(assignment=current,new_user=user,changed_by=actor)
     return current
 
 
 @transaction.atomic
-def add(*,company,process,stage_code,user,actor,construction_object=None,camp=None,
-        department_pattern='',position_pattern=''):
+def add(*,company,process,stage_code,user,actor,construction_object=None,camp=None):
     """Add one of several approvers and keep the GPR/SMG matrices identical."""
     processes=PLAN_PROCESSES if process in PLAN_PROCESSES else (process,)
     result=None
     for item in processes:
         saved=_add_one(company=company,process=item,stage_code=stage_code,user=user,actor=actor,
-            construction_object=construction_object,camp=camp,department_pattern=department_pattern,
-            position_pattern=position_pattern)
+            construction_object=construction_object,camp=camp)
         if item==process:result=saved
     return result or saved
 
 
 def _replace_one(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None,
-        previous_user=None,department_pattern='',position_pattern=''):
+        previous_user=None):
     _validate_assignment(company=company,process=process,stage_code=stage_code,user=user,
-        construction_object=construction_object,camp=camp,department_pattern=department_pattern,position_pattern=position_pattern)
+        construction_object=construction_object,camp=camp)
     query=ApprovalAssignment.objects.select_for_update().filter(company=company,process=process,stage_code=stage_code,
-        construction_object=construction_object,camp=camp,department_pattern=department_pattern,position_pattern=position_pattern)
+        construction_object=construction_object,camp=camp)
     current=query.filter(user=previous_user).first() if previous_user else query.first()
     previous=current.user if current and current.is_active else None
     if previous and previous.pk==user.pk:return current
@@ -243,36 +220,31 @@ def _replace_one(*, company, process, stage_code, user, actor, reason='', constr
         current.save(update_fields=['user','is_active','changed_by','updated_at'])
     else:
         current=ApprovalAssignment.objects.create(company=company,process=process,stage_code=stage_code,
-            construction_object=construction_object,camp=camp,department_pattern=department_pattern,
-            position_pattern=position_pattern,user=user,changed_by=actor)
+            construction_object=construction_object,camp=camp,user=user,changed_by=actor)
     ApprovalAssignmentChange.objects.create(assignment=current,previous_user=previous,new_user=user,changed_by=actor,reason=reason)
     return current
 
 
 @transaction.atomic
-def replace(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None,
-        department_pattern='',position_pattern=''):
+def replace(*, company, process, stage_code, user, actor, reason='', construction_object=None, camp=None):
     """Keep the GPR and SMG approver matrices identical at every write entry point."""
     processes=PLAN_PROCESSES if process in PLAN_PROCESSES else (process,)
     result=None
     for item in processes:
         saved=_replace_one(company=company,process=item,stage_code=stage_code,user=user,actor=actor,
-            reason=reason,construction_object=construction_object,camp=camp,
-            department_pattern=department_pattern,position_pattern=position_pattern)
+            reason=reason,construction_object=construction_object,camp=camp)
         if item==process:result=saved
     return result or saved
 
 
 @transaction.atomic
-def replace_user(*,company,process,stage_code,previous_user,user,actor,reason='',construction_object=None,camp=None,
-        department_pattern='',position_pattern=''):
+def replace_user(*,company,process,stage_code,previous_user,user,actor,reason='',construction_object=None,camp=None):
     """Replace one selected approver without changing the other approvers in the same scope."""
     processes=PLAN_PROCESSES if process in PLAN_PROCESSES else (process,)
     result=None
     for item in processes:
         saved=_replace_one(company=company,process=item,stage_code=stage_code,user=user,actor=actor,
-            reason=reason,construction_object=construction_object,camp=camp,previous_user=previous_user,
-            department_pattern=department_pattern,position_pattern=position_pattern)
+            reason=reason,construction_object=construction_object,camp=camp,previous_user=previous_user)
         if item==process:result=saved
     return result or saved
 
@@ -303,7 +275,6 @@ def disable(*, company, assignment_id, actor, reason):
     processes=PLAN_PROCESSES if current.process in PLAN_PROCESSES else (current.process,)
     rows=ApprovalAssignment.objects.select_for_update().filter(company=company,process__in=processes,
         stage_code=current.stage_code,construction_object=current.construction_object,camp=current.camp,
-        department_pattern=current.department_pattern,position_pattern=current.position_pattern,
         user=current.user,is_active=True)
     for row in rows:
         previous=row.user;row.is_active=False;row.changed_by=actor

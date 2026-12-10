@@ -1,0 +1,436 @@
+"""Unified approval templates, immutable document routes and reassignment audit."""
+from collections import OrderedDict
+
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
+from django.db import transaction
+from django.urls import reverse
+from django.utils import timezone
+
+from core.permissions import role_codes
+from .approval_assignments import assignments
+from .models import (
+    ApprovalAssignment, ApprovalNotice, ApprovalRouteAssignee, ApprovalRouteEvent,
+    ApprovalRouteInstance, ApprovalRouteInstanceStage, ApprovalRouteTemplate,
+    ApprovalStageTemplate,
+)
+
+
+DEFAULT_STAGES = {
+    'GPR': [
+        ('PROJECT', 'Руководитель проекта / начальник участка', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('PRODUCTION', 'Работы', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('HR', 'Должности', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('TECH', 'Техника и ГСМ', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('RMM', 'Служба РММ', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('SECURITY', 'Служба безопасности', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('SBO', 'Служба СБО', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('CEO', 'Финальное утверждение', 20, 'SEQUENTIAL', '', 'ANY', True),
+    ],
+    'SMG': [
+        ('PROJECT', 'Руководитель проекта / начальник участка', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('PRODUCTION', 'Работы', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('HR', 'Должности', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('TECH', 'Техника и ГСМ', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('RMM', 'Служба РММ', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('SECURITY', 'Служба безопасности', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('SBO', 'Служба СБО', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
+        ('CEO', 'Финальное утверждение', 20, 'SEQUENTIAL', '', 'ANY', True),
+    ],
+    'RECRUITMENT': [
+        ('PROJECT', 'Руководитель проекта или начальник участка', 10, 'SEQUENTIAL', '', 'ANY', True),
+        ('LABOR', 'Главный эксперт по экономике труда и заработной плате', 20, 'SEQUENTIAL', '', 'ANY', True),
+    ],
+    'MOVEMENT': [
+        ('MANAGER', 'Руководитель проекта или начальник участка', 10, 'SEQUENTIAL', '', 'ANY', True),
+        ('PEREVAKHTA_SPECIALIST', 'Специалист перевахты', 20, 'SEQUENTIAL', '', 'ANY', True),
+        ('SBO_RMM', 'СБО и РММ', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', False),
+        ('RMM_MECHANIZATION', 'РММ и механизация', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('DINING', 'Столовая', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('AHO', 'АХО', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('DUDINKA_HEAD', 'Руководитель ОП Дудинка', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('DUDINKA_SECURITY_DEPUTY', 'Безопасность ОП Дудинка', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('CHIEF_MECHANIC', 'Главный механик', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('PARAMEDIC', 'Фельдшер', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('PERSONNEL_SPECIALIST', 'Специалист по персоналу', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('LABOR_ECONOMIST', 'Эксперт по экономике труда и заработной плате', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+    ],
+}
+
+
+def ensure_template(company, process, actor=None):
+    labels = dict(ApprovalAssignment.PROCESS_CHOICES)
+    route = ApprovalRouteTemplate.objects.filter(company=company, process=process, is_active=True).first()
+    if route:
+        return route
+    route = ApprovalRouteTemplate.objects.create(company=company, process=process,
+        name=labels[process], changed_by=actor)
+    for code, name, position, launch, parallel, decision, required in DEFAULT_STAGES[process]:
+        stage = ApprovalStageTemplate.objects.create(route=route, code=code, name=name, position=position,
+            launch_mode=launch, parallel_group=parallel, decision_rule=decision, is_required=required)
+        if process == 'MOVEMENT' and code in {'RMM_MECHANIZATION', 'DINING', 'AHO'}:
+            from apps.resources.models import BrigadeGroup
+            group_name = 'Водительский состав' if code == 'RMM_MECHANIZATION' else 'СБО'
+            group = BrigadeGroup.objects.filter(company=company, name=group_name).first()
+            if group:
+                stage.position_groups.add(group)
+            stage.include_ungrouped = True
+            stage.save(update_fields=['include_ungrouped', 'updated_at'])
+    return route
+
+
+def document_scope(document):
+    construction_object = getattr(document, 'construction_object', None)
+    camp = getattr(document, 'camp', None)
+    if document.__class__.__name__ == 'MovementReviewRequest':
+        camp = document.to_camp if document.kind in {'ARRIVAL', 'TRANSFER'} else document.from_camp
+    return construction_object, camp
+
+
+def document_position_group_id(document):
+    position = getattr(document, 'position_ref', None)
+    if document.__class__.__name__ == 'MovementReviewRequest':
+        employee = document.person.employee if document.person_id and document.person.employee_id else None
+        position = employee.position if employee and employee.position_id else None
+    if not position:
+        return None
+    try:
+        return position.planning_mapping.brigade.group_id
+    except (AttributeError, ObjectDoesNotExist):
+        return None
+
+
+def _object_matches(stage, document_object):
+    if not stage.construction_object_id:
+        return True
+    current = document_object
+    while current:
+        if current.pk == stage.construction_object_id:
+            return True
+        current = current.parent if getattr(current, 'parent_id', None) else None
+    return False
+
+
+def stage_applies(stage, document):
+    construction_object, camp = document_scope(document)
+    if not _object_matches(stage, construction_object):
+        return False
+    if stage.camp_id and stage.camp_id != getattr(camp, 'pk', camp):
+        return False
+    group_ids = set(stage.position_groups.values_list('pk', flat=True))
+    if not group_ids and not stage.include_ungrouped:
+        return True
+    group_id = document_position_group_id(document)
+    return stage.include_ungrouped if group_id is None else group_id in group_ids
+
+
+def stage_pool(stage, document):
+    if stage.route.process in {'GPR', 'SMG'}:
+        try:
+            from apps.accounts.approval_assignments import stage as stage_definition
+            from apps.planning.approval_route import pool as planning_pool
+            expected = stage_definition(stage.route.process, stage.code)[1]
+            return planning_pool(document, stage.code, expected), []
+        except (ValidationError, AttributeError):
+            pass
+    construction_object, camp = document_scope(document)
+    rows = assignments(document.company, stage.route.process, stage.code,
+        construction_object=construction_object, camp=camp)
+    people = OrderedDict()
+    for row in rows:
+        if row.user.is_active and not row.user.archived_at and row.user.company_id == document.company_id:
+            people[row.user_id] = row.user
+    return list(people.values()), rows
+
+
+def stage_defaults(stage, document):
+    pool, rows = stage_pool(stage, document)
+    defaults = {row.user_id for row in rows if row.is_default}
+    selected = [user for user in pool if user.pk in defaults]
+    return selected or (pool if len(pool) == 1 else [])
+
+
+def route_preview(document, process, selections=None):
+    route = ensure_template(document.company, process)
+    selections = selections or {}
+    result = []
+    for stage in route.stages.filter(is_active=True).prefetch_related('position_groups'):
+        applies = stage_applies(stage, document)
+        pool, _ = stage_pool(stage, document) if applies else ([], [])
+        requested = selections.get(stage.code)
+        if requested is None:
+            selected = stage_defaults(stage, document) if applies else []
+        else:
+            ids = [int(value) for value in requested if str(value).isdigit()]
+            allowed = {user.pk: user for user in pool}
+            if not set(ids) <= allowed.keys():
+                raise ValidationError(f'Для этапа «{stage.name}» выбран сотрудник вне допустимого пула.')
+            selected = [allowed[pk] for pk in ids]
+        missing = applies and stage.is_required and not selected
+        result.append({'stage': stage, 'code': stage.code, 'label': stage.name, 'applies': applies,
+            'pool': pool, 'selected': selected, 'missing': missing,
+            'status': 'SKIPPED' if not applies or not selected and not stage.is_required else 'WAITING'})
+    return result
+
+
+def require_route(document, process, selections=None):
+    rows = route_preview(document, process, selections)
+    missing = [row['label'] for row in rows if row['missing']]
+    if missing:
+        raise ValidationError('Перед запуском выберите согласующих: ' + ', '.join(missing) + '.')
+    return rows
+
+
+def document_identity(document, process):
+    if process == 'GPR':
+        return 'planning.GlobalPlanVersion', str(document.pk), document.title or f'ГПР v{document.version_number}', reverse('planning:global_detail', args=[document.pk])
+    if process == 'SMG':
+        return 'planning.DailySchedule', str(document.pk), document.name or f'СМГ №{document.pk}', reverse('planning:daily_schedule_detail', args=[document.pk])
+    if process == 'RECRUITMENT':
+        return 'personnel.RecruitmentRequest', str(document.pk), f'Заявка на подбор №{document.pk} · {document.position}', reverse('personnel:recruitment_detail', args=[document.pk])
+    return 'personnel.MovementReviewRequest', str(document.pk), f'{document.get_kind_display()} · {document.person.display_name}', reverse('personnel:movement_review_accept', args=[document.pk])
+
+
+def _activate_first(instance):
+    waiting = instance.stages.filter(status='WAITING').order_by('position', 'pk')
+    first = waiting.first()
+    if not first:
+        return
+    if first.launch_mode == 'PARALLEL':
+        group = waiting.filter(launch_mode='PARALLEL')
+        group = (group.filter(parallel_group=first.parallel_group) if first.parallel_group
+            else group.filter(position=first.position, parallel_group=''))
+        group.update(status='PENDING')
+    else:
+        waiting.filter(pk=first.pk).update(status='PENDING')
+
+
+@transaction.atomic
+def start(document, process, initiator, selections=None, round_number=1):
+    rows = require_route(document, process, selections)
+    template = ensure_template(document.company, process, initiator)
+    document_type, document_id, label, url = document_identity(document, process)
+    previous = list(ApprovalRouteInstance.objects.select_for_update().filter(company=document.company, process=process,
+        document_type=document_type, document_id=document_id, status='ACTIVE'))
+    for old in previous:
+        old.status = 'CANCELLED'; old.completed_at = timezone.now()
+        old.save(update_fields=['status', 'completed_at', 'updated_at'])
+        ApprovalRouteEvent.objects.create(instance=old, event='CANCEL', actor=initiator,
+            comment='Запущен новый раунд согласования.')
+    instance = ApprovalRouteInstance.objects.create(company=document.company, process=process, template=template,
+        document_type=document_type, document_id=document_id, document_label=label, document_url=url,
+        round=round_number, initiated_by=initiator)
+    snapshot = {'template_id': template.pk, 'process': process, 'stages': []}
+    for row in rows:
+        source = row['stage']
+        stage = ApprovalRouteInstanceStage.objects.create(instance=instance, template_stage=source,
+            code=source.code, name=source.name, position=source.position, launch_mode=source.launch_mode,
+            parallel_group=source.parallel_group, decision_rule=source.decision_rule,
+            is_required=source.is_required, status=row['status'])
+        for user in row['selected']:
+            ApprovalRouteAssignee.objects.create(stage=stage, user=user)
+        snapshot['stages'].append({'code': source.code, 'name': source.name, 'position': source.position,
+            'launch_mode': source.launch_mode, 'parallel_group': source.parallel_group,
+            'decision_rule': source.decision_rule, 'required': source.is_required,
+            'pool': [user.pk for user in row['pool']], 'assignees': [user.pk for user in row['selected']],
+            'applies': row['applies']})
+    instance.snapshot = snapshot
+    instance.save(update_fields=['snapshot', 'updated_at'])
+    _activate_first(instance)
+    ApprovalRouteEvent.objects.create(instance=instance, event='START', actor=initiator,
+        comment='Маршрут зафиксирован для документа.')
+    return instance
+
+
+def current_instance(document, process):
+    document_type, document_id, _, _ = document_identity(document, process)
+    return ApprovalRouteInstance.objects.filter(company=document.company, process=process,
+        document_type=document_type, document_id=document_id).prefetch_related(
+        'stages__assignees__user', 'events__actor', 'events__previous_user', 'events__new_user').first()
+
+
+def selected_ids(document, process, stage_code):
+    instance = current_instance(document, process)
+    if not instance:
+        return None
+    stage = next((item for item in instance.stages.all() if item.code == stage_code), None)
+    if not stage:
+        return []
+    return [row.user_id for row in stage.assignees.all() if row.is_active and row.status == 'PENDING']
+
+
+@transaction.atomic
+def decision(instance, stage_code, user, approved, comment=''):
+    instance = ApprovalRouteInstance.objects.select_for_update().get(pk=instance.pk, company=user.company)
+    stage = ApprovalRouteInstanceStage.objects.select_for_update().get(instance=instance, code=stage_code)
+    if instance.status != 'ACTIVE' or stage.status != 'PENDING':
+        raise ValidationError('Этот этап уже завершён или ещё не начался.')
+    assignee = stage.assignees.select_for_update().filter(user=user, is_active=True, status='PENDING').first()
+    if not assignee and 'ADMIN' not in role_codes(user):
+        raise PermissionDenied('Вы не назначены согласующим этого этапа.')
+    comment = ' '.join((comment or '').split())
+    if not approved and not comment:
+        raise ValidationError('При возврате на доработку укажите причину.')
+    if assignee:
+        assignee.status = 'APPROVED' if approved else 'RETURNED'
+        assignee.comment = comment
+        assignee.decided_at = timezone.now()
+        assignee.save(update_fields=['status', 'comment', 'decided_at', 'updated_at'])
+        if assignee.task_id and instance.process in {'GPR', 'SMG'}:
+            from apps.planning.models import WorkTask
+            from apps.planning.task_services import state
+            task = WorkTask.objects.filter(pk=assignee.task_id, company=instance.company, status='OPEN').first()
+            if task:
+                state(task, 'DONE' if approved else 'SUPERSEDED', user, comment or 'Решение сохранено.')
+    if not approved:
+        stage.status = 'RETURNED'; instance.status = 'RETURNED'; instance.completed_at = timezone.now()
+        stage.save(update_fields=['status', 'updated_at'])
+        instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+        ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='RETURN', actor=user, comment=comment)
+        return instance
+    remaining = stage.assignees.filter(is_active=True, status='PENDING').exists()
+    if stage.decision_rule == 'ANY' or not remaining:
+        stage.status = 'APPROVED'
+        stage.save(update_fields=['status', 'updated_at'])
+        if stage.decision_rule == 'ANY':
+            stage.assignees.filter(is_active=True, status='PENDING').update(status='CANCELLED', is_active=False)
+    ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='DECISION', actor=user, comment=comment,
+        details={'approved': True})
+    if not instance.stages.filter(status__in=['WAITING', 'PENDING']).exists():
+        instance.status = 'APPROVED'; instance.completed_at = timezone.now()
+        instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+        ApprovalRouteEvent.objects.create(instance=instance, event='COMPLETE', actor=user)
+    elif not instance.stages.filter(status='PENDING').exists():
+        _activate_first(instance)
+    return instance
+
+
+def link_task(instance, stage_code, user, task):
+    ApprovalRouteAssignee.objects.filter(stage__instance=instance, stage__code=stage_code,
+        user=user, is_active=True).update(task_id=task.pk)
+
+
+@transaction.atomic
+def cancel(document, process, actor, comment=''):
+    instance = current_instance(document, process)
+    if not instance or instance.status != 'ACTIVE':
+        return instance
+    instance = ApprovalRouteInstance.objects.select_for_update().get(pk=instance.pk)
+    previous_stages = dict(instance.stages.values_list('code', 'status'))
+    instance.status = 'CANCELLED'; instance.completed_at = timezone.now()
+    instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+    instance.stages.filter(status__in=['WAITING', 'PENDING']).update(status='CANCELLED')
+    ApprovalRouteEvent.objects.create(instance=instance, event='CANCEL', actor=actor,
+        comment=' '.join((comment or '').split()), details={'previous_stages': previous_stages})
+    return instance
+
+
+@transaction.atomic
+def reopen(document, process, actor, comment=''):
+    instance = current_instance(document, process)
+    if not instance or instance.status != 'CANCELLED':
+        return instance
+    event = instance.events.filter(event='CANCEL').order_by('-pk').first()
+    statuses = (event.details or {}).get('previous_stages', {}) if event else {}
+    instance.status = 'ACTIVE'; instance.completed_at = None
+    instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+    for stage in instance.stages.all():
+        if stage.code in statuses:
+            stage.status = statuses[stage.code]
+            stage.save(update_fields=['status', 'updated_at'])
+    ApprovalRouteEvent.objects.create(instance=instance, event='START', actor=actor,
+        comment=' '.join((comment or '').split()) or 'Согласование восстановлено после отмены.')
+    return instance
+
+
+@transaction.atomic
+def reassign(instance, stage_code, old_user, new_user, actor, reason):
+    instance = ApprovalRouteInstance.objects.select_for_update().get(pk=instance.pk, company=actor.company)
+    if actor.pk != instance.initiated_by_id and 'ADMIN' not in role_codes(actor):
+        raise PermissionDenied('Изменить маршрут может инициатор согласования или администратор.')
+    stage = ApprovalRouteInstanceStage.objects.select_for_update().select_related('template_stage').get(
+        instance=instance, code=stage_code)
+    if instance.status != 'ACTIVE' or stage.status not in {'WAITING', 'PENDING'}:
+        raise ValidationError('Согласующего можно заменить только в незавершённом этапе.')
+    reason = ' '.join((reason or '').split())
+    if not reason:
+        raise ValidationError('Укажите причину переназначения.')
+    current = stage.assignees.select_for_update().filter(user=old_user, is_active=True, status='PENDING').first()
+    if not current:
+        raise ValidationError('Прежний согласующий уже не ожидает решения.')
+    pool_ids = set(next((row['pool'] for row in instance.snapshot.get('stages', []) if row['code'] == stage_code), []))
+    if new_user.pk not in pool_ids or new_user.company_id != instance.company_id or not new_user.is_active or new_user.archived_at:
+        raise ValidationError('Нового согласующего можно выбрать только из зафиксированного пула этапа.')
+    if stage.assignees.filter(user=new_user, is_active=True).exists():
+        raise ValidationError('Этот сотрудник уже назначен на этап.')
+    current.status = 'CANCELLED'; current.is_active = False
+    current.save(update_fields=['status', 'is_active', 'updated_at'])
+    if current.task_id:
+        from apps.planning.models import WorkTask
+        from apps.planning.task_services import state
+        old_task = WorkTask.objects.filter(pk=current.task_id, company=instance.company, status='OPEN').first()
+        if old_task and instance.process in {'GPR', 'SMG'}:
+            state(old_task, 'SUPERSEDED', actor, reason)
+        ApprovalNotice.objects.filter(task_id=current.task_id, intended_user=old_user,
+            invalidated_at__isnull=True).update(invalidated_at=timezone.now())
+    replacement = ApprovalRouteAssignee.objects.create(stage=stage, user=new_user)
+    ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='REASSIGN', actor=actor,
+        previous_user=old_user, new_user=new_user, comment=reason)
+    _sync_reassignment(instance, stage, replacement)
+    replacement.refresh_from_db(fields=['task_id'])
+    return replacement
+
+
+def _sync_reassignment(instance, stage, replacement):
+    """Apply a document-local replacement to the legacy workflow and its tasks."""
+    if instance.process == 'MOVEMENT':
+        from apps.personnel.models import MovementReviewRequest
+        from apps.personnel.departure_workflow import route_for, sync_approval_task
+        row = MovementReviewRequest.objects.filter(company=instance.company, pk=instance.document_id).first()
+        if not row:
+            return
+        route = route_for(row)
+        route.setdefault(stage.code, {})['assignees'] = list(stage.assignees.filter(
+            is_active=True, status='PENDING').values_list('user_id', flat=True))
+        row.approval_route = route
+        row.save(update_fields=['approval_route', 'updated_at'])
+        task = sync_approval_task(row)
+        if task:
+            link_task(instance, stage.code, replacement.user, task)
+        return
+    if instance.process == 'RECRUITMENT':
+        from apps.personnel.models import RecruitmentRequest
+        from apps.personnel.recruitment_request_workflow import _sync_task
+        row = RecruitmentRequest.objects.filter(company=instance.company, pk=instance.document_id).first()
+        if row:
+            task = _sync_task(row)
+            if task:
+                link_task(instance, stage.code, replacement.user, task)
+        return
+    if instance.process == 'GPR':
+        from apps.planning.models import GlobalPlanVersion
+        from apps.planning.task_services import sync_version
+        document = GlobalPlanVersion.objects.filter(company=instance.company, pk=instance.document_id).first()
+        if document:
+            sync_version(document)
+        return
+    if instance.process == 'SMG':
+        from apps.planning.models import DailySchedule
+        from apps.planning.daily_schedule_approval import sync
+        document = DailySchedule.objects.filter(company=instance.company, pk=instance.document_id).first()
+        if document:
+            sync(document)
+
+
+def can_change_route(user, instance):
+    return bool(user.is_authenticated and user.company_id == instance.company_id and
+        (user.pk == instance.initiated_by_id or 'ADMIN' in role_codes(user)) and instance.status == 'ACTIVE')
+
+
+def route_block(document, process, user=None):
+    instance = current_instance(document, process)
+    if not instance:
+        return None
+    stages = list(instance.stages.all())
+    return {'instance': instance, 'stages': stages,
+        'current': next((stage for stage in stages if stage.status == 'PENDING'), None),
+        'can_change': bool(user and can_change_route(user, instance))}

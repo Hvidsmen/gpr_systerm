@@ -589,6 +589,11 @@ class CollaborativeFormationTests(TestCase):
             username='alternate-plan-project', company=self.company,
             role=Role.objects.get(code='SITE_CHIEF'),
         )
+        from apps.accounts.approval_assignments import add
+        add(company=self.company, process='GPR', stage_code='HR', user=alternate,
+            actor=self.planner)
+        add(company=self.company, process='GPR', stage_code='PROJECT',
+            user=alternate_project, actor=self.planner)
         self.prepare()
         self.client.force_login(self.planner)
         url = reverse('planning:workspace_edit', args=[self.version.pk])

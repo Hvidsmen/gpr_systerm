@@ -101,6 +101,13 @@ class TaskList(View):
         return render(request,'planning/task_list.html',{'roles':roles,'selected_role':selected_role,'page':page,'stages':stages,'kind':kind,'can_view_all':role_code(request.user) in {'ADMIN','OBSERVER','CEO'},'status_options':[('active','Все активные'),('overdue','Просроченные'),('IN_REVIEW','На проверке автора'),('all','Все статусы'),('DONE','Выполненные'),('CLOSED_ADMIN','Принудительно закрытые'),('SUPERSEDED','Заменённые / отменённые')],'status':mode,'scope':scope,'kinds':[choice for choice in WorkTask._meta.get_field('kind').choices if not catalogue_role or choice[0] in {'CATALOGUE','TRAINING','MANUAL'}],'can_create':role_code(request.user) in ROLES-{'OBSERVER','FUEL_WAREHOUSE','CEO'} and not catalogue_role,'needs_objects':role_code(request.user) in {'DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER'} and not request.user.assigned_objects.exists()})
 
 
+class TaskTemplateList(View):
+    def get(self, request):
+        require_roles(request.user, ASSIGNABLE_ROLES)
+        from .task_templates import catalogue
+        return render(request, 'planning/task_template_list.html', catalogue(request.user.company))
+
+
 class TaskCreate(View):
     def display(self,request,bound=False):
         require_roles(request.user,ROLES-{'OBSERVER'})

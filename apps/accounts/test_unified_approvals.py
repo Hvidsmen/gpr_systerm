@@ -1,0 +1,118 @@
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.personnel.models import Camp, RecruitmentRequest
+from apps.projects.models import ConstructionObject, Project
+from apps.resources.models import Brigade, BrigadeGroup, Position, PositionPlanningBrigade
+from apps.personnel import recruitment_request_workflow
+
+from .approval_assignments import add
+from .approval_routes import decision, ensure_template, reassign, require_route, stage_applies
+from .models import ApprovalNotice, ApprovalRouteEvent, Company, Role, User
+
+
+class UnifiedApprovalTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.company = Company.objects.create(name='Единые согласования')
+        cls.admin = User.objects.create_user(username='route-admin', company=cls.company,
+            role=Role.objects.get(code='ADMIN'))
+        cls.manager = User.objects.create_user(username='route-manager', company=cls.company,
+            role=Role.objects.get(code='MANAGER'), email='manager@example.org')
+        cls.manager_alt = User.objects.create_user(username='route-manager-alt', company=cls.company,
+            role=Role.objects.get(code='MANAGER'), email='manager-alt@example.org')
+        cls.labor = User.objects.create_user(username='route-labor', company=cls.company,
+            role=Role.objects.get(code='LABOR_ECONOMIST'), email='labor@example.org')
+        cls.project = Project.objects.create(company=cls.company, name='Проект')
+        cls.object = ConstructionObject.objects.create(company=cls.company, project=cls.project, name='Объект')
+        cls.camp = Camp.objects.create(company=cls.company, name='Местонахождение')
+        cls.position = Position.objects.create(company=cls.company, name='Монтажник')
+
+    def setUp(self):
+        for person in (self.manager, self.manager_alt):
+            assignment = add(company=self.company, process='RECRUITMENT', stage_code='PROJECT', user=person, actor=self.admin)
+            if person == self.manager:
+                assignment.is_default = True
+                assignment.save(update_fields=['is_default', 'updated_at'])
+        add(company=self.company, process='RECRUITMENT', stage_code='LABOR', user=self.labor, actor=self.admin)
+
+    def request(self):
+        return RecruitmentRequest.objects.create(company=self.company, construction_object=self.object,
+            camp=self.camp, position='Монтажник', position_ref=self.position, quantity=1,
+            required_on=timezone.localdate(), created_by=self.admin)
+
+    def selections(self, project=None):
+        return {'PROJECT': [project or self.manager.pk], 'LABOR': [self.labor.pk]}
+
+    def test_route_is_snapshotted_and_next_stage_starts_after_decision(self):
+        row = self.request()
+        instance = recruitment_request_workflow.submit(row, self.admin, self.selections())
+        # submit returns the document; its immutable route is available through the instance relation.
+        instance = row.company.approval_route_instances.get(process='RECRUITMENT', document_id=str(row.pk))
+        self.assertEqual(instance.snapshot['stages'][0]['assignees'], [self.manager.pk])
+        self.assertEqual(instance.stages.get(code='PROJECT').status, 'PENDING')
+        self.assertEqual(instance.stages.get(code='LABOR').status, 'WAITING')
+        decision(instance, 'PROJECT', self.manager, True, 'Согласовано')
+        self.assertEqual(instance.stages.get(code='PROJECT').status, 'APPROVED')
+        self.assertEqual(instance.stages.get(code='LABOR').status, 'PENDING')
+
+    def test_incomplete_required_route_is_blocked(self):
+        row = self.request()
+        self.company.approval_assignments.filter(process='RECRUITMENT', stage_code='LABOR').update(is_active=False)
+        with self.assertRaisesMessage(ValidationError, 'Главный эксперт'):
+            require_route(row, 'RECRUITMENT')
+
+    def test_all_rule_waits_for_every_selected_person(self):
+        template = ensure_template(self.company, 'RECRUITMENT', self.admin)
+        project_stage = template.stages.get(code='PROJECT')
+        project_stage.decision_rule = 'ALL'
+        project_stage.save(update_fields=['decision_rule', 'updated_at'])
+        row = self.request()
+        recruitment_request_workflow.submit(row, self.admin, {
+            'PROJECT': [self.manager.pk, self.manager_alt.pk], 'LABOR': [self.labor.pk]})
+        instance = self.company.approval_route_instances.get(process='RECRUITMENT', document_id=str(row.pk))
+        recruitment_request_workflow.decide(self.manager, row, True)
+        row.refresh_from_db()
+        self.assertEqual(row.approval_status, 'PROJECT_APPROVAL')
+        self.assertEqual(instance.stages.get(code='PROJECT').status, 'PENDING')
+        recruitment_request_workflow.decide(self.manager_alt, row, True)
+        row.refresh_from_db()
+        self.assertEqual(row.approval_status, 'LABOR_APPROVAL')
+        self.assertEqual(instance.stages.get(code='PROJECT').status, 'APPROVED')
+
+    def test_reassignment_invalidates_old_link_and_preserves_audit(self):
+        row = self.request()
+        recruitment_request_workflow.submit(row, self.admin, self.selections())
+        instance = self.company.approval_route_instances.get(process='RECRUITMENT', document_id=str(row.pk))
+        old_notice = ApprovalNotice.objects.get(process='RECRUITMENT', stage_code='PROJECT',
+            intended_user=self.manager)
+        replacement = reassign(instance, 'PROJECT', self.manager, self.manager_alt, self.admin, 'Отпуск')
+        old_notice.refresh_from_db()
+        self.assertIsNotNone(old_notice.invalidated_at)
+        self.assertIsNotNone(replacement.task_id)
+        self.assertTrue(ApprovalNotice.objects.filter(process='RECRUITMENT', stage_code='PROJECT',
+            intended_user=self.manager_alt, invalidated_at__isnull=True).exists())
+        event = ApprovalRouteEvent.objects.get(instance=instance, event='REASSIGN')
+        self.assertEqual((event.previous_user, event.new_user, event.comment),
+            (self.manager, self.manager_alt, 'Отпуск'))
+
+    def test_position_group_conditions_use_relations_not_text(self):
+        drivers = BrigadeGroup.objects.create(company=self.company, name='Водительский состав')
+        brigade = Brigade.objects.create(company=self.company, name='Водители', group=drivers)
+        mapping = PositionPlanningBrigade.objects.get(brigade=brigade)
+        template = ensure_template(self.company, 'MOVEMENT', self.admin)
+        document = self.request()
+        document.position_ref = mapping.position
+        self.assertTrue(stage_applies(template.stages.get(code='RMM_MECHANIZATION'), document))
+        self.assertFalse(stage_applies(template.stages.get(code='DINING'), document))
+        self.assertFalse(stage_applies(template.stages.get(code='AHO'), document))
+
+    def test_center_contains_required_tabs(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('accounts:approval_center'))
+        self.assertEqual(response.status_code, 200)
+        for label in ('Требуют моего решения', 'Все согласования', 'История',
+                      'Настройки маршрутов', 'Шаблоны заданий', 'Письма'):
+            self.assertContains(response, label)

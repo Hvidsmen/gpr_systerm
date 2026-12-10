@@ -3,39 +3,6 @@
 from django.db import migrations, models
 
 
-def seed_movement_personnel_matrix(apps, schema_editor):
-    User = apps.get_model('accounts', 'User')
-    Assignment = apps.get_model('accounts', 'ApprovalAssignment')
-    Change = apps.get_model('accounts', 'ApprovalAssignmentChange')
-    rules = [
-        ('Банников', 'СБО; РММ', ''),
-        ('Ворожцов', 'РММ; механизация', 'водитель; машинист'),
-        ('Сидоров', 'РММ; механизация', 'водитель; машинист'),
-        ('Сидоров', '', ''),
-        ('Шашкова', 'столовая', ''),
-        ('Ровкова', 'АХО', ''),
-    ]
-    companies = User.objects.filter(company_id__isnull=False).values_list('company_id', flat=True).distinct()
-    for company_id in companies:
-        for surname, department, position in rules:
-            user = User.objects.filter(company_id=company_id, last_name__iexact=surname,
-                is_active=True, archived_at__isnull=True).order_by('pk').first()
-            if not user:
-                continue
-            assignment, created = Assignment.objects.get_or_create(
-                company_id=company_id, process='MOVEMENT', stage_code='MANAGER', user_id=user.pk,
-                construction_object_id=None, camp_id=None, department_pattern=department,
-                position_pattern=position,
-                defaults={'is_active': True},
-            )
-            if not created and not assignment.is_active:
-                assignment.is_active = True
-                assignment.save(update_fields=['is_active', 'updated_at'])
-            if created:
-                Change.objects.create(assignment_id=assignment.pk, new_user_id=user.pk,
-                    reason='Начальная пофамильная матрица заезда и выезда')
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -91,5 +58,4 @@ class Migration(migrations.Migration):
             model_name='approvalassignment',
             constraint=models.UniqueConstraint(condition=models.Q(('camp__isnull', False), ('construction_object__isnull', False)), fields=('company', 'process', 'stage_code', 'construction_object', 'camp', 'user', 'department_pattern', 'position_pattern'), name='unique_object_camp_approval_assignee'),
         ),
-        migrations.RunPython(seed_movement_personnel_matrix, migrations.RunPython.noop),
     ]

@@ -692,7 +692,9 @@ def request_edit(request,pk=None):
         if len(matches)==1:initial['position_ref']=matches[0].pk
     form=RequestForm(request.POST if request.method=='POST' else None,company=request.user.company,user=request.user,instance=row,initial=initial)
     if request.method=='POST' and form.is_valid():
-        try:saved=service.save_request(request.user,form.cleaned_data,pk,form.cleaned_data['revision'])
+        selections=({code:request.POST.getlist('approval_'+code) for code in ('PROJECT','LABOR')}
+            if any(key.startswith('approval_') for key in request.POST) else None)
+        try:saved=service.save_request(request.user,form.cleaned_data,pk,form.cleaned_data['revision'],selections)
         except (ValidationError,IntegrityError) as exc:error(form,exc)
         else:
             messages.success(request,'Заявка сохранена.');return redirect('personnel:recruitment_detail',pk=saved.pk)
@@ -703,8 +705,24 @@ def request_edit(request,pk=None):
         current=object_id;seen=set()
         while current and current not in seen:
             seen.add(current);request_camps.setdefault(str(current),set()).add(camp_id);current=parents.get(current)
+    from apps.accounts.approval_routes import ensure_template
+    from apps.accounts.approval_assignments import assignments
+    route_template=ensure_template(request.user.company,'RECRUITMENT',request.user)
+    route_fields=[]
+    scope_object = (form.cleaned_data.get('construction_object') if form.is_bound and form.is_valid()
+        else row.construction_object if row else None)
+    scope_camp = (form.cleaned_data.get('camp') if form.is_bound and form.is_valid()
+        else row.camp if row else None)
+    for stage in route_template.stages.filter(is_active=True):
+        pool_rows=assignments(request.user.company,'RECRUITMENT',stage.code,
+            construction_object=scope_object,camp=scope_camp)
+        pool=[assignment.user for assignment in pool_rows]
+        selected_ids=set(request.POST.getlist('approval_'+stage.code)) if request.method=='POST' else {
+            str(assignment.user_id) for assignment in pool_rows
+            if assignment.is_default or len(pool)==1}
+        route_fields.append({'stage':stage,'choices':[{'user':person,'selected':str(person.pk) in selected_ids} for person in pool]})
     return render(request,'personnel/recruitment_form.html',{**context(request.user),'title':'Изменить заявку' if pk else 'Новая заявка на подбор','form':form,'row':row,'request_form':True,
-        'request_camps':{key:sorted(value) for key,value in request_camps.items()}})
+        'request_camps':{key:sorted(value) for key,value in request_camps.items()},'approval_route_fields':route_fields})
 
 
 @login_required
@@ -742,6 +760,7 @@ def request_detail(request,pk):
     approved=row.approval_status=='APPROVED'
     can_manage=approved and not row.completed_at and not row.cancelled_at and (not row.closed_at or row.close_kind=='AUTO') and (
         role in {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','PEREVAKHTA_SPECIALIST'} or role=='RECRUITER' and row.assigned_to_id==request.user.pk)
+    from apps.accounts.approval_routes import route_block
     return render(request,'personnel/recruitment_detail.html',{**context(request.user),'can_dispatch':role in service.DISPATCH and not row.completed_at,
         'row':row,'progress':service.progress(row),'assignment_form':assignment_form,'close_form':close_form,
         'approval_steps':approval.route_summary(row),'approval_task':approval.active_task(row),
@@ -750,7 +769,8 @@ def request_detail(request,pk):
         'can_close_request':approved and role in service.DISPATCH|service.RECRUIT and not row.completed_at and not row.cancelled_at and not row.closed_at,
         'can_assign_recruiter':approved and role in service.ASSIGN and not row.completed_at and not row.cancelled_at and not row.closed_at,
         'can_manage_candidates':can_manage,'can_add_candidates':can_manage and not row.closed_at,
-        'events':row.events.select_related('actor','candidate')[:100]})
+        'events':row.events.select_related('actor','candidate')[:100],
+        'unified_approval':route_block(row,'RECRUITMENT',request.user)})
 
 
 @login_required

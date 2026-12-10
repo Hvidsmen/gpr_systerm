@@ -163,8 +163,8 @@ urlpatterns += [path('workspace/continue/',ContinueGpr.as_view(),name='workspace
 from .macro_history_views import MacroCreate,MacroDetail
 urlpatterns += [path('macro/create/',MacroCreate.as_view(),name='macro_history_create'),path('macro/<int:pk>/',MacroDetail.as_view(),name='macro_history_detail')]
 
-from .task_views import TaskList,TaskDetail,TaskCreate
-urlpatterns += [path('tasks/',TaskList.as_view(),name='task_list'),path('tasks/create/',TaskCreate.as_view(),name='task_create'),path('tasks/<int:pk>/',TaskDetail.as_view(),name='task_detail')]
+from .task_views import TaskList,TaskDetail,TaskCreate,TaskTemplateList
+urlpatterns += [path('tasks/',TaskList.as_view(),name='task_list'),path('tasks/templates/',TaskTemplateList.as_view(),name='task_template_list'),path('tasks/create/',TaskCreate.as_view(),name='task_create'),path('tasks/<int:pk>/',TaskDetail.as_view(),name='task_detail')]
 
 # Specific global routes must precede the generic POST action endpoint.
 urlpatterns += [path('global/<int:pk>/<str:action>/', GlobalAction.as_view(), name='global_action')]

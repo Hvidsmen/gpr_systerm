@@ -44,6 +44,15 @@ def queue_task(task,process,stage_code,intended_user):
     if not intended_user or task.status!='OPEN':return None
     notice,created=ApprovalNotice.objects.get_or_create(company=task.company,process=process,stage_code=stage_code,
         task_id=task.pk,intended_user=intended_user,defaults={'intended_email':intended_user.email})
+    if not created and notice.invalidated_at:
+        notice.invalidated_at = None
+        notice.status = 'PENDING'
+        notice.intended_email = intended_user.email
+        notice.delivered_to = []
+        notice.sent_at = None
+        notice.error = ''
+        notice.save(update_fields=['invalidated_at', 'status', 'intended_email', 'delivered_to', 'sent_at', 'error'])
+        created = True
     # Before live approval SMTP was enabled, acceptance's dummy backend
     # reported success although nothing left the process.  Requeue each such
     # legacy notice once; successful SMTP delivery records its backend and is
@@ -56,7 +65,7 @@ def queue_task(task,process,stage_code,intended_user):
 
 
 def retry_failed(company):
-    ids=list(ApprovalNotice.objects.filter(company=company,status='FAILED').values_list('pk',flat=True)[:500])
+    ids=list(ApprovalNotice.objects.filter(company=company,status='FAILED',invalidated_at__isnull=True).values_list('pk',flat=True)[:500])
     if not ids:return 0
     ApprovalNotice.objects.filter(pk__in=ids,status='FAILED').update(status='PENDING',error='')
     transaction.on_commit(lambda:[send_notice(pk) for pk in ids])
@@ -74,7 +83,7 @@ def movement_rows(task,notice=None):
     batch_prefix='personnel-movement-batch:'
     if not task.key.startswith((prefix,batch_prefix)):return []
     from apps.personnel.models import MovementReviewRequest
-    from apps.personnel.departure_workflow import active_route_roles,movement_scope
+    from apps.personnel.departure_workflow import active_route_roles,movement_scope,route_for
     from .approval_assignments import authorized
     rows=MovementReviewRequest.objects.filter(company=task.company)
     if task.key.startswith(batch_prefix):
@@ -95,7 +104,8 @@ def movement_rows(task,notice=None):
             reason=row.get_employment_kind_display() if row.employment_kind else 'Заезд'
         else:reason='Перевод'
         can_decide=bool(notice and notice.stage_code in active_route_roles(row) and
-            authorized(notice.intended_user,'MOVEMENT',notice.stage_code,notice.stage_code,**movement_scope(row)))
+            authorized(notice.intended_user,'MOVEMENT',notice.stage_code,notice.stage_code,
+                selected_user_ids=route_for(row).get(notice.stage_code,{}).get('assignees') or None,**movement_scope(row)))
         result.append({'employee':row.person.display_name,'position':position,
             'pk':row.pk,'can_decide':can_decide,
             'kind':{'ARRIVAL':'Заезд','DEPARTURE':'Выезд','TRANSFER':'Перевод'}.get(row.kind,row.kind),
@@ -172,7 +182,7 @@ def send_notice(pk):
     from apps.planning.models import WorkTask
     try:
         notice=ApprovalNotice.objects.select_related('company','intended_user__role').get(pk=pk)
-        if notice.status!='PENDING':return
+        if notice.status!='PENDING' or notice.invalidated_at:return
         if not notice.intended_user_id:
             ApprovalNotice.objects.filter(pk=pk,status='PENDING').update(status='FAILED',error='Назначенный согласующий удалён.');return
         task=WorkTask.objects.select_related('construction_object','created_by').filter(pk=notice.task_id,company=notice.company).first()

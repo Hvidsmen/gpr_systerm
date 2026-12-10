@@ -1,0 +1,12 @@
+{% if unified_approval %}
+<section class="card card-body my-3" id="approval-route">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div><h3 class="h5 mb-1">Согласование</h3><p class="small text-muted mb-0">Раунд {{ unified_approval.instance.round }} · {{ unified_approval.instance.get_status_display }}{% if unified_approval.current %} · текущий этап: {{ unified_approval.current.name }}{% endif %}</p></div>
+    <div class="d-flex flex-wrap gap-2"><a class="btn btn-sm btn-outline-primary" href="{% url 'accounts:approval_detail' unified_approval.instance.pk %}">{% if unified_approval.can_change %}Изменить маршрут согласования{% else %}Открыть маршрут и историю{% endif %}</a><a class="btn btn-sm btn-outline-secondary" href="{% url 'accounts:approval_center' %}?tab=all">Единый центр</a></div>
+  </div>
+  <ol class="mt-3 mb-0">
+  {% for stage in unified_approval.stages %}<li class="mb-2"><strong>{{ stage.name }}</strong> · <span class="{% if stage.status == 'APPROVED' %}text-success{% elif stage.status == 'RETURNED' %}text-danger{% elif stage.status == 'PENDING' %}text-primary{% else %}text-muted{% endif %}">{{ stage.get_status_display }}</span><div class="small text-muted">{% for assignment in stage.assignees.all %}{{ assignment.user.full_name }} — {{ assignment.get_status_display }}{% if assignment.comment %}: {{ assignment.comment }}{% endif %}{% if not forloop.last %}; {% endif %}{% empty %}Согласующий не требуется{% endfor %}</div></li>{% endfor %}
+  </ol>
+  {% if unified_approval.instance.events.all %}<details class="mt-3"><summary>Решения, возвраты и переназначения</summary><ul class="small mt-2 mb-0">{% for event in unified_approval.instance.events.all %}<li>{{ event.created_at|date:'d.m.Y H:i' }} · {{ event.get_event_display }}{% if event.stage %} · {{ event.stage.name }}{% endif %}{% if event.actor %} · {{ event.actor.full_name }}{% endif %}{% if event.previous_user or event.new_user %} · {{ event.previous_user.full_name|default:'—' }} → {{ event.new_user.full_name|default:'—' }}{% endif %}{% if event.comment %} · {{ event.comment }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+</section>
+{% endif %}

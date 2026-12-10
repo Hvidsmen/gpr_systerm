@@ -2,7 +2,7 @@
   <p class="mb-3">Проверьте маршрут перед запуском. Выбранные сотрудники получат задания и письма по своим этапам.</p>
   {% for row in approval_route %}
     <div class="mb-3">
-      <label class="form-label" for="approval-{{ row.code }}"><strong>{{ row.label }}</strong></label>
+      <label class="form-label" for="approval-{{ row.code }}"><strong>{{ row.label }}</strong><span class="d-block small text-muted">{{ row.launch_label }} · {{ row.decision_label }}</span></label>
       {% if row.editable %}
         <select class="form-select" id="approval-{{ row.code }}" name="approval_{{ row.code }}" multiple required size="{% if row.choices|length > 3 %}4{% else %}{{ row.choices|length|default:1 }}{% endif %}">
           {% for choice in row.choices %}<option value="{{ choice.user.pk }}"{% if choice.selected %} selected{% endif %}>{{ choice.user.full_name }} · {{ choice.user.role.name }}</option>{% endfor %}

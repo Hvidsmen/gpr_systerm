@@ -270,36 +270,27 @@ def settings_view(request):
                 current=ApprovalAssignment.objects.get(pk=request.POST.get('assignment_id'),company=request.user.company,is_active=True)
                 process=current.process;stage_code=current.stage_code
                 construction_object=current.construction_object;camp=current.camp
-                department_pattern=current.department_pattern;position_pattern=current.position_pattern
             else:
                 object_id=request.POST.get('construction_object','').strip()
                 camp_id=request.POST.get('camp','').strip()
                 construction_object=ConstructionObject.objects.get(pk=object_id,company=request.user.company) if object_id else None
                 camp=Camp.objects.get(pk=camp_id,company=request.user.company) if camp_id else None
-                department_pattern=request.POST.get('department_pattern','').strip()
-                position_pattern=request.POST.get('position_pattern','').strip()
-            if camp and process!='MOVEMENT':
-                raise ValidationError('Условие по местонахождению применяется только к заявкам на заезд и выезд.')
             processes=_approval_processes(process)
             if request.POST.get('action')=='add_assignment' and ApprovalAssignment.objects.filter(
                     company=request.user.company,process__in=processes,stage_code=stage_code,
-                    construction_object=construction_object,camp=camp,department_pattern=department_pattern,
-                    position_pattern=position_pattern,user=user,is_active=True).exists():
+                    construction_object=construction_object,camp=camp,user=user,is_active=True).exists():
                 raise ValidationError('Этот согласующий уже назначен для выбранного условия.')
             if request.POST.get('action')=='add_assignment':
                 add(company=request.user.company,process=processes[0],stage_code=stage_code,user=user,
-                    actor=request.user,construction_object=construction_object,camp=camp,
-                    department_pattern=department_pattern,position_pattern=position_pattern)
+                    actor=request.user,construction_object=construction_object,camp=camp)
             elif request.POST.get('action')=='save_assignment':
                 replace_user(company=request.user.company,process=processes[0],stage_code=stage_code,
                     previous_user=current.user,user=user,actor=request.user,reason=request.POST.get('reason',''),
-                    construction_object=construction_object,camp=camp,department_pattern=department_pattern,
-                    position_pattern=position_pattern)
+                    construction_object=construction_object,camp=camp)
             else:
                 replace(company=request.user.company,process=processes[0],stage_code=stage_code,user=user,
                     actor=request.user,reason=request.POST.get('reason',''),
-                    construction_object=construction_object,camp=camp,department_pattern=department_pattern,
-                    position_pattern=position_pattern)
+                    construction_object=construction_object,camp=camp)
             sync_active(request.user.company,processes[0])
             messages.success(request,'Условие согласования сохранено. Открытые задания переназначены; завершённые решения не изменены.')
             return redirect('accounts:approval_settings')

@@ -15,12 +15,13 @@ logger=logging.getLogger(__name__)
 
 
 def movement_rows_for_notice(notice,task,selected=None,lock=False):
-    from apps.personnel.departure_workflow import active_route_roles,movement_scope
+    from apps.personnel.departure_workflow import active_route_roles,movement_scope,route_for
     rows=approval_rows_for_task(task)
     if lock:rows=rows.select_for_update()
     rows=list(rows.select_related('person').order_by('pk'))
     rows=[row for row in rows if notice.stage_code in active_route_roles(row) and
-        authorized(notice.intended_user,'MOVEMENT',notice.stage_code,notice.stage_code,**movement_scope(row))]
+        authorized(notice.intended_user,'MOVEMENT',notice.stage_code,notice.stage_code,
+            selected_user_ids=route_for(row).get(notice.stage_code,{}).get('assignees') or None,**movement_scope(row))]
     if selected is not None:
         selected_ids={int(value) for value in selected if str(value).isdigit()}
         if not selected_ids:raise ValidationError('Выберите хотя бы одного сотрудника.')
@@ -31,6 +32,7 @@ def movement_rows_for_notice(notice,task,selected=None,lock=False):
 @transaction.atomic
 def execute(notice,task,actor,decision,comment,selected=None,comments=None):
     intended=notice.intended_user
+    if notice.invalidated_at:raise ValidationError('Согласующий этапа был заменён. Используйте новое письмо.')
     if task.status!='OPEN':raise ValidationError('Это согласование уже завершено или заменено.')
     if notice.process=='MOVEMENT' and notice.stage_code=='PEREVAKHTA_SPECIALIST':
         raise ValidationError('Специалист перевахты должен проверить заявки и принять решение в портале. Согласование из письма недоступно.')
@@ -96,6 +98,7 @@ def action(request,token):
     try:data=load_token(token)
     except signing.BadSignature:return render(request,'accounts/approval_email_action.html',{'error':invalid},status=400)
     notice=get_object_or_404(ApprovalNotice.objects.select_related('company','intended_user__role'),pk=data.get('notice'))
+    if notice.invalidated_at:return render(request,'accounts/approval_email_action.html',{'error':'Согласующий этапа был заменён. Используйте новое письмо.'},status=410)
     if not data.get('actor') or any(data.get(key)!=value for key,value in [('task',notice.task_id),('process',notice.process),('stage',notice.stage_code),('intended',notice.intended_user_id)]):
         return render(request,'accounts/approval_email_action.html',{'error':invalid},status=400)
     if not notice.intended_user_id:return render(request,'accounts/approval_email_action.html',{'error':invalid},status=400)
