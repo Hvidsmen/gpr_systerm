@@ -36,15 +36,23 @@ class PropagationTests(TestCase):
         for work in [child,grand]:self.assertEqual(work.items.get(name='Кабель').quantity_per_unit,42)
         for work in [parent,sibling]:self.assertEqual(work.items.get(name='Кабель').quantity_per_unit,290)
         with self.assertRaises(ValidationError):service.apply(self.user,payload)
-    def test_locked_history_keeps_old_identity_and_future_edits_follow_new_origins(self):
+    def test_locked_work_updates_same_identity_and_facts_follow_catalogue(self):
         works=self.seed();parent=works[0];item=parent.items.get(name='Кабель')
         fact=DailyFact.objects.create(company=self.company,project_work=parent,work_item=item,date='2026-10-01',actual_quantity=3)
         work,count=service.apply(self.user,self.payload(parent,{'items':{str(item.pk):{'quantity_per_unit':'500'}}}))
-        self.assertNotEqual(work.pk,parent.pk);parent.refresh_from_db();item.refresh_from_db();fact.refresh_from_db()
-        self.assertTrue(parent.is_legacy_structure);self.assertEqual(item.quantity_per_unit,290);self.assertEqual(fact.work_item_id,item.pk)
-        current=work.items.get(name='Кабель')
-        service.apply(self.user,self.payload(work,{'items':{str(current.pk):{'quantity_per_unit':'600'}}}))
+        self.assertEqual(work.pk,parent.pk);parent.refresh_from_db();item.refresh_from_db();fact.refresh_from_db()
+        self.assertFalse(parent.is_legacy_structure);self.assertEqual(item.quantity_per_unit,500);self.assertEqual(fact.work_item_id,item.pk)
+        service.apply(self.user,self.payload(work,{'items':{str(item.pk):{'quantity_per_unit':'600'}}}))
         for child in works[1:]:self.assertEqual(child.items.get(name='Кабель').quantity_per_unit,600)
+
+    def test_legacy_work_with_fact_accepts_one_hundred_percent_share(self):
+        parent=self.seed()[0];item=parent.items.get(name='Кабель')
+        DailyFact.objects.create(company=self.company,project_work=parent,work_item=item,date='2026-10-01',actual_quantity=3)
+        ProjectWork.objects.filter(pk=parent.pk).update(is_legacy_structure=True)
+        ProjectWorkItem.objects.filter(pk=item.pk).update(is_legacy_structure=True)
+        work,count=service.apply(self.user,self.payload(parent,{'items':{str(item.pk):{'weight':'100'}}}))
+        item.refresh_from_db()
+        self.assertEqual(work.pk,parent.pk);self.assertEqual(item.weight,Decimal('100'))
     def test_preview_requires_confirmation_and_rejects_tampering(self):
         work=self.seed()[0];item=work.items.get(name='Кабель')
         from django.test import RequestFactory

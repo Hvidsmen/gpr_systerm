@@ -110,14 +110,14 @@ class CatalogueUXTests(TestCase):
                 self.assertEqual((self.a.quantity_per_unit,self.b.quantity_per_unit,self.a.weight),(2,3,40))
                 self.assertEqual(response.context['structure_form'][f'norm_{self.b.pk}'].value(), '8')
 
-    def test_norm_with_fact_is_locked_and_other_rows_are_rolled_back(self):
+    def test_norm_with_fact_updates_same_work_and_all_rows(self):
         DailyFact.objects.create(company=self.company, project_work=self.composite, work_item=self.a,
             date=date(2026,1,5), actual_quantity=1, reported_by=self.planner)
         response = self.post_confirmed(self.url, self.data(**{f'norm_{self.a.pk}':'4',f'norm_{self.b.pk}':'8'}))
         self.assertEqual(response.status_code, 302)
-        self.composite.refresh_from_db();self.assertTrue(self.composite.is_legacy_structure)
+        self.composite.refresh_from_db();self.assertFalse(self.composite.is_legacy_structure)
         self.a.refresh_from_db();self.b.refresh_from_db()
-        self.assertEqual((self.a.quantity_per_unit,self.b.quantity_per_unit),(2,3))
+        self.assertEqual((self.a.quantity_per_unit,self.b.quantity_per_unit),(4,8))
 
     def test_audit_failure_rolls_back_whole_structure(self):
         with patch('apps.audit.models.AuditLog.objects.create', side_effect=RuntimeError('audit')):
@@ -125,7 +125,7 @@ class CatalogueUXTests(TestCase):
                 self.post_confirmed(self.url, self.data(**{f'norm_{self.a.pk}':'8'}))
         self.a.refresh_from_db();self.assertEqual(self.a.quantity_per_unit, 2)
 
-    def test_existing_plan_snapshot_keeps_its_norms_units_profiles_and_shares(self):
+    def test_existing_plan_displays_current_catalogue_but_keeps_price_history(self):
         version = WorkspaceService.create(self.planner,self.obj,'Snapshot',fixtures.JAN,date(2026,1,31)).baseline_version
         WorkMonthAllocation.objects.create(company=self.company,version=version,work=self.composite,month=fixtures.JAN,quantity=1)
         version = fixtures.WorkspaceTests.approve(self, version)
@@ -133,7 +133,11 @@ class CatalogueUXTests(TestCase):
         response = self.post_confirmed(self.url,self.data(**{f'share_{self.a.pk}':'25',f'share_{self.b.pk}':'75'}))
         self.assertEqual(response.status_code,302)
         version.refresh_from_db();self.assertEqual(version.snapshot,before)
-        self.assertEqual(self.post_confirmed(self.url,self.data(**{f'norm_{self.a.pk}':'8'})).status_code,400)
+        self.assertEqual(self.post_confirmed(self.url,self.data(**{f'norm_{self.a.pk}':'8',f'share_{self.a.pk}':'25',f'share_{self.b.pk}':'75'})).status_code,302)
+        from apps.planning.report_projection import period_snapshot
+        visible=period_snapshot(version,fixtures.JAN,date(2026,1,31))['works'][0]
+        items={item['id']:item for item in visible['items']}
+        self.assertEqual((items[self.a.pk]['norm'],items[self.a.pk]['weight']),('8.000','25.00'))
 
     def test_return_links_are_local_and_preserve_catalogue_query(self):
         target = reverse('works:work_list') + '?q=A&view=tree'

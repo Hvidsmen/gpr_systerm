@@ -198,38 +198,6 @@ class ProjectWork(BaseCompanyModel):
             raise ValidationError(
                 {"kind": "Нельзя сделать работу самостоятельной, пока существуют работы в составе комплекса."}
             )
-        if self.pk:
-            from apps.planning.models import GlobalPlanVersion
-
-            workspace_locked = GlobalPlanVersion.objects.filter(
-                work_allocations__work=self,
-                status__in=["SUBMITTED", "APPROVED", "COMPLETED"],
-            ).exists()
-            workspace_locked = workspace_locked or WorkMergePlanRevision.objects.filter(parent_work=self,target_version__status__in=['SUBMITTED','APPROVED','COMPLETED']).exists()
-            previous = type(self).objects.get(pk=self.pk)
-            if previous.template_id != self.template_id and (
-                (self.daily_facts.exists() or self.opening_balances.filter(quantity__gt=0).exists())
-                or workspace_locked
-                or self.monthly_plans.filter(
-                    versions__daily_plans__isnull=False
-                ).exists()
-            ):
-                raise ValidationError(
-                    {"template": "Шаблон работы с планом или фактом менять нельзя."}
-                )
-            if (previous.kind, previous.allow_fractional) != (
-                self.kind,
-                self.allow_fractional,
-            ) and (
-                (self.daily_facts.exists() or self.opening_balances.filter(quantity__gt=0).exists())
-                or workspace_locked
-                or self.monthly_plans.filter(
-                    versions__status__in=["APPROVED", "COMPLETED"]
-                ).exists()
-            ):
-                raise ValidationError(
-                    "Вид и округление работы с фактом или утверждённым планом менять нельзя. Создайте новую работу."
-                )
 
     def save(self, *args, **kwargs):
         from datetime import date
@@ -381,46 +349,6 @@ class ProjectWorkItem(BaseCompanyModel):
             and self.project_work.kind != ProjectWork.Kind.COMPOSITE
         ):
             raise ValidationError("Самостоятельная работа не может содержать работы в составе комплекса.")
-        from apps.planning.models import GlobalPlanVersion
-
-        workspace_locked = (
-            self.project_work_id
-            and GlobalPlanVersion.objects.filter(
-                work_allocations__work_id=self.project_work_id,
-                status__in=["SUBMITTED", "APPROVED", "COMPLETED"],
-            ).exists()
-        )
-        workspace_locked = workspace_locked or (self.project_work_id and WorkMergePlanRevision.objects.filter(parent_work_id=self.project_work_id,target_version__status__in=['SUBMITTED','APPROVED','COMPLETED']).exists())
-        if (
-            not self.pk
-            and not getattr(self, "_allow_structure_merge", False)
-            and self.project_work_id
-            and (
-                workspace_locked
-                or (self.project_work.daily_facts.exists() or self.project_work.opening_balances.filter(quantity__gt=0).exists())
-                or self.project_work.monthly_plans.filter(
-                    versions__daily_plans__isnull=False
-                ).exists()
-            )
-        ):
-            raise ValidationError(
-                "Нельзя добавлять работы в составе комплекса к работе с планом или фактом."
-            )
-        if self.pk:
-            old = type(self).objects.get(pk=self.pk)
-            if not getattr(self,"_catalogue_preview",False) and old.quantity_per_unit != self.quantity_per_unit and (
-                (self.daily_facts.exists() or self.opening_balances.filter(quantity__gt=0).exists())
-                or workspace_locked
-                or self.daily_plans.filter(
-                    plan_version__status__in=["APPROVED", "COMPLETED"]
-                ).exists()
-            ):
-                raise ValidationError(
-                    {
-                        "quantity_per_unit": "Норматив с фактом или утверждённым планом менять нельзя."
-                    }
-                )
-
     # Плановый объём (теперь не null, а с default=0)
     planned_quantity = models.DecimalField(
         _("плановый объем"),

@@ -128,8 +128,8 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
             return None
         meta = metadata or {}
         frozen = next((i for i in meta.get('items', []) if identity(i.get('id')) == item_id), {}) if item_id else meta
-        label = frozen.get('name') or (item.name if item else work.name)
-        unit = frozen.get('unit') or (item.unit if item else work.unit)
+        label = item.name if item else work.name
+        unit = item.unit if item else work.unit
         context = ' → '.join(p for p in [work.section.name,
             work.complex_object.name if work.complex_object_id else '', work.name if item else ''] if p)
         target = bucket(work_rows, (work_id, item_id, unit), label, unit, context)

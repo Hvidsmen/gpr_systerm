@@ -58,12 +58,18 @@ def catalogue_options(works,choices,included=None):
 
 
 def locate_work(entry,work):
-    """Prefer captured labels; use the catalogue to complete older SMG metadata."""
+    """Present every historical plan/fact with current catalogue metadata."""
     metadata=entry.metadata
-    section_id=metadata.get('section_id') or (work.section_id if work else None)
-    section_name=metadata.get('section_name') or (work.section.name if work else 'Без раздела')
-    object_id=metadata.get('complex_object_id') or (work.complex_object_id if work else None)
-    object_name=metadata.get('complex_object_name') or (work.complex_object.name if work and work.complex_object_id else 'Самостоятельные работы')
+    if work:
+        from apps.works.progress import work_specification
+        live=work_specification(work)
+        for field in ('name','unit','unit_price','kind','allow_fractional','items','complex_object_id','complex_object_name'):
+            if field in live:metadata[field]=live[field]
+        entry.label=work.name
+    section_id=work.section_id if work else metadata.get('section_id')
+    section_name=work.section.name if work else metadata.get('section_name') or 'Без раздела'
+    object_id=work.complex_object_id if work else metadata.get('complex_object_id')
+    object_name=work.complex_object.name if work and work.complex_object_id else metadata.get('complex_object_name') or 'Самостоятельные работы'
     entry.hierarchy_section_key='section:'+str(section_id or 'none')
     entry.hierarchy_section_name=section_name
     entry.hierarchy_object_key=entry.hierarchy_section_key+':object:'+str(object_id or 'none')

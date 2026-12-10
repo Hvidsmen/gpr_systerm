@@ -84,7 +84,7 @@ def copy_package_to_objects(user,pk,name,target_ids):
     source=get_object_or_404(scope_queryset(ProjectWork.objects.select_related('section','complex_object'),user),pk=pk)
     if source.kind!=ProjectWork.Kind.COMPOSITE:raise ValidationError('В другие комплексные объекты копируется только комплексная работа.')
     if source.is_archived or source.is_legacy_structure or hasattr(source,'merged_source'):
-        raise ValidationError('Архивная редакция не копируется. Выберите действующую комплексную работу.')
+        raise ValidationError('Архивная работа не копируется. Сначала верните её в актуальный справочник.')
     targets=list(scope_queryset(ComplexObject.objects.filter(is_archived=False),user).filter(pk__in=target_ids).select_related('section__construction_object').order_by('pk'))
     if len(targets)!=len(target_ids):raise ValidationError('Некоторые комплексные объекты недоступны или находятся в архиве.')
     if source.complex_object_id in target_ids:raise ValidationError('Для исходного комплексного объекта используйте обычную копию без выбора объектов.')

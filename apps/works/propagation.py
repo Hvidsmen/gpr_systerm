@@ -1,10 +1,10 @@
 """Confirmed catalogue updates down a construction-object tree.
 
-Signed previews protect every affected identity. Frozen plans and facts retain
-old catalogue revisions; no plan, quantity or actual-data record is rewritten.
+Signed previews protect every affected identity.  A work has one catalogue
+identity for plans and facts; only its effective-dated prices keep history.
 """
 from collections import defaultdict, deque
-from copy import copy, deepcopy
+from copy import deepcopy
 from datetime import date
 from decimal import Decimal
 import hashlib, json
@@ -23,10 +23,9 @@ from apps.projects.models import ConstructionObject
 from apps.planning.models import SubobjectWorkOrigin, SmgWorkMapping
 from apps.audit.models import AuditLog
 from .models import ProjectWork, ProjectWorkItem, WorkPrice
-from .schedule_sync import locked, key
 
 SALT='works.descendant-update.v1'
-FIELDS={'quantity_per_unit':'Норматив','weight':'Доля стоимости, %','unit':'Единица измерения','load_profile_id':'Профиль нагрузки','name':'Название','excel_aliases':'Альтернативные названия','is_legacy_structure':'Архивная редакция'}
+FIELDS={'quantity_per_unit':'Норматив','weight':'Доля стоимости, %','unit':'Единица измерения','load_profile_id':'Профиль нагрузки','name':'Название','excel_aliases':'Альтернативные названия','is_legacy_structure':'Архивная работа'}
 SHARED={'quantity_per_unit','weight','unit'}
 
 
@@ -98,7 +97,6 @@ def normalize(changes):
 
 def prepare(user,work,changes):
     require_roles(user,PLAN_ROLES)
-    if work.is_legacy_structure:raise ValidationError('Измените действующую редакцию работы. Прежняя сохранена для истории.')
     selected,digest,_=state(user,work);changes=normalize(changes);plans=[]
     price=changes.get('price')
     if price and price.get('apply_to_matches'):
@@ -147,7 +145,7 @@ def prepare(user,work,changes):
                 original=WorkPrice.objects.filter(company=user.company,work=target,effective_from=effective).order_by('-pk').first()
                 if not original:raise ValidationError('В субобъекте нет исправляемой цены за выбранную дату: '+str(target.section.construction_object))
             rows.append({'item':target.name,'field':'Цена с '+effective.strftime('%d.%m.%Y'),'before':price_on(target,effective),'after':price['price']})
-        if rows:plans.append({'work':target,'items':updates,'rows':rows,'new_revision':bool(updates and locked(target))})
+        if rows:plans.append({'work':target,'items':updates,'rows':rows})
     return plans,digest,changes
 
 
@@ -164,22 +162,6 @@ def preview(request,work,changes):
         'work':work,'plans':plans,'token':token,
         'shared_price':bool(changes.get('price',{}).get('apply_to_matches')),
     })
-
-
-def clone_work(work,user):
-    revised=copy(work);revised.pk=None;revised._state=copy(work._state);revised._state.adding=True;revised._prefetched_objects_cache={};revised.is_legacy_structure=False;revised.code='';revised.save()
-    mapping={};waiting=list(work.items.order_by('sequence','pk'))
-    while waiting:
-        ready=[i for i in waiting if not i.parent_id or i.parent_id in mapping]
-        if not ready:raise ValidationError('Циклическая иерархия состава работ.')
-        for old in ready:
-            item=copy(old);item.pk=None;item._state=copy(old._state);item._state.adding=True;item.project_work=revised;item.parent_id=mapping.get(old.parent_id);item.is_legacy_structure=False;item.save();mapping[old.pk]=item.pk;waiting.remove(old)
-    prices={}
-    for old in work.price_history.order_by('pk'):
-        entry=WorkPrice.objects.create(company=user.company,work=revised,price=old.price,effective_from=old.effective_from,created_by=old.created_by,reason=old.reason,corrects_id=prices.get(old.corrects_id));prices[old.pk]=entry.pk
-    ProjectWork.objects.filter(pk=work.pk).update(is_legacy_structure=True)
-    work.items.update(is_legacy_structure=True)
-    return revised,mapping
 
 
 @transaction.atomic
@@ -200,7 +182,6 @@ def apply(user,payload):
     replacements={};old_values=[]
     for plan in plans:
         target=plan['work'];mapping={i.pk:i.pk for i in target.items.all()};old_id=target.pk
-        if plan['new_revision']:target,mapping=clone_work(target,user)
         replacements[old_id]=(target,mapping)
         for local_id,values in plan['items'].items():
             item=ProjectWorkItem.objects.get(pk=mapping[int(local_id)],company=user.company)
@@ -217,8 +198,7 @@ def apply(user,payload):
             if spec.get('corrects'):correction=target.price_history.filter(effective_from=effective).order_by('-pk').first()
             change_price(user,target.pk,Decimal(spec['price']),effective,spec.get('reason',''),corrects=correction)
         old_values.append({'work':old_id,'current':target.pk,'rows':[{'item':r['item'],'field':r['field'],'before':str(r['before']),'after':str(r['after'])} for r in plan['rows']]})
-    # Current catalogue links follow current revisions, while old cloned local
-    # links remain available to historical identities.
+    # Keep linked object catalogues on their existing work and item identities.
     for origin in originals:
         src=origin['source_work_id'];dst=origin['local_work_id']
         if src not in replacements and dst not in replacements:continue

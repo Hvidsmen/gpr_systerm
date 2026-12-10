@@ -68,7 +68,7 @@ class CatalogueSyncTests(TestCase):
         self.assertFalse(ProjectWorkItem.objects.get(pk=old_id).is_legacy_structure)
         self.assertFalse(package.items.get(name='Оборудование').is_legacy_structure)
 
-    def test_norm_with_fact_creates_current_revision_and_retains_original_identity_and_fact(self):
+    def test_norm_with_fact_updates_same_identity_and_fact_uses_current_catalogue(self):
         rows=self.rows_with_sections();apply_catalogue(self.user,self.obj,self.profile,rows)
         old=ProjectWork.objects.get(section__construction_object=self.obj)
         item=old.items.get(name='Кабель')
@@ -76,12 +76,10 @@ class CatalogueSyncTests(TestCase):
         rows[0]['quantity']='600.000';rows[0]['unit']='м'
         apply_catalogue(self.user,self.obj,self.profile,rows)
         old.refresh_from_db();item.refresh_from_db();fact.refresh_from_db()
-        self.assertTrue(old.is_legacy_structure);self.assertTrue(item.is_legacy_structure)
-        self.assertEqual(item.quantity_per_unit,290);self.assertEqual(fact.work_item_id,item.pk);self.assertEqual(fact.actual_quantity,3)
-        current=ProjectWork.objects.get(section__construction_object=self.obj,is_legacy_structure=False)
-        self.assertNotEqual(current.pk,old.pk);self.assertEqual(current.items.get(name='Кабель').quantity_per_unit,600)
+        self.assertFalse(old.is_legacy_structure);self.assertFalse(item.is_legacy_structure)
+        self.assertEqual(item.quantity_per_unit,600);self.assertEqual(fact.work_item_id,item.pk);self.assertEqual(fact.actual_quantity,3)
         apply_catalogue(self.user,self.obj,self.profile,rows)
-        self.assertEqual(ProjectWork.objects.count(),2)
+        self.assertEqual(ProjectWork.objects.count(),1)
 
     def test_stale_structure_or_new_descendant_requires_new_preview(self):
         rows=self.rows_with_sections();preview=preview_catalogue(self.user,self.obj,rows)

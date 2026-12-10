@@ -143,12 +143,12 @@ class SmgPeriodReportTests(TestCase):
         self.assertEqual(len(report['works']), 2)
         self.assertNotIn(Decimal(900), [r['plan'] for r in report['works']])
 
-    def test_changed_work_unit_does_not_compare_incompatible_quantities(self):
+    def test_changed_work_unit_is_used_by_historical_plan_and_fact(self):
         self.work.unit = 'км'; self.work.save()
         self.fact(2)
         report = build(self.obj, self.selected)
-        self.assertEqual(len(report['works']), 2)
-        self.assertTrue(all(r['deviation'] is None for r in report['works']))
+        self.assertEqual(len(report['works']), 1)
+        self.assertEqual((report['works'][0]['unit'],report['works'][0]['plan'],report['works'][0]['actual']),('км',12,2))
 
     def test_equipment_daily_override_shift_dedup_and_projected_fact_exclusion(self):
         target = EquipmentType.objects.create(company=self.company, name='Плановый кран')

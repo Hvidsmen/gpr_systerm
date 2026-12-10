@@ -1,7 +1,7 @@
 """Authoritative object catalogue sync, including descendant catalogues.
 
-Existing plan/fact identities are retained as legacy revisions when a unit or
-norm changes. No allocations, quantities, facts or frozen snapshots are edited.
+Existing work identities are updated in place.  Plans and facts deliberately
+follow the current catalogue; only work prices are effective-dated.
 """
 from collections import defaultdict
 from decimal import Decimal
@@ -51,15 +51,6 @@ def choose(rows,label):
     return candidates[0] if candidates else None
 
 
-def locked(work):
-    if not work:return False
-    from apps.planning.models import GlobalPlanVersion,DailyScheduleEntry
-    return (work.daily_facts.exists() or work.opening_balances.filter(quantity__gt=0).exists()
-        or GlobalPlanVersion.objects.filter(work_allocations__work=work,status__in=['SUBMITTED','APPROVED','COMPLETED']).exists()
-        or work.monthly_plans.filter(versions__daily_plans__isnull=False).exists()
-        or DailyScheduleEntry.objects.filter(schedule__company_id=work.company_id,schedule__status='APPLIED',key='work:'+str(work.pk)).exists())
-
-
 def inspect_target(company,obj,rows,section=None):
     from .unit_aliases import aliases
     unit_aliases=aliases(company)
@@ -84,13 +75,11 @@ def inspect_target(company,obj,rows,section=None):
         if package_key not in packages:
             package=choose(works[package_key],row['object']+' / '+row['package'])
             if package and package.kind!='COMPOSITE':raise ValidationError('Совпадение с самостоятельной работой: '+row['package'])
-            packages[package_key]={'work':package,'rows':[],'revision':False,'locked':locked(package)}
+            packages[package_key]={'work':package,'rows':[]}
         group=packages[package_key];package=group['work']
         siblings=list(package.items.all()) if package else []
         item=choose([i for i in siblings if i.parent_id is None and key(i.name)==key(row['work'])],row['work'])
         modified=bool(item and (item.unit!=row['unit'] or item.quantity_per_unit!=Decimal(row['quantity'])))
-        structure_change=modified or (package and not item)
-        if structure_change and group['locked']:group['revision']=True
         updated=bool(package and (package.is_legacy_structure or key(package.section.name)!=key(name) or (package.rd_section,package.rdc_point)!=(row['rd_section'],row['rdc_point']))) or bool(item and item.is_legacy_structure) or modified
         row.update(section=name,existing=bool(item),action='Обновить' if updated else 'Без изменений' if item else 'Добавить',package_id=package.pk if package else None,item_id=item.pk if item else None)
         group['rows'].append(row);result.append(row)
@@ -106,9 +95,6 @@ def inspect_target(company,obj,rows,section=None):
                 if item.pk not in matched_items and not item.is_legacy_structure:archive.append({'kind':'Работа в комплексе','name':work.name+' → '+item.name,'id':item.pk})
     for group in packages.values():
         if len({(r['rd_section'],r['rdc_point']) for r in group['rows']})!=1:raise ValidationError('У одного комплекса различаются реквизиты РД: '+group['rows'][0]['package'])
-        if group['revision']:
-            for row in group['rows']:row['action']='Новая редакция (прежняя сохранится в истории)'
-            if not group['work'].is_legacy_structure:archive.append({'kind':'Прежняя редакция','name':group['work'].name,'id':group['work'].pk})
     return {'rows':result,'packages':packages,'archive':archive,'catalogue':catalogue,'full':full}
 
 
@@ -157,7 +143,7 @@ def apply_catalogue(user,obj,profile,rows,section=None,*,expected=None):
             elif co.section_id!=sec.pk:
                 ComplexObject.objects.filter(pk=co.pk).update(section=sec);co.section=sec
                 ProjectWork.objects.filter(company=user.company,complex_object=co).update(section=sec)
-            work=None if group['revision'] else source
+            work=source
             if work is None:
                 work=ProjectWork(company=user.company,section=sec,complex_object=co,name=first['package'],kind='COMPOSITE',unit=source.unit if source else '',unit_price=source.unit_price if source else 0,allow_fractional=source.allow_fractional if source else True,work_group=source.work_group if source else None,rd_section=first['rd_section'],rdc_point=first['rdc_point'])
                 work.full_clean();work.save()
@@ -172,14 +158,14 @@ def apply_catalogue(user,obj,profile,rows,section=None,*,expected=None):
             seen_works.add(work.pk);saved[target.pk][package_key]=(work,{})
             for number,row in enumerate(group['rows'],1):
                 previous=next((i for i in source.items.all() if i.pk==row['item_id']),None) if source else None
-                item=previous if previous and not group['revision'] else None
+                item=previous
                 if item is None:
                     item=ProjectWorkItem(company=user.company,project_work=work,name=row['work'],sequence=number,load_profile=previous.load_profile if previous else profile,weight=previous.weight if previous else 0)
                 item.unit=row['unit'];item.quantity_per_unit=Decimal(row['quantity']);item.is_legacy_structure=False;item._allow_legacy_structure_change=True
                 item.full_clean();item.save();seen_items.add(item.pk)
                 MeasurementUnit.objects.get_or_create(company=user.company,symbol=row['unit'],defaults={'name':row['unit']})
                 saved[target.pk][package_key][1][key(row['work'])]=item.pk
-                counts['created' if not row['existing'] or group['revision'] else 'updated']+=int(row['action']!='Без изменений')
+                counts['created' if not row['existing'] else 'updated']+=int(row['action']!='Без изменений')
         # A file with sections is the complete selected object. Old format is
         # authoritative only for the explicitly selected fallback section.
         scope=ProjectWork.objects.filter(company=user.company,section__construction_object=target,merged_source__isnull=True)

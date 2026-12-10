@@ -6,8 +6,11 @@ from .models import GlobalPlanVersion, ReportSnapshotProjection
 
 
 def period_snapshot(version, start, end, *, member=None, source_key="version"):
+    from apps.works.live_catalogue import overlay_snapshot
+    def current(snapshot):
+        return overlay_snapshot(snapshot, version.company, start=start, end=end)
     if connection.vendor != 'sqlite' or (member is None and version.status not in ('APPROVED', 'COMPLETED')):
-        return member.snapshot if member is not None else version.snapshot
+        return current(member.snapshot if member is not None else version.snapshot)
     started = perf_counter()
     log = logging.getLogger("gpr.report")
     log.warning("GPR projection: lookup version=%s period=%s — %s", version.pk, start, end)
@@ -16,7 +19,7 @@ def period_snapshot(version, start, end, *, member=None, source_key="version"):
                                                      source_key=source_key, start=start, end=end).first()
     if cached:
         log.warning("GPR projection: cached version=%s %.1fs", version.pk, perf_counter()-started)
-        return cached.snapshot
+        return current(cached.snapshot)
     # SQLite performs JSON projection in its native engine. The 10M-row source is
     # never transferred to or deserialized by Python. Keep all work metadata so
     # unplanned actuals and composite norms still use their frozen specification.
@@ -40,18 +43,24 @@ def period_snapshot(version, start, end, *, member=None, source_key="version"):
     with connection.cursor() as cursor:
         cursor.execute(insert + sql, [version.pk, revision, source_key, start.isoformat(), end.isoformat(), *parameters])
     log.warning("GPR projection: stored version=%s %.1fs", version.pk, perf_counter()-started)
-    return ReportSnapshotProjection.objects.get(
-        version_id=version.pk, approval_round=revision, source_key=source_key, start=start, end=end).snapshot
+    return current(ReportSnapshotProjection.objects.get(
+        version_id=version.pk, approval_round=revision, source_key=source_key, start=start, end=end).snapshot)
 
 
 def work_snapshot_spec(source, work_id):
     """Load one frozen work for historical detail, not the entire plan."""
+    company = source.version.company
     if connection.vendor != 'sqlite':
-        return next((spec for spec in source.snapshot.get('works', []) if spec['id'] == work_id), None)
+        spec = next((spec for spec in source.snapshot.get('works', []) if spec['id'] == work_id), None)
+        if not spec:return None
+        from apps.works.live_catalogue import overlay_snapshot
+        return overlay_snapshot({'works':[spec]}, company)['works'][0]
     import json
     record = source.member if source.member is not None else source.version
     table = connection.ops.quote_name(type(record)._meta.db_table)
     with connection.cursor() as cursor:
         cursor.execute(f"SELECT w.value FROM {table} p, json_each(p.snapshot, '$.works') w WHERE p.id = %s AND json_extract(w.value, '$.id') = %s LIMIT 1", [record.pk, work_id])
         row = cursor.fetchone()
-    return json.loads(row[0]) if row else None
+    if not row:return None
+    from apps.works.live_catalogue import overlay_snapshot
+    return overlay_snapshot({'works':[json.loads(row[0])]}, company)['works'][0]
