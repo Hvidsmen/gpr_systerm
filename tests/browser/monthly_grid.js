@@ -39,6 +39,10 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   const equipmentSummary=root.locator('[data-grid-section-heading=equipment]>summary');
   assert.equal(await equipmentSummary.locator('[data-grid-section-total-month="2026-11-01"] [data-grid-total-number]').innerText(),'2');
   assert.equal(await equipmentSummary.locator('[data-grid-section-total-month="2026-12-01"] [data-grid-total-number]').innerText(),'3');
+  await page.setViewportSize({width:2800,height:1040});await page.waitForTimeout(100);
+  const summaryAlignment=await page.evaluate(()=>{const header=document.querySelector('[data-grid-month="2026-11-01"]'),cell=document.querySelector('[data-grid-section-heading="equipment"] [data-grid-section-total-month="2026-11-01"]'),number=cell.querySelector('[data-grid-total-number]'),h=header.getBoundingClientRect(),c=cell.getBoundingClientRect(),n=number.getBoundingClientRect();return {left:c.left-h.left,width:c.width-h.width,center:(n.left+n.right-h.left-h.right)/2};});
+  assert(Math.abs(summaryAlignment.left)<2,'Section month total must start under its month heading');assert(Math.abs(summaryAlignment.width)<2,'Section month total must match its month heading width');assert(Math.abs(summaryAlignment.center)<2,'Section month number must be centered under its date');
+  await page.setViewportSize({width:1530,height:1040});
   const resourceDialog=page.locator('[data-plan-add-dialog]');
   await page.locator('[data-plan-add-resource=equipment]').click();await resourceDialog.waitFor({state:'visible'});
   assert(await resourceDialog.isVisible(),'Equipment dialog must reopen after saving equipment values');
