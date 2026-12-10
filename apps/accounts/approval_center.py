@@ -1,3 +1,5 @@
+import re
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from django.contrib import messages
@@ -298,8 +300,13 @@ def center(request):
         except ValidationError as exc:
             messages.error(request, '; '.join(exc.messages))
         settings_actions = {'save_stage','add_pool','remove_pool','set_default'} | graph_actions
-        suffix = '&view=graph' if action in graph_actions or request.POST.get('return_view') == 'graph' else ''
-        return redirect(request.path + '?tab=' + ('settings' if action in settings_actions else tab) + suffix)
+        params = {'tab': 'settings' if action in settings_actions else tab}
+        if action in graph_actions or request.POST.get('return_view') == 'graph':
+            params['view'] = 'graph'
+        anchor = request.POST.get('return_anchor', '')
+        if not re.fullmatch(r'graph-(?:node|route)-\d+', anchor):
+            anchor = ''
+        return redirect(request.path + '?' + urlencode(params) + ('#' + anchor if anchor else ''))
 
     instances = ApprovalRouteInstance.objects.filter(company=request.user.company).select_related(
         'initiated_by', 'template').prefetch_related('stages__assignees__user', 'events__actor')

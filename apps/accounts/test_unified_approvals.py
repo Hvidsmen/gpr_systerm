@@ -144,3 +144,27 @@ class UnifiedApprovalTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Создать черновик')
         self.assertContains(response, 'Точка входа')
+
+    def test_graph_pool_add_returns_to_the_same_graph_node(self):
+        self.client.force_login(self.admin)
+        template = ensure_template(self.company, 'RECRUITMENT', self.admin)
+        graph = published_revision(template, self.admin)
+        node = graph.nodes.filter(stage__isnull=False).select_related('stage').first()
+        url = reverse('accounts:approval_center')
+
+        page = self.client.get(url + '?tab=settings&view=graph')
+        self.assertContains(page, 'name="return_view" value="graph"')
+        self.assertContains(page, f'name="return_anchor" value="graph-node-{node.pk}"')
+
+        response = self.client.post(url, {
+            'action': 'add_pool',
+            'stage_id': node.stage_id,
+            'user_id': self.manager_alt.pk,
+            'return_view': 'graph',
+            'return_anchor': f'graph-node-{node.pk}',
+        })
+        self.assertRedirects(
+            response,
+            url + f'?tab=settings&view=graph#graph-node-{node.pk}',
+            fetch_redirect_response=False,
+        )
