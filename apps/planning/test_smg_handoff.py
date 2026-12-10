@@ -285,8 +285,22 @@ class SmgHandoffTests(TestCase):
         self.schedule=transition(self.planner,self.schedule,'submit')
         review=self.schedule.approval_reviews.get();frozen=review.snapshot
         self.schedule=transition(self.approvers['PRODUCTION_HEAD'],self.schedule,'reject','Исправить объем')
-        self.assertEqual(self.schedule.status,'DRAFT')
+        self.assertEqual(self.schedule.status,'SUBMITTED')
+        from apps.accounts.approval_routes import current_instance
+        self.assertEqual(current_instance(self.schedule,'SMG').status,'ACTIVE')
+        self.assertTrue(WorkTask.objects.filter(schedule=self.schedule,kind='APPROVAL',status='OPEN').exists())
+        self.client.force_login(self.planner)
+        response=self.client.get(reverse('planning:daily_schedule_detail',args=[self.schedule.pk]))
+        self.assertContains(response,'возвращено')
+        self.assertContains(response,'Исправить объем')
+        for index,(role,action) in enumerate([
+                ('MANAGER','approve_project'),('HR_HEAD','approve_hr'),
+                ('TECH_HEAD','approve_tech'),('RMM_SERVICE','approve_rmm'),
+                ('SECURITY_HEAD','approve_security'),('SBO_HEAD','approve_sbo')]):
+            self.schedule=transition(self.approvers[role],self.schedule,action)
+            self.assertEqual(self.schedule.status,'DRAFT' if index==5 else 'SUBMITTED')
         self.assertFalse(WorkTask.objects.filter(schedule=self.schedule,kind='APPROVAL',status='OPEN').exists())
+        self.assertEqual(current_instance(self.schedule,'SMG').status,'RETURNED')
         self.client.force_login(self.planner)
         response=self.client.get(reverse('planning:daily_schedule_detail',args=[self.schedule.pk]))
         self.assertContains(response,'data-approval-tab="history"')

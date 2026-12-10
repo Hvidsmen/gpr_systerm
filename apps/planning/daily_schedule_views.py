@@ -94,6 +94,7 @@ class DailyScheduleDetail(View):
                 if decision.action=='REJECT' and (latest_rejection is None or (decision.created_at,decision.pk)>(latest_rejection.created_at,latest_rejection.pk)):
                     latest_rejection=decision
         approved={d.section for d in decisions if d.action=='APPROVE'}
+        decided={d.section for d in decisions if d.action in {'APPROVE','REJECT'}}
         from core.plan_approval import SECTION_ACTIONS,DEPARTMENT_ROLES,ROLE_SECTIONS
         from .daily_schedule_approval import route_sections
         applicable_sections=route_sections(schedule)
@@ -106,15 +107,17 @@ class DailyScheduleDetail(View):
         legacy_project_allowed=not is_frozen(schedule) and project_approver_allowed(request.user,schedule)
         route=preview(schedule,request.user)
         route_by_section={row['code']:row for row in route}
-        decisions_by_section={decision.section:decision for decision in decisions if decision.action=='APPROVE'}
-        actions=[{'label':label,'action':SECTION_ACTIONS[section],'done':section in approved,
-                  'allowed':schedule.status=='SUBMITTED' and (authorized(request.user,schedule,section,assigned) or section=='PROJECT' and legacy_project_allowed) and section not in approved,
+        decisions_by_section={decision.section:decision for decision in decisions if decision.action in {'APPROVE','REJECT'}}
+        actions=[{'label':label,'action':SECTION_ACTIONS[section],'done':section in decided,
+                  'approved':section in approved,
+                  'returned':bool(decisions_by_section.get(section) and decisions_by_section[section].action=='REJECT'),
+                  'allowed':schedule.status=='SUBMITTED' and (authorized(request.user,schedule,section,assigned) or section=='PROJECT' and legacy_project_allowed) and section not in decided,
                   'owners':route_by_section.get(section,{}).get('owners',[]),'decision':decisions_by_section.get(section)}
                  for section,label,assigned in SECTIONS
                  if section in applicable_sections and not (section in {'SECURITY','SBO'} and schedule.status in {'APPROVED','APPLIED','ARCHIVED'} and section not in approved)]
         own_section=ROLE_SECTIONS.get(role)
         own_assigned=dict((section,assigned) for section,_,assigned in SECTIONS).get(own_section)
-        can_return_stage=bool(own_section and own_section not in approved and (
+        can_return_stage=bool(own_section and own_section not in decided and (
             authorized(request.user,schedule,own_section,own_assigned) or own_section=='PROJECT' and legacy_project_allowed))
         admin_price_override=schedule.status=='SUBMITTED' and ready and not checked and role=='ADMIN'
         from apps.accounts.approval_routes import current_instance,route_block

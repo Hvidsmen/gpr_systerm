@@ -184,7 +184,8 @@ def sync_version(version):
     for task in WorkTask.objects.filter(version=version,review__isnull=False,status__in=ACTIVE).exclude(kind='REMARK'):
         if task.review_id!=(review.pk if review else None) or version.status not in {'SUBMITTED','APPROVED','COMPLETED'}:state(task,'SUPERSEDED',text='Раунд согласования заменен или возвращен на доработку.')
     if not review or version.status not in {'SUBMITTED','APPROVED','COMPLETED'}:return
-    decisions={d.section:d for d in review.decisions.filter(action='APPROVE')}
+    outcomes={d.section:d for d in review.decisions.filter(action__in=['APPROVE','REJECT'])}
+    decisions={section:decision for section,decision in outcomes.items() if decision.action=='APPROVE'}
     if version.status in {'APPROVED','COMPLETED'}:
         mapping={**ROLE_SECTIONS,'CEO':'CEO','ESTIMATOR':'ESTIMATE'}
         for task in WorkTask.objects.filter(review=review,status__in=ACTIVE).exclude(kind='REMARK'):
@@ -205,8 +206,10 @@ def sync_version(version):
             active_ids.append(task.pk)
             if task.status=='OPEN' and task.assigned_to_id!=owner.pk:
                 task.assigned_to=owner;task.save(update_fields=['assigned_to']);event(task,None,'Переназначено','Изменился согласующий этапа.')
-            if task.status=='SUPERSEDED' and section not in decisions:state(task,'OPEN',text='Согласование разделов продолжается параллельно с проверкой цен.')
-            if section in decisions:state(task,'DONE',decisions[section].actor,decisions[section].comment)
+            if task.status=='SUPERSEDED' and section not in outcomes:state(task,'OPEN',text='Согласование разделов продолжается параллельно с проверкой цен.')
+            if section in outcomes:
+                outcome=outcomes[section]
+                state(task,'DONE' if outcome.action=='APPROVE' else 'SUPERSEDED',outcome.actor,outcome.comment)
             if task.status=='OPEN':
                 from apps.accounts.approval_mail import queue_task
                 queue_task(task,'GPR',section,owner)

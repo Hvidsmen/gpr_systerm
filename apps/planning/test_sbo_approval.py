@@ -30,14 +30,14 @@ class SboApprovalTests(TestCase):
 
     def gpr(self):
         estimator_check(self.version, self.planner)
-        self.version = transition(self.version, self.manager, 'submit')
+        self.version = transition(self.version, self.planner, 'submit')
         return self.version
 
     def smg(self):
         schedule = create(self.planner, self.obj, fixtures.JAN)
         add_entry(self.planner, schedule, {'kind': 'work', 'work': self.simple})
         estimator_check(schedule, self.planner)
-        return smg_transition(self.manager, schedule, 'submit')
+        return smg_transition(self.planner, schedule, 'submit')
 
     def other_departments(self, owner, daily=False):
         for section, _, role, action in DEPARTMENTS:
@@ -90,16 +90,17 @@ class SboApprovalTests(TestCase):
 
     def test_sbo_return_requires_reason_and_new_round_requires_new_sbo_decision(self):
         version = self.gpr(); old = current_review(version)
-        transition(version, self.sbo, 'approve_sbo')
         with self.assertRaises(ValidationError):
             transition(version, self.sbo, 'reject', ' ')
         version = transition(version, self.sbo, 'reject', 'Уточнить обеспечение')
+        self.assertEqual(version.status, 'SUBMITTED')
+        version = self.other_departments(version)
         self.assertEqual(version.status, 'REJECTED')
         estimator_check(version, self.planner)
-        version = transition(version, self.manager, 'submit')
+        version = transition(version, self.planner, 'submit')
         self.assertEqual(version.approval_round, 2)
         self.assertFalse(current_review(version).decisions.filter(section='SBO').exists())
-        self.assertTrue(old.decisions.filter(section='SBO', action='APPROVE').exists())
+        self.assertTrue(old.decisions.filter(section='SBO', action='REJECT').exists())
 
     def test_smg_parallel_sbo_task_and_required_final_confirmation(self):
         schedule = self.smg(); review = smg_review(schedule)
@@ -121,10 +122,11 @@ class SboApprovalTests(TestCase):
         schedule = self.smg()
         with self.assertRaises(PermissionDenied):
             smg_transition(self.approvers['SECURITY_HEAD'], schedule, 'approve_sbo')
-        schedule = smg_transition(self.sbo, schedule, 'approve_sbo')
         with self.assertRaises(ValidationError):
             smg_transition(self.sbo, schedule, 'reject', '')
         schedule = smg_transition(self.sbo, schedule, 'reject', 'Уточнить СМГ')
+        self.assertEqual(schedule.status, 'SUBMITTED')
+        schedule = self.other_departments(schedule, True)
         self.assertEqual(schedule.status, 'DRAFT')
 
     def migrate_tasks(self):

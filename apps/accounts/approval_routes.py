@@ -231,6 +231,24 @@ def _activate_first(instance):
         waiting.filter(pk=first.pk).update(status='PENDING')
 
 
+def _finish_or_advance(instance, actor):
+    """Advance a completed wave, or finish it after collecting every return."""
+    if instance.stages.filter(status='PENDING').exists():
+        return
+    if instance.stages.filter(status='RETURNED').exists():
+        instance.status = 'RETURNED'
+        instance.completed_at = timezone.now()
+        instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+        return
+    if instance.stages.filter(status='WAITING').exists():
+        _activate_first(instance)
+        return
+    instance.status = 'APPROVED'
+    instance.completed_at = timezone.now()
+    instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+    ApprovalRouteEvent.objects.create(instance=instance, event='COMPLETE', actor=actor)
+
+
 @transaction.atomic
 def start(document, process, initiator, selections=None, round_number=1):
     rows = require_route(document, process, selections)
@@ -312,25 +330,32 @@ def decision(instance, stage_code, user, approved, comment=''):
             if task:
                 state(task, 'DONE' if approved else 'SUPERSEDED', user, comment or 'Решение сохранено.')
     if not approved:
-        stage.status = 'RETURNED'; instance.status = 'RETURNED'; instance.completed_at = timezone.now()
-        stage.save(update_fields=['status', 'updated_at'])
-        instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+        collect_parallel = instance.process in {'GPR', 'SMG'} and stage.launch_mode == 'PARALLEL'
+        if not collect_parallel:
+            stage.status = 'RETURNED'; instance.status = 'RETURNED'; instance.completed_at = timezone.now()
+            stage.save(update_fields=['status', 'updated_at'])
+            instance.save(update_fields=['status', 'completed_at', 'updated_at'])
+            ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='RETURN', actor=user, comment=comment)
+            return instance
+        remaining = stage.assignees.filter(is_active=True, status='PENDING').exists()
+        if stage.decision_rule == 'ANY' or not remaining:
+            stage.status = 'RETURNED'
+            stage.save(update_fields=['status', 'updated_at'])
+            if stage.decision_rule == 'ANY':
+                stage.assignees.filter(is_active=True, status='PENDING').update(status='CANCELLED', is_active=False)
         ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='RETURN', actor=user, comment=comment)
+        _finish_or_advance(instance, user)
         return instance
     remaining = stage.assignees.filter(is_active=True, status='PENDING').exists()
     if stage.decision_rule == 'ANY' or not remaining:
-        stage.status = 'APPROVED'
+        stage.status = ('RETURNED' if stage.assignees.filter(is_active=True, status='RETURNED').exists()
+            else 'APPROVED')
         stage.save(update_fields=['status', 'updated_at'])
         if stage.decision_rule == 'ANY':
             stage.assignees.filter(is_active=True, status='PENDING').update(status='CANCELLED', is_active=False)
     ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='DECISION', actor=user, comment=comment,
         details={'approved': True})
-    if not instance.stages.filter(status__in=['WAITING', 'PENDING']).exists():
-        instance.status = 'APPROVED'; instance.completed_at = timezone.now()
-        instance.save(update_fields=['status', 'completed_at', 'updated_at'])
-        ApprovalRouteEvent.objects.create(instance=instance, event='COMPLETE', actor=user)
-    elif not instance.stages.filter(status='PENDING').exists():
-        _activate_first(instance)
+    _finish_or_advance(instance, user)
     return instance
 
 

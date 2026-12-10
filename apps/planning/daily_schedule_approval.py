@@ -60,6 +60,17 @@ def handoff(estimate):
 def current(schedule):return schedule.approval_reviews.defer('snapshot').filter(number=schedule.approval_round).first()
 
 
+def decided_sections(review):
+    return set(review.decisions.filter(action__in=['APPROVE','REJECT']).values_list('section',flat=True)) if review else set()
+
+
+def rejection_summary(review):
+    rows=review.decisions.filter(action='REJECT').order_by('created_at','pk')
+    labels={section:label for section,label,_ in SECTIONS}
+    labels.update({'ESTIMATE':'Сметчик','CEO':'Генеральный директор','ADMIN':'Администратор'})
+    return '; '.join(f'{labels.get(row.section,row.section)}: {row.comment}' for row in rows)
+
+
 def route_sections(schedule):
     from apps.accounts.approval_routes import current_instance
     instance = current_instance(schedule, 'SMG')
@@ -77,7 +88,8 @@ def sync(schedule):
     for task in WorkTask.objects.filter(schedule=schedule,schedule_review__isnull=False,status__in=ACTIVE):
         if not review or task.schedule_review_id!=review.pk or schedule.status not in {'SUBMITTED','APPROVED','APPLIED'}:state(task,'SUPERSEDED',text='Раунд согласования СМГ завершен или заменен.')
     if not review:return
-    decisions={d.section:d for d in review.decisions.filter(action='APPROVE')}
+    outcomes={d.section:d for d in review.decisions.filter(action__in=['APPROVE','REJECT'])}
+    decisions={section:decision for section,decision in outcomes.items() if decision.action=='APPROVE'}
     required=route_sections(schedule)
     if schedule.status=='APPLIED':
         for task in WorkTask.objects.filter(schedule_review=review,kind='APPROVAL',status__in=ACTIVE):state(task,'DONE')
@@ -102,10 +114,12 @@ def sync(schedule):
                 schedule_review=review,construction_object_id=schedule.construction_object_id,
                 due_date=timezone.localdate()+timedelta(days=2))
             active_ids.append(task.pk)
-            if task.status=='SUPERSEDED' and section not in decisions:state(task,'OPEN')
+            if task.status=='SUPERSEDED' and section not in outcomes:state(task,'OPEN')
             if task.status=='OPEN' and task.assigned_to_id!=owner.pk:
                 task.assigned_to=owner;task.save(update_fields=['assigned_to'])
-            if section in decisions:state(task,'DONE',decisions[section].actor)
+            if section in outcomes:
+                outcome=outcomes[section]
+                state(task,'DONE' if outcome.action=='APPROVE' else 'SUPERSEDED',outcome.actor,outcome.comment)
             if task.status=='OPEN':
                 from apps.accounts.approval_mail import queue_task
                 queue_task(task,'SMG',section,owner)
@@ -125,7 +139,7 @@ def transition(user,schedule,action,comment=''):
     schedule=DailySchedule.objects.select_for_update().select_related('source').defer('source__snapshot').get(pk=schedule.pk,company=user.company)
     from core.permissions import require_planning_object
     require_planning_object(user,schedule.construction_object_id)
-    role=role_code(user);review=current(schedule)
+    role=role_code(user);review=current(schedule);round_returned=False
     if action=='submit':
         from .preparation import require_submission
         require_submission(user,schedule)
@@ -159,35 +173,57 @@ def transition(user,schedule,action,comment=''):
         late_estimator_reject=schedule.status=='APPROVED' and action=='reject' and role in ESTIMATOR_ROLES|{'ADMIN'}
         if (schedule.status!='SUBMITTED' and not late_estimator_reject) or not review:raise ValidationError('СМГ не находится на согласовании.')
         approved=set(review.decisions.filter(action='APPROVE').values_list('section',flat=True))
+        decided=decided_sections(review)
         required=route_sections(schedule)
         if role=='CEO' and not required<=approved:raise ValidationError('Дождитесь согласования всех применимых служб маршрута.')
         if action=='reject':
-            if schedule.status=='SUBMITTED' and role in DEPARTMENT_ROLES and section in approved:
+            if schedule.status=='SUBMITTED' and role in DEPARTMENT_ROLES and section in decided:
                 raise ValidationError('Ваш этап уже согласован. Отменить принятое решение и вернуть СМГ на доработку нельзя.')
             if role=='ESTIMATOR' and not schedule.estimate_reviews.filter(assigned_to=user,status='OPEN').exists():raise PermissionDenied
             if not comment.strip():raise ValidationError('Укажите причину возврата.')
             schedule.status='DRAFT'
-            schedule.estimate_reviews.filter(status='APPROVED').update(status='REJECTED',fingerprint='',comment=comment)
         else:
             if review.fingerprint!=estimate_review.signature(schedule):raise ValidationError('СМГ изменился после отправки. Верните его на доработку.')
-            if section in approved:raise ValidationError('Раздел уже согласован.')
+            if section in decided:raise ValidationError('Раздел уже согласован.')
             if action=='approve':
                 if not required<=approved:raise ValidationError('Дождитесь согласования всех применимых служб маршрута.')
                 if role!='ADMIN':estimate_review.require_approved(schedule)
                 from .smg_variants import require_available
                 require_available(schedule)
                 schedule.status='APPROVED'
+        round_returned=action=='reject'
+        decision_action='REJECT' if action=='reject' else 'APPROVE'
+        decision_actor=user
+        decision_role=role
         from apps.accounts.approval_routes import current_instance,decision as unified_decision
         instance=current_instance(schedule,'SMG')
         if instance and instance.status=='ACTIVE' and instance.stages.filter(code=section,status='PENDING').exists():
             unified_decision(instance,section,user,action!='reject',comment)
-            instance_stage=instance.stages.get(code=section)
-            if action!='reject' and instance_stage.status=='PENDING':
-                if action=='approve':schedule.status='SUBMITTED'
+            instance.refresh_from_db(fields=['status'])
+            instance_stage=instance.stages.prefetch_related('assignees__user').get(code=section)
+            if instance_stage.status=='PENDING':
+                schedule.status='SUBMITTED'
                 schedule.save(update_fields=['status','approval_round','updated_at'])
                 sync(schedule)
                 return schedule
-        DailyScheduleDecision.objects.create(company=user.company,review=review,section=section,action='REJECT' if action=='reject' else 'APPROVE',actor=user,actor_name=user.get_full_name() or user.username,actor_role=role,comment=comment)
+            if instance_stage.status=='RETURNED':
+                returned=list(instance_stage.assignees.filter(status='RETURNED').select_related('user'))
+                if returned:
+                    decision_actor=returned[0].user
+                    decision_role=role_code(decision_actor)
+                    comment='; '.join(row.comment for row in returned if row.comment)
+                decision_action='REJECT'
+            if instance.status=='ACTIVE':
+                schedule.status='SUBMITTED';round_returned=False
+            elif instance.status=='RETURNED':
+                schedule.status='DRAFT';round_returned=True
+        DailyScheduleDecision.objects.create(company=user.company,review=review,section=section,
+            action=decision_action,actor=decision_actor,
+            actor_name=decision_actor.get_full_name() or decision_actor.username,
+            actor_role=decision_role,comment=comment)
+        if round_returned:
+            comment=rejection_summary(review)
+            schedule.estimate_reviews.filter(status='APPROVED').update(status='REJECTED',fingerprint='',comment=comment)
     schedule.save(update_fields=['status','approval_round','updated_at'])
     if action=='approve':
         # Final approval is the lifecycle boundary: the approved SMG becomes
@@ -200,7 +236,7 @@ def transition(user,schedule,action,comment=''):
         submitted(schedule,user)
         from .task_services import state,ACTIVE
         for task in WorkTask.objects.filter(schedule=schedule,key__startswith='smg-repair:',status__in=ACTIVE):state(task,'DONE',user,'Исправленный СМГ отправлен на согласование.')
-    if action=='reject':
+    if round_returned:
         from .task_services import ensure
         latest=schedule.estimate_reviews.order_by('-pk').first();assigned=planner(schedule,latest) if latest else schedule.created_by
         ensure(schedule.company,f'smg-repair:{schedule.pk}:{schedule.approval_round}',kind='MANUAL',title='Доработать дневной СМГ и повторно проверить у сметчика',description=comment,assigned_to=assigned,created_by=user,schedule=schedule,construction_object_id=schedule.construction_object_id)

@@ -123,23 +123,48 @@ class ApprovalWorkflowTests(TestCase):
         self.assertContains(response,'Решение сохранено.')
         self.assertTrue(current_review(version).decisions.filter(section='HR',actor=owner,comment='Согласовано из письма').exists())
 
-    def test_every_head_can_return_whole_plan_with_required_reason(self):
-        for code in ['MANAGER', 'PRODUCTION_HEAD', 'HR_HEAD', 'TECH_HEAD', 'RMM_SERVICE', 'SECURITY_HEAD', 'SBO_HEAD']:
-            version = self.submit()
-            with self.assertRaises(ValidationError):
-                GlobalPlanService.transition(version, self.approvers[code], 'reject', '  ')
-            version = GlobalPlanService.transition(version, self.approvers[code], 'reject', 'Изменить состав')
-            self.assertEqual(version.status, 'REJECTED')
-            row = version.work_allocations.first()
-            row.quantity += 5
-            row.save()
-            self.assertEqual(current_review(version).decisions.last().comment, 'Изменить состав')
+    def test_parallel_returns_are_collected_before_whole_plan_is_returned(self):
+        version = self.submit()
+        review = current_review(version)
+        with self.assertRaises(ValidationError):
+            GlobalPlanService.transition(version, self.approvers['PRODUCTION_HEAD'], 'reject', '  ')
+
+        version = GlobalPlanService.transition(
+            version, self.approvers['PRODUCTION_HEAD'], 'reject', 'Изменить объёмы')
+        self.assertEqual(version.status, 'SUBMITTED')
+        from apps.accounts.approval_routes import current_instance
+        self.assertEqual(current_instance(version, 'GPR').status, 'ACTIVE')
+        version = GlobalPlanService.transition(
+            version, self.approvers['HR_HEAD'], 'reject', 'Изменить состав')
+        self.assertEqual(version.status, 'SUBMITTED')
+        self.assertTrue(review.decisions.filter(section='PRODUCTION', action='REJECT').exists())
+        self.assertTrue(review.decisions.filter(section='HR', action='REJECT').exists())
+        self.assertTrue(WorkTask.objects.filter(review=review, status='OPEN').exists())
+
+        approvals = [
+            ('MANAGER', 'approve_project'), ('TECH_HEAD', 'approve_tech'),
+            ('RMM_SERVICE', 'approve_rmm'), ('SECURITY_HEAD', 'approve_security'),
+            ('SBO_HEAD', 'approve_sbo'),
+        ]
+        for index, (code, action) in enumerate(approvals):
+            version = GlobalPlanService.transition(version, self.approvers[code], action)
+            self.assertEqual(version.status, 'REJECTED' if index == len(approvals) - 1 else 'SUBMITTED')
+        self.assertIn('Изменить объёмы', version.comment)
+        self.assertIn('Изменить состав', version.comment)
+        self.assertEqual(current_instance(version, 'GPR').status, 'RETURNED')
+        self.assertFalse(WorkTask.objects.filter(review=review, status='OPEN').exists())
 
     def test_return_creates_fresh_round_preserving_previous_snapshot(self):
         version = self.submit()
         old = deepcopy(current_review(version).snapshot)
         version = GlobalPlanService.transition(version, self.approvers['HR_HEAD'], 'approve_hr')
         version = GlobalPlanService.transition(version, self.approvers['PRODUCTION_HEAD'], 'reject', 'Переделать объёмы')
+        for code, action in [
+                ('MANAGER', 'approve_project'), ('TECH_HEAD', 'approve_tech'),
+                ('RMM_SERVICE', 'approve_rmm'), ('SECURITY_HEAD', 'approve_security'),
+                ('SBO_HEAD', 'approve_sbo')]:
+            version = GlobalPlanService.transition(version, self.approvers[code], action)
+        self.assertEqual(version.status, 'REJECTED')
         row = version.work_allocations.first()
         row.quantity = 100
         row.save()

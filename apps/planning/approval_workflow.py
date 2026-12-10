@@ -16,6 +16,15 @@ def approved_sections(review):
     return set(review.decisions.filter(action='APPROVE').values_list('section', flat=True)) if review else set()
 
 
+def decided_sections(review):
+    return set(review.decisions.filter(action__in=['APPROVE', 'REJECT']).values_list('section', flat=True)) if review else set()
+
+
+def rejection_summary(review):
+    rows = review.decisions.filter(action='REJECT').order_by('created_at', 'pk')
+    return '; '.join(f'{row.get_section_display()}: {row.comment}' for row in rows)
+
+
 def route_sections(review):
     if not review:
         return set(REQUIRED_SECTIONS)
@@ -105,7 +114,7 @@ def transition(version, user, action, comment=''):
     elif action in {s[3] for s in SECTIONS}:
         if version.status != 'SUBMITTED':
             raise ValidationError('Согласовать раздел можно только у отправленного плана.')
-        if section in approved_sections(review):
+        if section in decided_sections(review):
             raise ValidationError('Раздел уже согласован в этом раунде.')
     elif action == 'approve':
         admin_override=role=='ADMIN' and departments_ready(review)
@@ -118,7 +127,7 @@ def transition(version, user, action, comment=''):
         version.approved_by = user
         version.approved_at = timezone.now()
     elif action == 'reject':
-        if version.status == 'SUBMITTED' and role in DEPARTMENT_ROLES and ROLE_SECTIONS.get(role) in approved_sections(review):
+        if version.status == 'SUBMITTED' and role in DEPARTMENT_ROLES and ROLE_SECTIONS.get(role) in decided_sections(review):
             raise ValidationError('Ваш этап уже согласован. Отменить принятое решение и вернуть план на доработку нельзя.')
         permitted = version.status == 'SUBMITTED' and (role != 'CEO' or ready(review))
         permitted |= version.status == 'APPROVED' and role in {'CEO', 'ADMIN'}
@@ -140,28 +149,46 @@ def transition(version, user, action, comment=''):
         version.status = 'COMPLETED'
     else:
         raise ValidationError('Неизвестное действие согласования.')
+    round_returned = False
+    decision_actor = user
+    decision_role = role
     if action not in {'submit','complete'}:
         from apps.accounts.approval_routes import current_instance,decision as unified_decision
         instance=current_instance(version,'GPR')
         if instance and instance.status=='ACTIVE' and instance.stages.filter(code=section,status='PENDING').exists():
             unified_decision(instance,section,user,action!='reject',comment)
-            instance_stage=instance.stages.get(code=section)
-            if action!='reject' and instance_stage.status=='PENDING':
-                if action=='approve':
-                    version.status='SUBMITTED';version.approved_by=None;version.approved_at=None
+            instance.refresh_from_db(fields=['status'])
+            instance_stage=instance.stages.prefetch_related('assignees__user').get(code=section)
+            if instance_stage.status=='PENDING':
+                version.status='SUBMITTED';version.approved_by=None;version.approved_at=None
                 with authorized_transition(version.pk):
                     version.save()
                 from .task_services import sync_version
                 sync_version(version)
                 return version
+            if instance_stage.status=='RETURNED':
+                returned=list(instance_stage.assignees.filter(status='RETURNED').select_related('user'))
+                if returned:
+                    decision_actor=returned[0].user
+                    decision_role=role_code(decision_actor)
+                    comment='; '.join(row.comment for row in returned if row.comment)
+                event='REJECT'
+            if instance.status=='ACTIVE':
+                version.status='SUBMITTED';version.approved_by=None;version.approved_at=None
+            elif instance.status=='RETURNED':
+                round_returned=True
+                version.status='REJECTED';version.approved_by=None;version.approved_at=None
     GlobalPlanDecision.objects.create(company=version.company, review=review, section=section,
-        action=event, actor=user, actor_name=user.get_full_name() or user.username,
-        actor_role=role, comment=comment)
+        action=event, actor=decision_actor, actor_name=decision_actor.get_full_name() or decision_actor.username,
+        actor_role=decision_role, comment=comment)
+    if round_returned:
+        version.comment = rejection_summary(review)
     with authorized_transition(version.pk):
         version.save()
     from .task_services import sync_version,create_repair,state
     sync_version(version)
-    if action=='reject':create_repair(version,user,comment)
+    if round_returned or action=='reject' and version.status=='REJECTED':
+        create_repair(version,user,version.comment or comment)
     if action=='submit':
         from .preparation import submitted
         submitted(version,user)
@@ -176,6 +203,7 @@ def panel(version, user):
         review__version=version, action='REJECT',
     ).select_related('actor').order_by('-created_at', '-pk').first()
     approved = approved_sections(review)
+    decided = decided_sections(review)
     role = approval_role(user)
     submitted = version.status == 'SUBMITTED'
     from .approval_route import authorized,preview
@@ -191,7 +219,7 @@ def panel(version, user):
     for section, label, assigned, action in SECTIONS:
         if review and section not in applicable_sections:continue
         if section in {'SECURITY','SBO'} and version.status in {'APPROVED','COMPLETED'} and section not in approved:continue
-        decision = review.decisions.filter(section=section, action='APPROVE').first() if review else None
+        decision = review.decisions.filter(section=section, action__in=['APPROVE', 'REJECT']).first() if review else None
         allowed=authorized(user,version,section,assigned)
         if section=='PROJECT':
             from .approval_route import is_frozen
@@ -200,12 +228,12 @@ def panel(version, user):
                 allowed=allowed or project_approver_allowed(user,version)
         sections.append({'label': label, 'decision': decision,
                          'approved': section in approved and version.status not in ['DRAFT', 'REJECTED'],
-                         'action': action, 'can_approve': submitted and allowed and not decision,
+                         'action': action, 'can_approve': submitted and allowed and section not in decided,
                          'owners':route_by_section.get(section,{}).get('owners',[])})
     profile_ready=departments_ready(review)
     admin_price_override=submitted and role=='ADMIN' and profile_ready and not estimator_decision
     own_section=ROLE_SECTIONS.get(role)
-    own_stage_open=bool(own_section and own_section not in approved)
+    own_stage_open=bool(own_section and own_section not in decided)
     from apps.accounts.approval_routes import current_instance,route_block
     unified_instance=current_instance(version,'GPR')
     return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),

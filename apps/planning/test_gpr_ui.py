@@ -13,6 +13,17 @@ class SingleGPRTests(TestCase):
     handoff=fixtures.PreparationTests.handoff
     checked=fixtures.PreparationTests.checked
 
+    def finish_parallel_after_production_return(self, version):
+        from apps.accounts.approval_routes import current_instance
+        actions={'PROJECT':'approve_project','HR':'approve_hr','TECH':'approve_tech',
+            'RMM':'approve_rmm','SECURITY':'approve_security','SBO':'approve_sbo'}
+        instance=current_instance(version,'GPR')
+        for section,action in actions.items():
+            stage=instance.stages.get(code=section)
+            owner=stage.assignees.filter(is_active=True).select_related('user').first().user
+            version=GlobalPlanService.transition(version,owner,action)
+        return version
+
     def test_handoff_returns_to_same_gpr_and_reuses_active_tasks(self):
         self.client.force_login(self.planner)
         page=reverse('planning:workspace_edit',args=[self.version.pk])
@@ -54,7 +65,12 @@ class SingleGPRTests(TestCase):
         self.client.force_login(self.planner)
         self.assertEqual(self.client.post(url,{}).status_code,403)
         self.version.refresh_from_db()
-        GlobalPlanService.transition(self.version,self.approvers['PRODUCTION_HEAD'],'reject','Уточните объёмы')
+        self.version=GlobalPlanService.transition(self.version,self.approvers['PRODUCTION_HEAD'],'reject','Уточните объёмы')
+        response=self.client.get(url)
+        self.assertNotContains(response,'id="allocation-editor"')
+        self.assertContains(response,'Возвращено')
+        self.assertContains(response,'Уточните объёмы')
+        self.version=self.finish_parallel_after_production_return(self.version)
         response=self.client.get(url)
         self.assertContains(response,'id="allocation-editor"')
         self.assertContains(response,'Уточните объёмы')
@@ -64,6 +80,7 @@ class SingleGPRTests(TestCase):
         self.handoff();self.checked();preparation.ready(self.manager,self.version)
         version=GlobalPlanService.transition(self.version,self.manager,'submit')
         version=GlobalPlanService.transition(version,self.approvers['PRODUCTION_HEAD'],'reject','Уточните объёмы')
+        version=self.finish_parallel_after_production_return(version)
         self.client.force_login(self.planner)
         response=self.client.get(reverse('planning:workspace_edit',args=[version.pk]))
         self.assertContains(response,'data-approval-tab="history"')
