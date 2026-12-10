@@ -55,8 +55,10 @@ class MovementReviewRequestTests(TestCase):
         self.admin.email='movement-admin@example.org';self.admin.save(update_fields=['email'])
         CompanyMailSettings.objects.create(company=self.company,host='smtp.example.org',port=25,security='NONE',
             from_email='portal@example.org',portal_url='http://portal.example.org/')
-        manager=User.objects.create_user(username='mail-manager',company=self.company,role=Role.objects.get(code='MANAGER'))
-        site_chief=User.objects.create_user(username='mail-site-chief',company=self.company,role=Role.objects.get(code='SITE_CHIEF'))
+        manager=User.objects.create_user(username='mail-manager',company=self.company,role=Role.objects.get(code='MANAGER'),
+            email='manager@example.org')
+        site_chief=User.objects.create_user(username='mail-site-chief',company=self.company,role=Role.objects.get(code='SITE_CHIEF'),
+            email='site-chief@example.org')
         replace(company=self.company,process='MOVEMENT',stage_code='MANAGER',user=manager,actor=self.admin,
             construction_object=self.obj,camp=self.camp)
         replace(company=self.company,process='MOVEMENT',stage_code='SITE_CHIEF',user=site_chief,actor=self.admin,
@@ -69,7 +71,8 @@ class MovementReviewRequestTests(TestCase):
         self.assertEqual(notices.count(),2)
         self.assertEqual(set(notices.values_list('status',flat=True)),{'SENT'})
         self.assertEqual(len(mail.outbox),2)
-        self.assertTrue(all(message.to==[self.admin.email] for message in mail.outbox))
+        self.assertEqual({message.to[0] for message in mail.outbox},{manager.email,site_chief.email})
+        self.assertNotIn(self.admin.email,{message.to[0] for message in mail.outbox})
         html=mail.outbox[0].alternatives[0].content
         self.assertIn('Этап согласования',html)
         self.assertIn('Сотрудник',html);self.assertIn('Причина',html);self.assertIn('Маршрут',html)
@@ -148,6 +151,25 @@ class MovementReviewRequestTests(TestCase):
         row=MovementReviewRequest.objects.get();row.construction_object=self.obj;row.save(update_fields=['construction_object','updated_at'])
         with self.assertRaises(PermissionDenied):decide(first,row,True,'Старый ответственный')
         decide(selected,row,True,'Назначенный ответственный');row.refresh_from_db()
+        self.assertEqual(row.approval_route['MANAGER']['status'],'APPROVED')
+
+    def test_named_department_approver_gets_task_and_can_decide_without_manager_role(self):
+        from apps.accounts.approval_assignments import add
+        from apps.planning.task_services import is_executor,visible
+        from .departure_workflow import decide
+        selected=User.objects.create_user(username='rmm-surname-approver',company=self.company,
+            role=Role.objects.get(code='HR_HEAD'),last_name='Ворожцов',first_name='Тест')
+        add(company=self.company,process='MOVEMENT',stage_code='MANAGER',user=selected,actor=self.admin,
+            department_pattern='РММ; механизация',position_pattern='водитель; машинист')
+        self.employee.zup_department='Служба РММ';self.employee.save(update_fields=['zup_department','updated_at'])
+
+        housing.request_moves(self.personnel,'ARRIVAL',self.camp,timezone.localdate(),[self.person])
+
+        row=MovementReviewRequest.objects.get();task=WorkTask.objects.get(key=f'personnel-movement-approval:{row.pk}')
+        self.assertEqual(row.department_name,'Служба РММ')
+        self.assertTrue(visible(selected).filter(pk=task.pk).exists())
+        self.assertTrue(is_executor(selected,task))
+        decide(selected,row,True,'Согласовано по матрице подразделения');row.refresh_from_db()
         self.assertEqual(row.approval_route['MANAGER']['status'],'APPROVED')
 
     def test_first_gate_cancels_only_after_both_roles_reject(self):

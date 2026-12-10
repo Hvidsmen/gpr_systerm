@@ -263,6 +263,7 @@ def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',
             from_camp=camp if kind!='ARRIVAL' else None,to_camp=target if kind=='TRANSFER' else camp if kind=='ARRIVAL' else None,
             departure_destination=departure_destination if kind=='DEPARTURE' else 'CAMP' if kind=='TRANSFER' else '',requested_by=user,approval_batch=approval_batch,
             employment_kind='TRANSFER' if kind=='TRANSFER' else 'STAFF',planning_position_name=planning_position_name(person,day),position_name=employee.display_position if employee else '',
+            department_name=employee.display_department if employee else '',
             construction_object=construction_object,site_object=site_object,site=site_object.name if site_object else request_camp.name,phone=phone,
             base_city=normalized_base_city,travel_status='Ожидается',note=comment))
     for row in rows:

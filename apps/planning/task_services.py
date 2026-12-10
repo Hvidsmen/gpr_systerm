@@ -11,6 +11,26 @@ from apps.accounts.models import User
 from .models import WorkTask,WorkTaskEvent,DailyTaskCursor,EstimateReviewTask,GlobalPlanVersion,CarryoverReviewTask
 
 ACTIVE={'OPEN','IN_REVIEW'}
+MOVEMENT_ROLES={'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY',
+    'CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'}
+
+
+def movement_task_filter(user,codes):
+    """Limit named non-role approvers to movement tasks they may currently decide."""
+    if codes & MOVEMENT_ROLES:
+        return Q(key__startswith='personnel-movement-')
+    from apps.accounts.models import ApprovalAssignment
+    if not ApprovalAssignment.objects.filter(company=user.company,process='MOVEMENT',user=user,is_active=True).exists():
+        return Q(pk__in=[])
+    from apps.accounts.approval_assignments import authorized
+    from apps.personnel.departure_workflow import active_route_roles,movement_scope,task_route_rows
+    task_ids=[]
+    for task in WorkTask.objects.filter(company=user.company,status__in=ACTIVE,
+            key__startswith='personnel-movement-').only('pk','key','company_id'):
+        if any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
+                for row in task_route_rows(task) for stage in active_route_roles(row)):
+            task_ids.append(task.pk)
+    return Q(pk__in=task_ids)
 
 
 def filter_scope(query, user, scope):
@@ -19,7 +39,7 @@ def filter_scope(query, user, scope):
     if scope == 'all' and role_code(user) in {'ADMIN', 'OBSERVER', 'CEO'}:
         return query
     codes=role_codes(user)
-    movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
+    movement=movement_task_filter(user,codes)
     recruitment=Q(key__startswith='personnel-recruitment-approval:') if codes & {'MANAGER','SITE_CHIEF','LABOR_ECONOMIST'} else Q(pk__in=[])
     estimate_team=Q(kind='ESTIMATE') if ESTIMATOR_HEAD in codes else Q(pk__in=[])
     return query.filter(Q(assigned_to=user) | Q(assigned_to__isnull=True, target_role__in=codes) | movement | recruitment | estimate_team)
@@ -106,7 +126,7 @@ def visible(user):
         q=q.filter(Q(construction_object__in=user.assigned_objects.filter(company=user.company))|Q(construction_object__isnull=True))
     codes=role_codes(user)
     if codes.isdisjoint({'ADMIN','OBSERVER','CEO'}):
-        movement=Q(key__startswith='personnel-movement-') if codes & {'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY','CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'} else Q(pk__in=[])
+        movement=movement_task_filter(user,codes)
         recruitment=Q(key__startswith='personnel-recruitment-approval:') if codes & {'MANAGER','SITE_CHIEF','LABOR_ECONOMIST'} else Q(pk__in=[])
         estimate_team=Q(kind='ESTIMATE') if ESTIMATOR_HEAD in codes else Q(pk__in=[])
         q=q.filter(Q(assigned_to=user)|Q(created_by=user)|Q(assigned_to__isnull=True,target_role__in=codes)|movement|recruitment|estimate_team)

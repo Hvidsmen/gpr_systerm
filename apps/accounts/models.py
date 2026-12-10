@@ -152,21 +152,29 @@ class ApprovalAssignment(BaseTimestampedModel):
         on_delete=models.PROTECT, related_name='approval_assignments', verbose_name='Строительный объект')
     camp = models.ForeignKey('personnel.Camp', null=True, blank=True, on_delete=models.PROTECT,
         related_name='approval_assignments', verbose_name='Местонахождение')
+    department_pattern = models.CharField('Подразделение содержит', max_length=500, blank=True,
+        help_text='Несколько вариантов разделяются точкой с запятой.')
+    position_pattern = models.CharField('Должность содержит', max_length=500, blank=True,
+        help_text='Несколько вариантов разделяются точкой с запятой.')
     user = models.ForeignKey(User, on_delete=models.PROTECT, related_name='approval_assignments', verbose_name='Согласующий')
     is_active = models.BooleanField('Действует', default=True)
     changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 
     class Meta:
-        ordering = ['process', 'stage_code', 'construction_object_id', 'camp_id']
+        ordering = ['process', 'stage_code', 'construction_object_id', 'camp_id', 'department_pattern', 'position_pattern']
         constraints = [
-            models.UniqueConstraint(fields=['company','process','stage_code','user'], condition=models.Q(construction_object__isnull=True,camp__isnull=True), name='unique_global_approval_assignee'),
-            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','user'], condition=models.Q(construction_object__isnull=False,camp__isnull=True), name='unique_object_approval_assignee'),
-            models.UniqueConstraint(fields=['company','process','stage_code','camp','user'], condition=models.Q(construction_object__isnull=True,camp__isnull=False), name='unique_camp_approval_assignee'),
-            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','camp','user'], condition=models.Q(construction_object__isnull=False,camp__isnull=False), name='unique_object_camp_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=True,camp__isnull=True), name='unique_global_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=False,camp__isnull=True), name='unique_object_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','camp','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=True,camp__isnull=False), name='unique_camp_approval_assignee'),
+            models.UniqueConstraint(fields=['company','process','stage_code','construction_object','camp','user','department_pattern','position_pattern'], condition=models.Q(construction_object__isnull=False,camp__isnull=False), name='unique_object_camp_approval_assignee'),
         ]
 
     def __str__(self):
-        scope=' · '.join(str(value) for value in (self.construction_object,self.camp) if value) or 'без условий'
+        scope=' · '.join(str(value) for value in (self.construction_object,self.camp) if value) or 'все объекты и местонахождения'
+        conditions='; '.join(value for value in (
+            f'подразделение: {self.department_pattern}' if self.department_pattern else '',
+            f'должность: {self.position_pattern}' if self.position_pattern else '') if value)
+        if conditions:scope+=' · '+conditions
         return f'{self.get_process_display()} · {self.stage_code} · {scope}: {self.user}'
 
 

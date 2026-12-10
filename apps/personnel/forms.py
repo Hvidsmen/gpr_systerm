@@ -276,7 +276,7 @@ class MovementReviewForm(StyledModelForm):
         help_text='Если нужного города ещё нет в списке, введите его здесь — он сразу добавится в справочник.')
     class Meta:
         model=MovementReviewRequest
-        fields=['employment_kind','planning_position_name','position_name','construction_object','departure_destination','movement_date','phone','birth_date','passport','request_number','travel_time','planned_hub_departure_date','planned_hub_departure_time','hub_transport','note']
+        fields=['employment_kind','planning_position_name','position_name','department_name','construction_object','departure_destination','movement_date','phone','birth_date','passport','request_number','travel_time','planned_hub_departure_date','planned_hub_departure_time','hub_transport','note']
         widgets={'movement_date':forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}),'travel_time':forms.TimeInput(format='%H:%M',attrs={'type':'time'}),
                  'birth_date':forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}),
                  'planned_hub_departure_date':forms.DateInput(format='%Y-%m-%d',attrs={'type':'date'}),'planned_hub_departure_time':forms.TimeInput(format='%H:%M',attrs={'type':'time'})}
@@ -330,7 +330,7 @@ class MovementReviewForm(StyledModelForm):
         if self.instance.kind=='ARRIVAL':
             self.fields['movement_date'].label='Плановая дата прибытия в ОП Дудинка'
             self.fields['travel_time'].label='Плановое время прибытия в ОП Дудинка'
-        self.order_fields(['employment_kind','planning_position_name','position_name','construction_object','camp','departure_destination',
+        self.order_fields(['employment_kind','planning_position_name','position_name','department_name','construction_object','camp','departure_destination',
             'base_city_choice','new_base_city','phone','birth_date','passport','request_number','movement_date','travel_time',
             'planned_hub_departure_date','planned_hub_departure_time','hub_transport','note'])
         if confirm:

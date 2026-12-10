@@ -153,6 +153,7 @@ def apply(user,raw):
         archived=completed_status(data['travel_status'])
         row=MovementReviewRequest(**lookup,requested_by=user,source='EXCEL',status='COMPLETED' if archived else 'OPEN',employment_kind=data['employment_kind'],
             planning_position_name=data['planning_position_name'],position_name=employee.display_position if employee else '',
+            department_name=employee.display_department if employee else '',
             construction_object=site_object.parent if site_object and site_object.parent_id else site_object,site_object=site_object,
             site=data['site'],base_city=data['base_city'],phone=data['phone'] or ((employee.phone if employee else '') or person.phone),
             to_camp_id=camp_id if data['kind']=='ARRIVAL' else None,from_camp_id=camp_id if data['kind']!='ARRIVAL' else None,

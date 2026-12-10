@@ -346,6 +346,7 @@ class MovementReviewRequest(PersonnelModel):
     employment_kind=models.CharField('Статус сотрудника',max_length=16,choices=EMPLOYMENT_KINDS,blank=True)
     planning_position_name=models.CharField('Должность по ГПР / СМГ',max_length=250,blank=True)
     position_name=models.CharField('Должность по справочнику сотрудников',max_length=250,blank=True)
+    department_name=models.CharField('Подразделение',max_length=250,blank=True)
     construction_object=models.ForeignKey('projects.ConstructionObject',on_delete=models.PROTECT,null=True,blank=True,related_name='movement_review_object_requests',verbose_name='Объект')
     site_object=models.ForeignKey('projects.ConstructionObject',on_delete=models.PROTECT,null=True,blank=True,related_name='movement_review_site_requests',verbose_name='Участок')
     site=models.CharField('Участок',max_length=250,blank=True)
@@ -404,6 +405,10 @@ class MovementReviewRequest(PersonnelModel):
                 source=(self.pool_candidate.source_data or {})
             employee=self.person.employee if self.person_id else None
             employee_card=(employee.zup_card or {}) if employee else {}
+            if not self.department_name and employee:
+                self.department_name=employee.display_department
+            if not self.department_name and source:
+                self.department_name=str(source.get('department_2') or source.get('department_1') or source.get('department') or '')[:250]
             if not self.birth_date:
                 raw=source.get('birth_date') or employee_card.get('birth_date')
                 try:self.birth_date=date.fromisoformat(str(raw)[:10]) if raw else None

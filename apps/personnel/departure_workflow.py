@@ -12,7 +12,7 @@ from apps.planning.task_services import ensure,event as task_event,state
 from .models import ArrivalPreparation,CampStay,HousingEvent,MovementRecommendationOverride,MovementReviewEvent,MovementReviewRequest,Person
 
 ROUTE=[
-    ('MANAGER','Руководитель проекта'),('SITE_CHIEF','Начальник участка'),
+    ('MANAGER','Руководитель подразделения / проекта'),('SITE_CHIEF','Начальник участка'),
     ('PEREVAKHTA_SPECIALIST','Специалист перевахты'),
     ('DUDINKA_HEAD','Руководитель ОП Дудинка'),
     ('DUDINKA_SECURITY_DEPUTY','Заместитель руководителя ОП по безопасности'),
@@ -59,7 +59,12 @@ def task_route_rows(task):
 
 def movement_scope(row):
     camp=row.to_camp if row.kind in {'ARRIVAL','TRANSFER'} else row.from_camp
-    return {'construction_object':row.construction_object,'camp':camp}
+    employee=row.person.employee if row.person_id and row.person.employee_id else None
+    department=(row.department_name or (employee.display_department if employee else '') or '')
+    position=(row.planning_position_name or row.position_name or
+        (employee.display_position if employee else '') or '')
+    return {'construction_object':row.construction_object,'camp':camp,
+        'department':department,'position':position}
 
 def task_route_roles(task):
     result=set()
@@ -142,7 +147,7 @@ def sync_approval_task(row,user=None):
         else:state(task,'SUPERSEDED',user,'Все заявки сотрудников отменены.')
     if pending:
         pending_rows=list(approval_rows(row).filter(status__in=['PENDING_APPROVAL','RETURNED']).select_related(
-            'construction_object','from_camp','to_camp'))
+            'person__employee__position','construction_object','from_camp','to_camp'))
         roles=set()
         for item in pending_rows:roles|=active_route_roles(item)
         target=next(iter(roles)) if len(roles)==1 else 'MOVEMENT_PARALLEL'
@@ -288,7 +293,7 @@ def create_approval(row):
             item.approval_route=initial_route();item.save(update_fields=['approval_route','updated_at'])
     title=package+(f'Согласовать {direction}: {count} сотрудник' if count==1 else f'Согласовать {direction}: {count} сотрудников')
     description=(f'{names}\nМестонахождение: {(row.to_camp if row.kind in {"ARRIVAL","TRANSFER"} else row.from_camp) or "—"}\nПлановая дата: {row.movement_date:%d.%m.%Y}\n\n'
-                 'Маршрут: Руководитель проекта ИЛИ Начальник участка → Специалист перевахты → '
+                 'Маршрут: Руководитель подразделения / проекта ИЛИ Начальник участка → Специалист перевахты → '
                  'параллельно: Руководитель ОП Дудинка, безопасность, главный механик, фельдшер, персонал, эксперт по труду и заработной плате.')
     if task.title!=title or task.description!=description:
         task.title=title;task.description=description;task.save(update_fields=['title','description','updated_at'])
@@ -362,7 +367,6 @@ def decide(user,row,approved,comment='',sync_task=True,step=None):
 
 @transaction.atomic
 def decide_many(user,task,ids,approved,comment='',all_pending=False,comments=None):
-    if role_code(user)!='ADMIN' and role_code(user) not in task_route_roles(task):raise PermissionDenied('Сейчас решение ожидается от другой роли.')
     query=MovementReviewRequest.objects.select_for_update().filter(company=user.company,status__in=['PENDING_APPROVAL','RETURNED'])
     if task.key.startswith('personnel-movement-batch:'):
         query=query.filter(approval_batch=task.key.split(':',1)[1])
@@ -373,7 +377,10 @@ def decide_many(user,task,ids,approved,comment='',all_pending=False,comments=Non
         selected={int(value) for value in ids if str(value).isdigit()}
         if not selected:raise ValidationError('Выберите хотя бы одного сотрудника.')
         query=query.filter(pk__in=selected)
-    rows=[row for row in query.order_by('pk') if role_code(user)=='ADMIN' or role_code(user) in active_route_roles(row)]
+    from apps.accounts.approval_assignments import authorized
+    rows=[row for row in query.select_related('person__employee__position','construction_object','from_camp','to_camp').order_by('pk')
+        if role_code(user)=='ADMIN' or any(authorized(user,'MOVEMENT',stage,stage,**movement_scope(row))
+            for stage in active_route_roles(row))]
     if not rows:raise ValidationError('Выбранные заявки уже обработаны или недоступны.')
     row_comments={}
     if not approved:

@@ -157,6 +157,37 @@ class ApprovalAssignmentTests(TestCase):
         self.assertRedirects(response,url)
         self.assertEqual(set(rows.filter(is_active=True).values_list('user_id',flat=True)),{self.second.pk})
 
+    def test_movement_approvers_are_selected_by_department_or_position(self):
+        add(company=self.company,process='MOVEMENT',stage_code='MANAGER',user=self.first,actor=self.admin,
+            department_pattern='СБО; РММ')
+        add(company=self.company,process='MOVEMENT',stage_code='MANAGER',user=self.second,actor=self.admin,
+            department_pattern='механизация',position_pattern='водитель; машинист')
+
+        selected=assignees(self.company,'MOVEMENT','MANAGER','MANAGER',
+            department='Служба РММ',position='Машинист крана')
+        self.assertEqual(set(selected),{self.first,self.second})
+        self.assertTrue(authorized(self.first,'MOVEMENT','MANAGER','MANAGER',
+            department='Служба РММ',position='Электромонтёр'))
+        self.assertTrue(authorized(self.second,'MOVEMENT','MANAGER','MANAGER',
+            department='Строительный участок',position='Водитель автомобиля'))
+        self.assertEqual(assignees(self.company,'MOVEMENT','MANAGER','MANAGER',
+            department='Столовая',position='Повар'),[])
+
+    def test_movement_matrix_seed_creates_requested_surname_rules(self):
+        from django.apps import apps
+        from importlib import import_module
+        for index,surname in enumerate(('Банников','Ворожцов','Сидоров','Шашкова','Ровкова')):
+            User.objects.create_user(username=f'matrix-{index}',company=self.company,role=Role.objects.get(code='HR_HEAD'),
+                last_name=surname,first_name='Тест')
+        migration=import_module('apps.accounts.migrations.0065_alter_approvalassignment_options_and_more')
+        migration.seed_movement_personnel_matrix(apps,None)
+        rows=ApprovalAssignment.objects.filter(company=self.company,process='MOVEMENT',stage_code='MANAGER',
+            user__username__startswith='matrix-')
+        self.assertEqual(rows.count(),6)
+        self.assertTrue(rows.filter(user__last_name='Сидоров',department_pattern='',position_pattern='').exists())
+        self.assertTrue(rows.filter(user__last_name='Шашкова',department_pattern='столовая').exists())
+        self.assertTrue(rows.filter(user__last_name='Ровкова',department_pattern='АХО').exists())
+
     def test_existing_different_plan_assignments_are_unified_by_migration(self):
         from django.apps import apps
         from importlib import import_module
