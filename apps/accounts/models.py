@@ -73,7 +73,7 @@ class User(AbstractUser):
         'resources.Employee', on_delete=models.PROTECT,
         related_name='portal_user', verbose_name='Сотрудник по табелю',
         null=True, blank=True,
-        help_text='Связывает учётную запись с сотрудником производственного табеля для выбора доступных согласующих.',
+        help_text='Связывает учётную запись с сотрудником табеля ЗУП для выбора доступных согласующих.',
     )
     role = models.ForeignKey(
         Role, on_delete=models.SET_NULL,
@@ -466,8 +466,10 @@ class OneCConnection(models.Model):
     diagnostic_interval_minutes = models.PositiveIntegerField(default=0)
     positions_interval_minutes = models.PositiveIntegerField(default=0)
     employees_interval_minutes = models.PositiveIntegerField(default=0)
+    timesheets_interval_minutes = models.PositiveIntegerField(default=0)
     positions_schedule = models.JSONField(default=dict, blank=True)
     employees_schedule = models.JSONField(default=dict, blank=True)
+    timesheets_schedule = models.JSONField(default=dict, blank=True)
     uat_sync_enabled = models.BooleanField(default=True)
     uat_sync_time = models.TimeField(default=time(1, 0))
     uat_sync_lookback_days = models.PositiveSmallIntegerField(default=7)
@@ -487,6 +489,42 @@ class OneCDiagnosticRun(models.Model):
     trust_certificate = models.BooleanField(default=False)
     report = models.JSONField(default=dict)
     error = models.TextField(blank=True)
+
+
+class ZupTimesheetEntry(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='zup_timesheet_entries')
+    employee = models.ForeignKey(
+        'resources.Employee', on_delete=models.PROTECT, related_name='zup_timesheet_entries',
+        verbose_name='Сотрудник',
+    )
+    date = models.DateField('Дата табеля')
+    source_key = models.CharField('Ключ вида времени', max_length=100)
+    time_code = models.CharField('Код времени', max_length=30, blank=True)
+    time_name = models.CharField('Вид использования времени', max_length=250, blank=True)
+    hours = models.DecimalField('Часы', max_digits=10, decimal_places=3, default=0)
+    days = models.DecimalField('Дни', max_digits=10, decimal_places=3, default=0)
+    is_present = models.BooleanField('Фактически работал', default=False)
+    source_table = models.CharField(max_length=180, blank=True, editable=False)
+    import_run = models.ForeignKey(
+        OneCDiagnosticRun, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='timesheet_entries', editable=False,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-date', 'employee_id', 'source_key']
+        constraints = [models.UniqueConstraint(
+            fields=['company', 'employee', 'date', 'source_key'],
+            name='unique_zup_timesheet_employee_day_kind',
+        )]
+        indexes = [
+            models.Index(fields=['company', 'date', 'is_present'], name='zup_timesheet_presence'),
+            models.Index(fields=['employee', 'date'], name='zup_timesheet_employee_day'),
+        ]
+
+    def __str__(self):
+        return f'{self.employee} · {self.date} · {self.time_code or self.time_name or self.source_key}'
 
 from .invitation_models import CompanyMailSettings,InvitationBatch,SentEmail,UserInvitation
 from .training_models import TrainingCopy, TrainingResetRun, TrainingTicketUse

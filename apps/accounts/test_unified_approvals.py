@@ -7,14 +7,14 @@ from django.utils import timezone
 
 from apps.personnel.models import Camp, RecruitmentRequest
 from apps.projects.models import ConstructionObject, Project
-from apps.production.dispatch_models import EmployeeActivity
 from apps.resources.models import Brigade, BrigadeGroup, Employee, Position, PositionPlanningBrigade
 from apps.personnel import recruitment_request_workflow
 
 from .approval_assignments import add
 from .approval_routes import decision, ensure_template, reassign, require_route, route_preview, stage_applies
 from .approval_graphs import draft_revision, publish, published_revision, validate_revision
-from .models import ApprovalAssignment, ApprovalGraphNode, ApprovalNotice, ApprovalRouteEvent, Company, Role, User
+from .models import (ApprovalAssignment, ApprovalGraphNode, ApprovalNotice, ApprovalRouteEvent,
+                     Company, OneCConnection, OneCDiagnosticRun, Role, User, ZupTimesheetEntry)
 
 
 class UnifiedApprovalTests(TestCase):
@@ -79,10 +79,15 @@ class UnifiedApprovalTests(TestCase):
         self.labor.timesheet_employee = labor
         self.labor.save(update_fields=['timesheet_employee'])
         yesterday = timezone.localdate() - timedelta(days=1)
-        EmployeeActivity.objects.create(company=self.company, construction_object=self.object,
-            date=yesterday, employee=present, position=self.position, reported_by=self.admin)
-        EmployeeActivity.objects.create(company=self.company, construction_object=self.object,
-            date=yesterday, employee=labor, position=self.position, reported_by=self.admin)
+        connection = OneCConnection.objects.create(company=self.company)
+        run = OneCDiagnosticRun.objects.create(
+            connection=connection, server=connection.server, database=connection.database,
+            status='DONE', report={'timesheets_import': True,
+                'from_date': yesterday.isoformat(), 'to_date': yesterday.isoformat()},
+        )
+        for employee in (present, labor):
+            ZupTimesheetEntry.objects.create(company=self.company, employee=employee, date=yesterday,
+                source_key='work', time_code='Я', hours=8, is_present=True, import_run=run)
 
         preview = route_preview(self.request(), 'RECRUITMENT')
         project = next(item for item in preview if item['code'] == 'PROJECT')

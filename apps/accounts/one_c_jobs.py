@@ -16,8 +16,11 @@ from core.permissions import require_roles
 from .models import OneCDiagnosticRun, OneCConnection
 from .one_c_schedules import WEEKDAYS
 
-KINDS = [('diagnostic', 'Диагностика структуры'), ('uat', 'УАТ: структура и данные'), ('metadata', 'Чтение названий'), ('positions', 'Загрузка должностей'), ('employees', 'Загрузка сотрудников')]
-HISTORY_KIND_KEYS = ('uat_import', 'uat_discovery', 'metadata_only', 'employees_import', 'positions_import')
+KINDS = [('diagnostic', 'Диагностика структуры'), ('uat', 'УАТ: структура и данные'),
+         ('metadata', 'Чтение названий'), ('positions', 'Загрузка должностей'),
+         ('employees', 'Загрузка сотрудников'), ('timesheets', 'Загрузка табеля')]
+HISTORY_KIND_KEYS = ('uat_import', 'uat_discovery', 'metadata_only', 'employees_import',
+                     'positions_import', 'timesheets_import')
 
 
 def _sql_identifier(value):
@@ -80,11 +83,13 @@ def history_report_summaries(run_ids):
     merge(run_ids, HISTORY_KIND_KEYS)
     employee_ids = [pk for pk, report in summaries.items() if report.get('employees_import')]
     position_ids = [pk for pk, report in summaries.items() if report.get('positions_import')]
+    timesheet_ids = [pk for pk, report in summaries.items() if report.get('timesheets_import')]
     uat_ids = [pk for pk, report in summaries.items() if report.get('uat_import') or report.get('uat_discovery')]
-    import_ids = {*employee_ids, *position_ids, *uat_ids}
+    import_ids = {*employee_ids, *position_ids, *timesheet_ids, *uat_ids}
     diagnostic_ids = [pk for pk in run_ids if pk not in import_ids]
     merge(employee_ids, ('employees_result',))
     merge(position_ids, ('positions_result', 'position_source', 'position_flags'))
+    merge(timesheet_ids, ('from_date', 'to_date', 'timesheets_result', 'source_table', 'source_name'))
     merge(uat_ids, ('from_date', 'to_date', 'sync_result'))
     merge(diagnostic_ids, ('metadata_objects_read', 'metadata_errors', 'position_source', 'position_flags'))
     return summaries
@@ -145,19 +150,11 @@ class UatScheduleForm(forms.Form):
 @require_http_methods(['GET','POST'])
 def jobs(request):
     require_roles(request.user, {'ADMIN'})
-    from .one_c_schedules import (CATALOGUES, last_run, schedule_initial,
+    from .one_c_schedules import (CATALOGUES, last_run, schedule_initial, source_ready,
                                  first_launch, schedule_label, scheduled_deadline)
     from .one_c import enqueue
     connection,_=OneCConnection.objects.get_or_create(company=request.user.company)
-    diagnostic = connection.runs.filter(
-        status='DONE', server=connection.server, database=connection.database,
-    ).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
-    from .one_c_employees import source_confirmed as employees_source_confirmed
-    from .one_c_positions import source_confirmed as positions_source_confirmed
-    readiness = {
-        'employees': employees_source_confirmed(connection, diagnostic),
-        'positions': positions_source_confirmed(connection, diagnostic),
-    }
+    readiness = {item['kind']: source_ready(connection, item['kind']) for item in CATALOGUES}
     schedule_forms={item['kind']:PositionScheduleForm(initial=schedule_initial(connection,item['kind']),auto_id=item['kind']+'_%s') for item in CATALOGUES}
     from .uat_sync import next_scheduled_slot, source_ready as uat_source_ready
     uat_ready = uat_source_ready(connection)
@@ -300,12 +297,14 @@ def jobs(request):
         query = query.filter(report__employees_import=True)
     elif kind == 'positions':
         query = query.filter(report__positions_import=True)
+    elif kind == 'timesheets':
+        query = query.filter(report__timesheets_import=True)
     elif kind == 'uat':
         query = query.filter(Q(report__uat_discovery=True) | Q(report__uat_import=True))
     elif kind == 'metadata':
-        query = query.filter(report__metadata_only=True).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import')
+        query = query.filter(report__metadata_only=True).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import')
     elif kind == 'diagnostic':
-        query = query.exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='metadata_only').exclude(report__has_key='uat_discovery').exclude(report__has_key='uat_import')
+        query = query.exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').exclude(report__has_key='metadata_only').exclude(report__has_key='uat_discovery').exclude(report__has_key='uat_import')
     else:
         kind = ''
     page = Paginator(query.defer('report'), 50).get_page(request.GET.get('page'))
@@ -314,7 +313,7 @@ def jobs(request):
         # Keep the template API stable without fetching the complete JSON field.
         # In particular, old UAT runs may contain thousands of source documents.
         run.report = summaries.get(run.pk, {})
-        run.kind_label = 'Загрузка данных УАТ' if run.report.get('uat_import') else 'Загрузка сотрудников' if run.report.get('employees_import') else 'Загрузка должностей' if run.report.get('positions_import') else 'Диагностика УАТ' if run.report.get('uat_discovery') else 'Чтение названий' if run.report.get('metadata_only') else 'Диагностика структуры'
+        run.kind_label = 'Загрузка данных УАТ' if run.report.get('uat_import') else 'Загрузка сотрудников' if run.report.get('employees_import') else 'Загрузка должностей' if run.report.get('positions_import') else 'Загрузка табеля' if run.report.get('timesheets_import') else 'Диагностика УАТ' if run.report.get('uat_discovery') else 'Чтение названий' if run.report.get('metadata_only') else 'Диагностика структуры'
         run.system_label = 'УАТ 1С' if run.report.get('uat_import') or run.report.get('uat_discovery') else 'ЗУП 1С'
         run.error_help=error_help(run.error,run.server,run.database)
     params = request.GET.copy()

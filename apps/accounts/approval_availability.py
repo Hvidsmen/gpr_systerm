@@ -1,4 +1,4 @@
-"""Dynamic approval-pool availability based on the completed daily timesheet."""
+"""Dynamic approval-pool availability based on the imported ZUP timesheet."""
 from datetime import timedelta
 
 from django.utils import timezone
@@ -22,10 +22,10 @@ def available_approvers(users, company, *, day=None):
     }
     if not linked_employee_ids:
         return people
-    from apps.production.dispatch_models import EmployeeActivity
-    present = set(EmployeeActivity.objects.filter(
-        company=company,
-        date=day or timesheet_day(),
-        employee_id__in=linked_employee_ids,
-    ).values_list('employee_id', flat=True))
-    return [user for user in people if user.timesheet_employee_id in present]
+    from .one_c_timesheets import attendance_state
+    state = attendance_state(company, day or timesheet_day(), linked_employee_ids)
+    # Never exclude approvers when the 1C import did not confirm full coverage
+    # for the checked day. A failed or delayed exchange must not stop approvals.
+    if not state['loaded']:
+        return people
+    return [user for user in people if user.timesheet_employee_id in state['present']]

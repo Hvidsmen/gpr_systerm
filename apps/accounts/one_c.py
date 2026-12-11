@@ -66,7 +66,7 @@ def compact_uat_import_report(report, sync_result):
     }
     return result
 
-def enqueue(connection, actor=None, metadata_only=False, positions=False, employees=False,
+def enqueue(connection, actor=None, metadata_only=False, positions=False, employees=False, timesheets=False,
             *, database=None, uat_discovery=False, uat_import_from=None, trust_certificate=None):
     # Conditional update is the cross-process claim, including SQLite deployments.
     now=timezone.now()
@@ -75,6 +75,7 @@ def enqueue(connection, actor=None, metadata_only=False, positions=False, employ
         claimed=OneCConnection.objects.filter(pk=connection.pk).filter(active_until__isnull=True).update(active_until=now+timedelta(minutes=20))
         if not claimed:return None
         report=({'employees_import':True} if employees else {'positions_import':True} if positions else
+            {'timesheets_import':True,'from_date':(timezone.localdate()-timedelta(days=45)).isoformat()} if timesheets else
             {'uat_import':True,'from_date':uat_import_from.isoformat()} if uat_import_from else
             {'uat_discovery':True} if uat_discovery else {'metadata_only':True} if metadata_only else {})
         return OneCDiagnosticRun.objects.create(connection=connection,created_by=actor,server=connection.server,
@@ -104,13 +105,14 @@ def process_queue(*,uat_only=False):
         from .uat_sync import enqueue_due_uat
         enqueue_due_uat(now)
         for connection in OneCConnection.objects.filter(diagnostic_interval_minutes__gt=0,active_until__isnull=True):
-            last=connection.runs.exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='uat_discovery').order_by('-created_at').first()
+            last=connection.runs.exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').exclude(report__has_key='uat_discovery').order_by('-created_at').first()
             if last is None or last.created_at+timedelta(minutes=connection.diagnostic_interval_minutes)<=now:enqueue(connection)
         queue=OneCDiagnosticRun.objects.filter(status='QUEUED')
     for run in queue.order_by('created_at'):
         if not OneCDiagnosticRun.objects.filter(pk=run.pk,status='QUEUED').update(status='RUNNING'):continue
         processed+=1
         employees_import=bool(run.report.get('employees_import'))
+        timesheets_import=bool(run.report.get('timesheets_import'))
         uat_discovery=bool(run.report.get('uat_discovery'))
         uat_import=bool(run.report.get('uat_import'))
         try:
@@ -122,6 +124,14 @@ def process_queue(*,uat_only=False):
             if uat_discovery:command.append('-UatDiscovery')
             if uat_import:
                 command.extend(['-UatImport','-UatFromDate',run.report['from_date']])
+            if timesheets_import:
+                from .one_c_timesheets import source_mapping
+                mapping=source_mapping(run.connection)
+                if not mapping:raise ValidationError('Диагностика ЗУП не определила однозначный источник табеля рабочего времени.')
+                directory=root/'.runtime/1c-diagnostics'/run.pk.hex;directory.mkdir(parents=True,exist_ok=True)
+                mapping_path=directory/'timesheet-mapping.json';mapping_path.write_text(json.dumps(mapping,ensure_ascii=False),encoding='utf-8')
+                command.extend(['-TimesheetsImport','-TimesheetsFromDate',run.report['from_date'],
+                    '-TimesheetMappingPath',str(mapping_path)])
             positions_import=bool(run.report.get('positions_import'))
             if positions_import:
                 from .one_c_positions import source_confirmed
@@ -153,6 +163,13 @@ def process_queue(*,uat_only=False):
                 from .uat_sync import apply_uat_report
                 sync_result=apply_uat_report(run,run.report)
                 run.report=compact_uat_import_report(run.report,sync_result)
+            if timesheets_import:
+                if run.report.get('timesheets_import') is not True:raise ValidationError('Обработчик 1С выполнил другое задание вместо загрузки табеля.')
+                from .one_c_timesheets import apply_timesheets
+                result=apply_timesheets(run,run.report)
+                run.report={'timesheets_import':True,'from_date':run.report.get('from_date',''),
+                    'to_date':run.report.get('to_date',''),'timesheets_result':result,
+                    'source_table':run.report.get('source_table',''),'source_name':run.report.get('source_name','')}
             if positions_import:
                 if run.report.get('positions_snapshot_version')!=2 or run.report.get('position_source',{}).get('table')!='dbo._Reference394':raise ValidationError('Обработчик вернул прежний источник должностей. Обновите проект и фоновый портал: должности загружаются только из штатного расписания.')
                 from .one_c_positions import apply_names
@@ -165,7 +182,7 @@ def process_queue(*,uat_only=False):
                 result=apply_employees(run,run.report)
                 run.report={'employees_import':True,'employees_result':result}
             if metadata_only:
-                prior=run.connection.runs.filter(status='DONE',server=run.server,database=run.database).exclude(pk=run.pk).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
+                prior=run.connection.runs.filter(status='DONE',server=run.server,database=run.database).exclude(pk=run.pk).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at').first()
                 if prior:
                     for key in ['candidates','reference_tables_checked','search_terms','sample_limit']:
                         if key in prior.report:run.report[key]=prior.report[key]
@@ -174,6 +191,7 @@ def process_queue(*,uat_only=False):
             run.status='DONE'
         except Exception as exc:
             if employees_import:run.report={'employees_import':True}
+            elif timesheets_import:run.report={'timesheets_import':True,'from_date':run.report.get('from_date','')}
             elif uat_discovery:run.report={'uat_discovery':True}
             elif uat_import:run.report={'uat_import':True,'from_date':run.report.get('from_date','')}
             run.status='ERROR';run.error=str(exc)[:4000]
@@ -202,7 +220,7 @@ def integration(request):
             upload=request.FILES.get('mapping')
             try:
                 if not upload or upload.size>32*1024*1024:raise ValidationError('Выберите JSON-файл до 32 МБ.')
-                report_run=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
+                report_run=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at').first()
                 if not report_run:raise ValidationError('Сначала выполните диагностику текущего подключения.')
                 labels=parse_mapping(json.loads(upload.read().decode('utf-8-sig')),report_run.report)
                 existing=connection.metadata_labels if (connection.metadata_server,connection.metadata_database)==(connection.server,connection.database) else {}
@@ -218,7 +236,7 @@ def integration(request):
             messages.success(request,'Диагностика поставлена в очередь. Фоновый обработчик начнёт её в течение минуты.' if run else 'Диагностика уже ожидает запуска или выполняется.')
             return redirect('accounts:one_c_jobs')
     runs=list(connection.runs.defer('report').order_by('-created_at')[:20])
-    latest=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
+    latest=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at').first()
     manual_labels=connection.metadata_labels if (connection.metadata_server,connection.metadata_database)==(connection.server,connection.database) else {}
     from .one_c_catalog import catalogue,TYPES
     from django.core.paginator import Paginator
@@ -256,7 +274,7 @@ def table_structure(request, schema, table):
         return HttpResponseNotAllowed(['GET','POST'])
     connection=OneCConnection.objects.filter(company=request.user.company).first()
     if not connection:raise Http404('Подключение не настроено.')
-    latest=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
+    latest=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at').first()
     if not latest:raise Http404('Нет результата диагностики для этого подключения.')
     labels=dict(latest.report.get('metadata_labels',{}))
     if (connection.metadata_server,connection.metadata_database)==(connection.server,connection.database):

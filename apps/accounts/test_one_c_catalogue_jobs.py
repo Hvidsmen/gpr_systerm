@@ -19,6 +19,10 @@ def both_sources():
     for key,label in staffing['metadata_labels'].items():
         previous=report['metadata_labels'].get(key,{})
         report['metadata_labels'][key]={**previous,**label,'columns':{**previous.get('columns',{}),**label['columns']}}
+    from .test_one_c_timesheets import timesheet_diagnostic
+    timesheets = timesheet_diagnostic()
+    report['schema'].extend(timesheets['schema'])
+    report['metadata_labels'].update(timesheets['metadata_labels'])
     return report
 
 
@@ -35,14 +39,28 @@ class CatalogueJobTests(TestCase):
         OneCDiagnosticRun.objects.filter(pk=run.pk).update(status='DONE')
         OneCConnection.objects.filter(pk=self.connection.pk).update(active_until=None)
 
-    def test_two_cards_with_independent_forms_and_history(self):
+    def test_three_cards_with_independent_forms_and_history(self):
         page = self.client.get(self.url)
-        for kind in ['employees', 'positions']:
+        for kind in ['employees', 'positions', 'timesheets']:
             self.assertContains(page, f'data-import-job="{kind}"')
             self.assertContains(page, f'id="{kind}_interval"')
             self.assertContains(page, f'value="{kind}_run"')
             self.assertContains(page, f'href="?kind={kind}"')
-        self.assertEqual([job['interval'] for job in page.context['import_jobs']], [0, 0])
+        self.assertEqual([job['interval'] for job in page.context['import_jobs']], [0, 0, 0])
+
+    def test_timesheet_manual_run_has_lookback_period(self):
+        self.assertRedirects(self.client.post(self.url, {'action': 'timesheets_run'}), self.url)
+        run = self.connection.runs.get(report__timesheets_import=True)
+        self.assertEqual(run.created_by, self.admin)
+        self.assertEqual(run.report['from_date'], (timezone.localdate()-timedelta(days=45)).isoformat())
+
+    def test_due_timesheet_schedule_enqueues_import(self):
+        self.connection.timesheets_interval_minutes = 60
+        self.connection.save(update_fields=['timesheets_interval_minutes'])
+        enqueue_due_imports(timezone.now())
+        run = self.connection.runs.get(status='QUEUED')
+        self.assertTrue(run.report['timesheets_import'])
+        self.assertEqual(run.report['from_date'], (timezone.localdate()-timedelta(days=45)).isoformat())
 
     def test_employee_manual_run_uses_own_flag_actor_and_shared_claim(self):
         self.assertRedirects(self.client.post(self.url, {'action': 'employees_run'}), self.url)

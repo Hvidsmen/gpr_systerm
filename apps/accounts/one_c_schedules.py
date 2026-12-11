@@ -13,6 +13,9 @@ CATALOGUES = (
     {'kind': 'positions', 'label': 'должностей', 'title': 'Обновление справочника должностей',
      'source': 'Справочник.ШтатноеРасписание ЗУП',
      'description': 'Только утверждённые и незакрытые позиции штатного расписания без пометки удаления. Наименования должностей выделяются из штатных позиций. Существующие ставки и настройки сохраняются.'},
+    {'kind': 'timesheets', 'label': 'табеля', 'title': 'Загрузка табеля рабочего времени',
+     'source': 'Регистр табельного учёта ЗУП',
+     'description': 'Загружаются последние 45 дней: сотрудник, дата, вид времени, часы и дни. Данные используются для выбора работающих согласующих.'},
 )
 
 WEEKDAYS = tuple(enumerate(('Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье')))
@@ -93,8 +96,10 @@ def scheduled_deadline(connection, kind, now, previous=None):
 def source_ready(connection, kind):
     if kind == 'employees':
         from .one_c_employees import source_confirmed
-    else:
+    elif kind == 'positions':
         from .one_c_positions import source_confirmed
+    else:
+        from .one_c_timesheets import source_confirmed
     return source_confirmed(connection)
 
 
@@ -105,7 +110,7 @@ def last_run(connection, kind):
     ).order_by('-created_at', '-pk').first()
 
 
-def enqueue_due_imports(now, kinds=('employees', 'positions')):
+def enqueue_due_imports(now, kinds=('employees', 'positions', 'timesheets')):
     from .one_c import enqueue
     enabled = Q()
     for kind in kinds:

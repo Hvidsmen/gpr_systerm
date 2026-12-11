@@ -75,7 +75,7 @@ POSITION_STATES = {'job', 'staffing', 'ambiguous', 'no_staffing_assignment', 'no
 def phone_mapping(connection):
     """Resolve the verified ZUP contact-info register from decoded metadata."""
     run=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(
-        report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
+        report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at').first()
     report=run.report if run else {};labels=report.get('metadata_labels') or {}
     schema={}
     for field in report.get('schema') or []:
@@ -116,7 +116,7 @@ def phone_mapping(connection):
 
 def phone_mapping_hint(connection):
     run=connection.runs.filter(status='DONE',server=connection.server,database=connection.database).exclude(
-        report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
+        report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at').first()
     labels=(run.report.get('metadata_labels') or {}) if run else {}
     matches=[]
     ordered=sorted(labels.items(),key=lambda item:(0 if 'физическиелица' in str(item[1].get('name','')).casefold() else 1,item[0]))
@@ -173,7 +173,7 @@ def card_values(item):
 
 def source_confirmed(connection, run=None):
     run = run or connection.runs.filter(status='DONE', server=connection.server, database=connection.database).exclude(
-        report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at').first()
+        report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at').first()
     if run is None:
         return False
     labels = dict(run.report.get('metadata_labels', {}))

@@ -36,13 +36,12 @@ def _admin(user):
 
 def _settings_context(user, view='table', selected_process=None):
     from apps.resources.models import BrigadeGroup
-    from apps.production.dispatch_models import EmployeeActivity
     from apps.projects.models import ConstructionObject
     from apps.personnel.models import Camp
     from .approval_availability import timesheet_day
+    from .one_c_timesheets import attendance_state
     attendance_day = timesheet_day()
-    present_employee_ids = set(EmployeeActivity.objects.filter(
-        company=user.company, date=attendance_day).values_list('employee_id', flat=True))
+    attendance = attendance_state(user.company, attendance_day)
     process_options = list(ApprovalAssignment.PROCESS_CHOICES)
     process_codes = {code for code, _ in process_options}
     if selected_process not in process_codes:
@@ -61,7 +60,8 @@ def _settings_context(user, view='table', selected_process=None):
                 construction_object=stage.construction_object, camp=stage.camp)
             for assignment in pool:
                 assignment.timesheet_linked = bool(assignment.user.timesheet_employee_id)
-                assignment.was_present = assignment.user.timesheet_employee_id in present_employee_ids
+                assignment.was_present = assignment.user.timesheet_employee_id in attendance['present']
+                assignment.was_recorded = assignment.user.timesheet_employee_id in attendance['recorded']
             if process == 'MOVEMENT':
                 choices = User.objects.filter(company=user.company, is_active=True, archived_at__isnull=True)
             else:
@@ -87,6 +87,8 @@ def _settings_context(user, view='table', selected_process=None):
         'approval_objects': ConstructionObject.objects.filter(company=user.company).select_related('project'),
         'approval_camps': Camp.objects.filter(company=user.company, is_active=True),
         'approval_attendance_day': attendance_day,
+        'approval_attendance_loaded': attendance['loaded'],
+        'approval_attendance_run': attendance['run'],
         'settings_view': view, 'settings_process': selected_process,
         'settings_process_options': process_options,
         'graph_node_types': ApprovalGraphNode.TYPE_CHOICES}

@@ -9,6 +9,9 @@ param(
     [switch]$MetadataOnly,
     [switch]$PositionsImport,
     [switch]$EmployeesImport,
+    [switch]$TimesheetsImport,
+    [ValidatePattern('^\d{4}-\d{2}-\d{2}$')][string]$TimesheetsFromDate='',
+    [string]$TimesheetMappingPath='',
     [switch]$UatDiscovery,
     [switch]$UatImport,
     [ValidatePattern('^\d{4}-\d{2}-\d{2}$')][string]$UatFromDate='',
@@ -131,6 +134,7 @@ try {
             if($MetadataOnly){$arguments+=' -MetadataOnly'}
             if($PositionsImport){$arguments+=' -PositionsImport'}
             if($EmployeesImport){$arguments+=' -EmployeesImport'}
+            if($TimesheetsImport){$arguments+=' -TimesheetsImport -TimesheetsFromDate '+$TimesheetsFromDate+' -TimesheetMappingPath "'+$TimesheetMappingPath+'"'}
             if($UatDiscovery){$arguments+=' -UatDiscovery'}
             if($UatImport){$arguments+=' -UatImport -UatFromDate '+$UatFromDate}
             if($PhoneMappingPath){$arguments+=' -PhoneMappingPath "'+$PhoneMappingPath+'"'}
@@ -349,6 +353,57 @@ ORDER BY p.[_Date_Time] DESC,x.[_LineNo1277]
 '@ $period 120)
             Write-ProgressState 'saving'
             Write-Json $reportPath @{uat_import=$true;from_date=$UatFromDate;to_date=[DateTime]::Today.ToString('yyyy-MM-dd');waybill_count=$waybills.Count;repair_sheet_count=$repairSheets.Count;source_stats=$sourceStats;limited=($waybills.Count -ge 5000 -or $repairSheets.Count -ge 5000 -or $waybillTasks.Count -ge 20000 -or $waybillFuel.Count -ge 20000 -or $repairWorks.Count -ge 20000 -or $repairMaterials.Count -ge 20000 -or $repairExecutors.Count -ge 20000);vehicles=$vehicles;departments=$departments;waybills=$waybills;waybill_tasks=$waybillTasks;waybill_fuel=$waybillFuel;repair_sheets=$repairSheets;repair_works=$repairWorks;repair_materials=$repairMaterials;repair_executors=$repairExecutors}
+            Write-Json $statusPath @{ok=$true;report=$reportPath}
+            return
+        }
+        if($TimesheetsImport){
+            if(-not $TimesheetsFromDate){throw 'Timesheet start date is required.'}
+            if(-not $TimesheetMappingPath -or -not (Test-Path -LiteralPath $TimesheetMappingPath)){throw 'Verified timesheet mapping is unavailable.'}
+            $mapping=Get-Content -LiteralPath $TimesheetMappingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            function Timesheet-Identifier([string]$value){
+                if($value -notmatch '^[A-Za-z0-9_]+$'){throw 'Invalid SQL identifier in timesheet mapping.'}
+                return Quote-Identifier $value
+            }
+            function Timesheet-Table([string]$value){
+                $parts=@($value -split '\.')
+                if($parts.Count -ne 2){throw 'Invalid SQL table in timesheet mapping.'}
+                return (Timesheet-Identifier $parts[0])+'.'+(Timesheet-Identifier $parts[1])
+            }
+            $offsetRows=@(Query $connection 'SELECT DISTINCT [Offset] AS date_offset FROM [dbo].[_YearOffset]')
+            if($offsetRows.Count -ne 1 -or [int]$offsetRows[0].date_offset -notin @(0,2000)){throw 'Unsupported or ambiguous 1C date offset.'}
+            $dateOffset=[int]$offsetRows[0].date_offset
+            $from=[DateTime]::ParseExact($TimesheetsFromDate,'yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)
+            $today=[TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow,'Russian Standard Time').Date
+            if($from -gt $today -or ($today-$from).TotalDays -gt 400){throw 'Invalid timesheet period.'}
+            $parameters=@{'@storedFrom'=$from.AddYears($dateOffset);'@storedUntil'=$today.AddDays(1).AddYears($dateOffset);'@dateOffset'=$dateOffset}
+            $table=Timesheet-Table ([string]$mapping.table)
+            $employee=Timesheet-Identifier ([string]$mapping.employee_column)
+            $dateColumn=Timesheet-Identifier ([string]$mapping.date_column)
+            $hoursExpression='CAST(0 AS decimal(18,3))'
+            if($mapping.hours_column){$hoursExpression='COALESCE(TRY_CONVERT(decimal(18,3),t.'+(Timesheet-Identifier ([string]$mapping.hours_column))+'),0)'}
+            $daysExpression='CAST(0 AS decimal(18,3))'
+            if($mapping.days_column){$daysExpression='COALESCE(TRY_CONVERT(decimal(18,3),t.'+(Timesheet-Identifier ([string]$mapping.days_column))+'),0)'}
+            $kindExpression="CAST('' AS varchar(32))";$codeExpression="CAST(N'' AS nvarchar(30))";$nameExpression="CAST(N'' AS nvarchar(250))";$join=''
+            if($mapping.kind_column){
+                $kindColumn=Timesheet-Identifier ([string]$mapping.kind_column)
+                $kindExpression='CONVERT(varchar(32),t.'+$kindColumn+',2)'
+                if($mapping.kind_table){
+                    $join=' LEFT JOIN '+(Timesheet-Table ([string]$mapping.kind_table))+' k ON k.[_IDRRef]=t.'+$kindColumn
+                    if($mapping.kind_code_column){$codeExpression='COALESCE(CONVERT(nvarchar(30),k.'+(Timesheet-Identifier ([string]$mapping.kind_code_column))+'),N'''')'}
+                    if($mapping.kind_name_column){$nameExpression='COALESCE(CONVERT(nvarchar(250),k.'+(Timesheet-Identifier ([string]$mapping.kind_name_column))+'),N'''')'}
+                }
+            }
+            $directionExpression='1'
+            if($mapping.record_kind_column){$directionExpression='CASE WHEN CONVERT(varchar(20),t.'+(Timesheet-Identifier ([string]$mapping.record_kind_column))+',1)=''0x01'' THEN -1 ELSE 1 END'}
+            $where='t.'+$dateColumn+'>=@storedFrom AND t.'+$dateColumn+'<@storedUntil'
+            if($mapping.active_column){$where+=' AND t.'+(Timesheet-Identifier ([string]$mapping.active_column))+'=0x01'}
+            $sql='SELECT TOP (500001) CONVERT(varchar(32),t.'+$employee+',2) AS employee_ref,'+
+                'CONVERT(char(10),DATEADD(year,-@dateOffset,t.'+$dateColumn+'),23) AS [date],'+
+                $kindExpression+' AS kind_ref,'+$codeExpression+' AS time_code,'+$nameExpression+' AS time_name,'+
+                $hoursExpression+' AS hours,'+$daysExpression+' AS days,'+$directionExpression+' AS direction '+
+                'FROM '+$table+' t'+$join+' WHERE '+$where+' ORDER BY t.'+$dateColumn
+            $rows=@(Query $connection $sql $parameters 180)
+            Write-Json $reportPath @{timesheets_import=$true;timesheets_version=1;from_date=$TimesheetsFromDate;to_date=$today.ToString('yyyy-MM-dd');source_table=[string]$mapping.table;source_name=[string]$mapping.source_name;limited=($rows.Count -ge 500001);timesheets=@($rows)}
             Write-Json $statusPath @{ok=$true;report=$reportPath}
             return
         }

@@ -103,7 +103,7 @@ def download_report(request):
     runs = connection.runs.filter(status='DONE', server=connection.server, database=database)
     if uat:runs = runs.filter(report__uat_discovery=True)
     else:runs = runs.exclude(report__has_key='uat_discovery')
-    run = runs.exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').order_by('-created_at', '-pk').first()
+    run = runs.exclude(report__has_key='positions_import').exclude(report__has_key='employees_import').exclude(report__has_key='timesheets_import').order_by('-created_at', '-pk').first()
     if run is None or not run.report.get('schema'):
         raise Http404('Нет структуры для текущего подключения. Выполните диагностику 1С и повторите скачивание.')
     data = structure_report(connection, run)

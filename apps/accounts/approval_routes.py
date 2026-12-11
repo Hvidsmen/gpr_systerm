@@ -272,8 +272,13 @@ def start(document, process, initiator, selections=None, round_number=1):
     from .approval_graphs import revision_payload
     graph_revision = rows[0]['graph_revision'] if rows else None
     from .approval_availability import timesheet_day
+    from .one_c_timesheets import coverage_run
+    attendance_day = timesheet_day()
+    attendance_run = coverage_run(document.company, attendance_day)
     snapshot = {'template_id': template.pk, 'process': process,
-        'timesheet_day': timesheet_day().isoformat(), 'stages': [],
+        'timesheet_day': attendance_day.isoformat(),
+        'timesheet_run_id': str(attendance_run.pk) if attendance_run else None,
+        'stages': [],
         'graph': revision_payload(graph_revision) if graph_revision else {}}
     for row in rows:
         source = row['stage']
