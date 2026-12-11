@@ -92,7 +92,7 @@ def inspect(company,rows):
     roles=index(Brigade.objects.filter(company=company,merge_source__isnull=True),True)
     categories=index(EquipmentCategory.objects.filter(company=company))
     types=index(EquipmentType.objects.filter(company=company,merge_source__isnull=True),True)
-    units=list(Equipment.objects.filter(company=company).select_related('type','operator_position'))
+    units=list(Equipment.objects.filter(company=company, merged_into__isnull=True).select_related('type','operator_position'))
     by_import={u.import_key:u for u in units if u.import_key}
     by_plate=defaultdict(list)
     for unit in units:
@@ -145,7 +145,7 @@ def apply(user,rows,signature):
     types=index(EquipmentType.objects.filter(company=user.company,merge_source__isnull=True),True)
     position_sets=defaultdict(set)
     root_positions=defaultdict(set)
-    for unit in Equipment.objects.filter(company=user.company,operator_position__isnull=False).select_related('type'):
+    for unit in Equipment.objects.filter(company=user.company,merged_into__isnull=True,operator_position__isnull=False).select_related('type'):
         position_sets[unit.type_id].add(unit.operator_position_id)
         if unit.type.parent_id:root_positions[unit.type.parent_id].add(unit.operator_position_id)
     for row in rows:

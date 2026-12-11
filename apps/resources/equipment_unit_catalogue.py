@@ -74,7 +74,7 @@ def with_unit_state(queryset, company, day=None):
 
 
 def unit_queryset(company, day=None):
-    return with_unit_state(Equipment.objects.filter(company=company).select_related(
+    return with_unit_state(Equipment.objects.filter(company=company, merged_into__isnull=True).select_related(
         'type__parent__category', 'type__category', 'catalogue_group','operator_position'), company, day)
 
 
@@ -98,7 +98,8 @@ def filter_units(queryset, form):
         match = Q()
         for name in ['plate_number', 'inventory_number', 'vin', 'name', 'brand_model', 'type__name', 'type__parent__name']:
             match |= Q(**{f'{name}__{lookup}': value})
-        queryset = queryset.filter(match)
+        match |= Q(**{f'plate_history__plate_number__{lookup}': value})
+        queryset = queryset.filter(match).distinct()
     if data['site']:
         value = re.escape(data['site']) if lookup == 'iregex' else data['site']
         queryset = queryset.filter(**{f'transport_camp_name__{lookup}': value})

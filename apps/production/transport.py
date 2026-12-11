@@ -268,7 +268,7 @@ def _project(user, record, previous_activity):
             date=record.date,equipment=record.equipment,comment__startswith='[Работа техники]').delete()
     if record.project_id and not record.construction_object_id:
         root_type=record.equipment.type.parent or record.equipment.type
-        number=(record.equipment.plate_number or record.equipment.inventory_number or record.equipment.vin)[:50]
+        number=(record.equipment.plate_on(record.date) or record.equipment.inventory_number or record.equipment.vin)[:50]
         EquipmentFact.objects.update_or_create(company=user.company,project=record.project,construction_object=None,date=record.date,
             equipment_type=root_type,equipment_number=number,defaults={'equipment':record.equipment,'actual_count':1 if record.status=='WORKED' else 0,
                 'machine_hours':None,'comment':'[Работа техники] Проект целиком'})

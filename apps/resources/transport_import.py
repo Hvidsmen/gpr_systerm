@@ -122,7 +122,7 @@ def validate(data):
 
 def collisions(company,rows):
     masters={name:defaultdict(list) for name in ['vin','inventory','plate']};seen={name:{} for name in masters};result=[]
-    units={u.pk:u for u in Equipment.objects.filter(company=company).order_by('pk')}
+    units={u.pk:u for u in Equipment.objects.filter(company=company, merged_into__isnull=True).order_by('pk')}
     attrs={'vin':'vin','plate':'plate_number','inventory':'inventory_number'}
     for unit in units.values():
         for field,attr in attrs.items():

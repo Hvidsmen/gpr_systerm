@@ -82,7 +82,7 @@ def match_driver(index, number, name):
 
 def equipment_indexes(company):
     indexes = {key: defaultdict(list) for key in ('vin', 'plate', 'inventory')}
-    for machine in Equipment.objects.filter(company=company).select_related('type'):
+    for machine in Equipment.objects.filter(company=company, merged_into__isnull=True).select_related('type'):
         for key, value, is_plate in (
             ('vin', machine.vin, False), ('plate', machine.plate_number, True),
             ('inventory', machine.inventory_number, False),
@@ -134,15 +134,8 @@ def auto_match_vehicles_by_vin(company):
         ]
         if not candidates:
             continue
-        candidate_ids = [machine.pk for machine in candidates]
-        occupied = set(
-            UatVehicle.objects.filter(company=company, equipment_id__in=candidate_ids)
-            .exclude(pk=row.pk)
-            .values_list('equipment_id', flat=True)
-        )
-        available = [machine for machine in candidates if machine.pk not in occupied]
-        if len(available) != 1:
-            if not row.equipment_id and (len(candidates) > 1 or occupied):
+        if len(candidates) != 1:
+            if not row.equipment_id and len(candidates) > 1:
                 fields = []
                 if row.match_status != 'AMBIGUOUS':
                     row.match_status = 'AMBIGUOUS';fields.append('match_status')
@@ -151,7 +144,7 @@ def auto_match_vehicles_by_vin(company):
                 if fields:
                     row.save(update_fields=fields + ['updated_at'])
             continue
-        machine = available[0]
+        machine = candidates[0]
         if row.equipment_id == machine.pk and row.match_status == 'MATCHED' and row.match_basis == 'VIN':
             continue
         row.equipment = machine

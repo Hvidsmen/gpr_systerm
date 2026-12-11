@@ -306,6 +306,16 @@ class Equipment(BaseCompanyModel):
     plate_number = models.CharField(_('гос. номер'), max_length=50,blank=True)
     name = models.CharField(_('название'), max_length=150)
     is_active = models.BooleanField(_('активна'), default=True)
+    merged_into = models.ForeignKey(
+        'self', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='merged_sources', verbose_name='Объединена с машиной', editable=False,
+    )
+    merged_at = models.DateTimeField(null=True, blank=True, editable=False)
+    merged_by = models.ForeignKey(
+        'accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+', editable=False,
+    )
+    merge_reason = models.TextField(blank=True, editable=False)
 
     class Meta:
         verbose_name = _('техника')
@@ -336,6 +346,50 @@ class Equipment(BaseCompanyModel):
 
     def __str__(self):
         return f"{self.plate_number or self.inventory_number or self.vin or 'Без номера'} - {self.name}"
+
+    def plate_on(self, day):
+        row = self.plate_history.filter(
+            models.Q(valid_from__isnull=True) | models.Q(valid_from__lte=day),
+            models.Q(valid_to__isnull=True) | models.Q(valid_to__gte=day),
+        ).order_by(models.F('valid_from').desc(nulls_last=True), '-pk').first()
+        return row.plate_number if row else self.plate_number
+
+
+class EquipmentPlateHistory(BaseCompanyModel):
+    equipment = models.ForeignKey(
+        Equipment, on_delete=models.PROTECT, related_name='plate_history',
+        verbose_name='Машина',
+    )
+    plate_number = models.CharField('Госномер / регистрационный знак', max_length=50)
+    valid_from = models.DateField('Действует с', null=True, blank=True)
+    valid_to = models.DateField('Действовал по', null=True, blank=True)
+    reason = models.TextField('Основание изменения', max_length=4000, blank=True)
+    changed_by = models.ForeignKey(
+        'accounts.User', on_delete=models.SET_NULL, null=True, related_name='+',
+        verbose_name='Кто изменил',
+    )
+
+    class Meta:
+        ordering = ['-valid_from', '-pk']
+        indexes = [
+            models.Index(fields=['company', 'plate_number'], name='equipment_plate_lookup'),
+            models.Index(fields=['equipment', 'valid_from', 'valid_to'], name='equipment_plate_period'),
+        ]
+        constraints = [models.CheckConstraint(
+            condition=models.Q(valid_from__isnull=True) | models.Q(valid_to__isnull=True) |
+                models.Q(valid_to__gte=models.F('valid_from')),
+            name='equipment_plate_history_dates',
+        )]
+
+    def clean(self):
+        super().clean()
+        if self.equipment_id and self.company_id != self.equipment.company_id:
+            raise ValidationError('История номера должна относиться к компании машины.')
+        if self.valid_from and self.valid_to and self.valid_to < self.valid_from:
+            raise ValidationError({'valid_to': 'Дата окончания не может быть раньше даты начала.'})
+
+    def __str__(self):
+        return self.plate_number
 
 
 class FuelType(BaseCompanyModel):

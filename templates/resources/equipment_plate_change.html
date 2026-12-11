@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Смена госномера · {{ unit }}{% endblock %}
+{% block content %}<section class="container-fluid py-3" style="max-width:60rem">
+<a href="{% url 'resources:equipment_unit_detail' unit.pk %}">← К карточке машины</a>
+<h1 class="h3 mt-3">Смена госномера</h1>
+<div class="alert alert-info">Машина останется той же физической единицей. Текущий номер <strong>{{ unit.plate_number|default:'не указан' }}</strong> сохранится в истории, факты и назначения не изменятся.</div>
+<form method="post" class="card card-body">{% csrf_token %}{{ form.non_field_errors }}
+{% for field in form %}<div class="mb-3">{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}</div>{% endfor %}
+<div class="d-flex gap-2"><button class="btn btn-primary">Сохранить новый госномер</button><a class="btn btn-outline-secondary" href="{% url 'resources:equipment_unit_detail' unit.pk %}">Отмена</a></div>
+</form></section>{% endblock %}

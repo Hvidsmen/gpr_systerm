@@ -94,11 +94,9 @@ def vehicles(request):
     if request.method == 'POST':
         source = get_object_or_404(UatVehicle, company=request.user.company, pk=request.POST.get('source'))
         equipment = get_object_or_404(Equipment, company=request.user.company, pk=request.POST.get('equipment')) if request.POST.get('equipment') else None
-        if equipment and UatVehicle.objects.filter(company=request.user.company, equipment=equipment).exclude(pk=source.pk).exists():messages.error(request, 'Эта техника портала уже связана с другой записью УАТ.')
-        else:
-            source.equipment = equipment;source.match_status = 'MATCHED' if equipment else 'UNMATCHED';source.match_basis = 'MANUAL' if equipment else ''
-            source.save(update_fields=['equipment', 'match_status', 'match_basis', 'updated_at']);rebuild_facts(request.user.company)
-            messages.success(request, 'Сопоставление техники сохранено.')
+        source.equipment = equipment;source.match_status = 'MATCHED' if equipment else 'UNMATCHED';source.match_basis = 'MANUAL' if equipment else ''
+        source.save(update_fields=['equipment', 'match_status', 'match_basis', 'updated_at']);rebuild_facts(request.user.company)
+        messages.success(request, 'Сопоставление техники сохранено.')
         return redirect('accounts:uat_vehicles')
     automatically_matched = auto_match_vehicles_by_vin(request.user.company)
     if automatically_matched:
@@ -113,7 +111,7 @@ def vehicles(request):
     status = request.GET.get('status', '')
     if status in dict(UatVehicle._meta.get_field('match_status').choices):rows = rows.filter(match_status=status)
     page = Paginator(rows, 50).get_page(request.GET.get('page'))
-    equipment = Equipment.objects.filter(company=request.user.company).select_related('type').order_by('plate_number','inventory_number','name')
+    equipment = Equipment.objects.filter(company=request.user.company, merged_into__isnull=True).select_related('type').order_by('plate_number','inventory_number','name')
     return render(request, 'accounts/uat_vehicles.html', {**common(request, 'vehicles'), 'page': page, 'q': query, 'status': status, 'statuses': UatVehicle._meta.get_field('match_status').choices, 'equipment_choices': equipment, 'can_map': not role_codes(request.user).isdisjoint(MAPPING_ROLES)})
 
 

@@ -6,7 +6,7 @@ from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_http_methods
 from urllib.parse import parse_qsl, urlencode
 from core.permissions import EQUIPMENT_CATALOG_READ_ROLES,EQUIPMENT_CATALOG_EDIT_ROLES,require_roles,role_code
 from .models import Equipment,EquipmentType,EquipmentCategory
@@ -81,7 +81,10 @@ class UnitForm(forms.ModelForm):
         if self.instance.pk:
             from apps.production.models import EquipmentActivity,EmployeeActivity
             used=EquipmentActivity.objects.filter(equipment=self.instance).exists() or EmployeeActivity.objects.filter(equipment=self.instance).exists() or self.instance.standing_assignments.exists() or self.instance.transport_events.exists() or self.instance.transport_days.exists()
-            if used and (data.get('type') != self._original_type or 'plate_number' in self.changed_data):raise forms.ValidationError('Для машины с историей назначений или фактом техника для планирования и номер сохраняются в истории. Создайте отдельную единицу для другой идентичности.')
+            if used and data.get('type') != self._original_type:
+                raise forms.ValidationError('Для машины с историей назначений или фактом нельзя менять технику для планирования.')
+            if used and 'plate_number' in self.changed_data:
+                raise forms.ValidationError('Для зарегистрированной машины используйте действие «Смена госномера» — прежний номер сохранится в истории.')
         selected=data.get('operator_positions')
         if selected is not None:self.instance.operator_position=next(iter(selected),None)
         if not any(data.get(key) for key in ['plate_number','inventory_number','vin']):raise forms.ValidationError('Укажите госномер, инвентарный или заводской номер.')
@@ -121,7 +124,7 @@ def unit_summary_counts(queryset):
 
 def units(request,pk=None,create=False):
     require_roles(request.user,EQUIPMENT_CATALOG_READ_ROLES if request.method=='GET' and not (pk or create) else EQUIPMENT_CATALOG_EDIT_ROLES)
-    instance=get_object_or_404(Equipment,pk=pk,company=request.user.company) if pk else None
+    instance=get_object_or_404(Equipment,pk=pk,company=request.user.company,merged_into__isnull=True) if pk else None
     if pk or create or request.method == 'POST':
         query = return_query(request)
         initial = {}
@@ -170,7 +173,12 @@ def units(request,pk=None,create=False):
 @require_GET
 def unit_detail(request, pk):
     require_roles(request.user, EQUIPMENT_CATALOG_READ_ROLES)
-    unit = present_unit(get_object_or_404(unit_queryset(request.user.company), pk=pk))
+    raw = get_object_or_404(Equipment, company=request.user.company, pk=pk)
+    if raw.merged_into_id:
+        messages.info(request, 'Эта карточка объединена с основной машиной.')
+        return redirect('resources:equipment_unit_detail', pk=raw.merged_into_id)
+    unit = present_unit(get_object_or_404(unit_queryset(request.user.company).prefetch_related(
+        'plate_history__changed_by', 'uat_sources'), pk=pk))
     query = return_query(request)
     from apps.production.equipment_operations_models import EquipmentAssignment
     from core.permissions import scope_queryset
@@ -184,3 +192,71 @@ def unit_detail(request, pk):
     return render(request, 'resources/equipment_unit_detail.html', {'details_edit_url':details_edit_url,'unit':unit,'as_of':timezone.localdate(),
         'details':unit.daily_details.filter(company=request.user.company,date__lte=timezone.localdate()).first(),
         'return_query':query,'unit_list_url':list_url(query),'history_visible':history_visible,'transport_history_visible':transport_history_visible,'editable':role_code(request.user) in EQUIPMENT_CATALOG_EDIT_ROLES})
+
+
+class PlateChangeForm(forms.Form):
+    plate_number = forms.CharField(label='Новый госномер / регистрационный знак', max_length=50)
+    effective_date = forms.DateField(label='Действует с', widget=forms.DateInput(attrs={'type':'date'}))
+    reason = forms.CharField(label='Основание изменения', max_length=4000,
+        widget=forms.Textarea(attrs={'rows':3}), help_text='Например: перерегистрация транспортного средства.')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['effective_date'].initial = timezone.localdate()
+        for field in self.fields.values():field.widget.attrs['class']='form-control'
+
+
+class EquipmentUnitMergeForm(forms.Form):
+    source = forms.ModelChoiceField(label='Карточка-дубль', queryset=Equipment.objects.none())
+    effective_date = forms.DateField(label='Текущий номер действует с', widget=forms.DateInput(attrs={'type':'date'}))
+    reason = forms.CharField(label='Основание объединения', max_length=4000,
+        widget=forms.Textarea(attrs={'rows':3}), help_text='Например: одна машина после смены государственного номера.')
+
+    def __init__(self, *args, company, target, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['source'].queryset = Equipment.objects.filter(
+            company=company, merged_into__isnull=True).exclude(pk=target.pk).order_by('plate_number','inventory_number','pk')
+        self.fields['source'].label_from_instance = lambda row: (
+            f'{row.plate_number or "Без госномера"} · {row.name}' + (f' · VIN {row.vin}' if row.vin else '')
+        )
+        self.fields['effective_date'].initial = timezone.localdate()
+        for field in self.fields.values():field.widget.attrs['class']='form-control'
+
+
+@require_http_methods(['GET','POST'])
+def unit_change_plate(request, pk):
+    require_roles(request.user, EQUIPMENT_CATALOG_EDIT_ROLES)
+    unit = get_object_or_404(Equipment, company=request.user.company, pk=pk, merged_into__isnull=True)
+    form = PlateChangeForm(request.POST if request.method == 'POST' else None)
+    if request.method == 'POST' and form.is_valid():
+        from .equipment_identity import change_plate
+        try:
+            change_plate(request.user, unit, form.cleaned_data['plate_number'],
+                form.cleaned_data['effective_date'], form.cleaned_data['reason'])
+        except forms.ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, 'Госномер изменён. Прежний номер сохранён в истории.')
+            return redirect('resources:equipment_unit_detail', pk=unit.pk)
+    return render(request, 'resources/equipment_plate_change.html', {'unit':unit,'form':form},
+        status=400 if request.method == 'POST' else 200)
+
+
+@require_http_methods(['GET','POST'])
+def unit_merge(request, pk):
+    require_roles(request.user, EQUIPMENT_CATALOG_EDIT_ROLES)
+    target = get_object_or_404(Equipment, company=request.user.company, pk=pk, merged_into__isnull=True)
+    form = EquipmentUnitMergeForm(request.POST if request.method == 'POST' else None,
+        company=request.user.company, target=target)
+    if request.method == 'POST' and form.is_valid():
+        from .equipment_identity import merge_equipment_units
+        try:
+            merge_equipment_units(request.user, target, form.cleaned_data['source'],
+                form.cleaned_data['effective_date'], form.cleaned_data['reason'])
+        except forms.ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, 'Карточки объединены. Факты и история сохранены в основной машине.')
+            return redirect('resources:equipment_unit_detail', pk=target.pk)
+    return render(request, 'resources/equipment_unit_merge.html', {'target':target,'form':form},
+        status=400 if request.method == 'POST' else 200)

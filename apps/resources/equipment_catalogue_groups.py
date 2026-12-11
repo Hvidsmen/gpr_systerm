@@ -25,7 +25,7 @@ def preview(user,rows,*,lock=False):
     require_roles(user,EQUIPMENT_CATALOG_EDIT_ROLES)
     query=EquipmentType.objects.filter(company=user.company,merge_source__isnull=True)
     group_query=EquipmentCategory.objects.filter(company=user.company)
-    machine_query=Equipment.objects.filter(company=user.company)
+    machine_query=Equipment.objects.filter(company=user.company, merged_into__isnull=True)
     if lock:query=query.select_for_update();group_query=group_query.select_for_update();machine_query=machine_query.select_for_update()
     types=list(query.order_by('pk'));groups=list(group_query.order_by('pk'));machines=list(machine_query.order_by('pk'))
     by_id={t.pk:t for t in types};by_name=defaultdict(list);roots=defaultdict(list);group_names=defaultdict(list)

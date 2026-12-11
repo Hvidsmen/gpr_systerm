@@ -93,7 +93,7 @@ class ActionForm(forms.Form):
     session = forms.UUIDField(widget=forms.HiddenInput,required=False)
     def __init__(self,*args,user,project,camp,day,current=(),load_targets=True,construction_object=None,**kwargs):
         super().__init__(*args,**kwargs)
-        full_equipment=Equipment.objects.filter(company=user.company).select_related('type__parent').order_by('type__name','plate_number','inventory_number','pk')
+        full_equipment=Equipment.objects.filter(company=user.company, merged_into__isnull=True).select_related('type__parent').order_by('type__name','plate_number','inventory_number','pk')
         selected=[]
         if self.is_bound:
             raw=self.data.getlist(self.add_prefix('equipment')) if hasattr(self.data,'getlist') else self.data.get(self.add_prefix('equipment'),[])
@@ -128,7 +128,7 @@ def equipment_choices(request):
     selector=Selector({'construction_object':object_id,'camp':request.GET.get('camp'),'date':request.GET.get('date')},user=request.user)
     if not selector.is_valid():return JsonResponse({'error':'Выберите доступное местонахождение и дату.'},status=400)
     camp,day=selector.cleaned_data['camp'],selector.cleaned_data['date'];service.authorize(request.user,camp,False)
-    query=Equipment.objects.filter(company=request.user.company,is_active=True).select_related('type__parent')
+    query=Equipment.objects.filter(company=request.user.company,is_active=True,merged_into__isnull=True).select_related('type__parent')
     action=request.GET.get('kind')
     if action=='ARRIVAL':
         occupied=service.present(request.user.company,day).values('equipment_id')
@@ -237,7 +237,7 @@ def _excel(camp,day,rows):
     ws.append(['Дата','Местонахождение','Техника для планирования','Название','Госномер','Инвентарный номер','VIN','Состояние','За день','Объект','Работа','Работа в комплексе','Комментарий','Кто внёс','Фактический тип','Нахождение'])
     for row in rows:
         m=row['machine'];r=row['record']
-        values=[day.isoformat(),camp.name,row['planning_type'].name,m.name,m.plate_number,m.inventory_number,m.vin,row['condition_label'],row['status_label'],r.construction_object.name if r and r.construction_object_id else '',r.work.name if r and r.work_id else '',r.work_item.name if r and r.work_item_id else '',r.comment if r else '',(r.recorded_by.get_full_name() or r.recorded_by.username) if r and r.recorded_by_id else '',row['actual_planning_type'].name,row['whereabouts']]
+        values=[day.isoformat(),camp.name,row['planning_type'].name,m.name,m.plate_on(day),m.inventory_number,m.vin,row['condition_label'],row['status_label'],r.construction_object.name if r and r.construction_object_id else '',r.work.name if r and r.work_id else '',r.work_item.name if r and r.work_item_id else '',r.comment if r else '',(r.recorded_by.get_full_name() or r.recorded_by.username) if r and r.recorded_by_id else '',row['actual_planning_type'].name,row['whereabouts']]
         ws.append(values)
         for cell in ws[ws.max_row]:
             if isinstance(cell.value,str):cell.data_type='s'

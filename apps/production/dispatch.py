@@ -293,7 +293,7 @@ def project_resources(obj,day,section):
         rows=EquipmentActivity.objects.filter(company=company,construction_object=obj,date=day).select_related('equipment__type')
         counts={}
         for row in rows:
-            key=(row.equipment.type.parent_id or row.equipment.type_id,(row.equipment.plate_number or row.equipment.inventory_number or row.equipment.vin)[:50])
+            key=(row.equipment.type.parent_id or row.equipment.type_id,(row.equipment.plate_on(day) or row.equipment.inventory_number or row.equipment.vin)[:50])
             value=counts.setdefault(key,{'machines':set(),'hours':Decimal('0'),'has_hours':False})
             if row.state=='WORKING':
                 value['machines'].add(row.equipment_id)

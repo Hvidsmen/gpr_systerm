@@ -87,7 +87,7 @@ def assign_group(request):
                 model_count = EquipmentType.objects.filter(
                     company=request.user.company, parent_id__in=changed_ids).update(
                         category_id=target_id, updated_at=now)
-                machine_count = Equipment.objects.filter(company=request.user.company).filter(
+                machine_count = Equipment.objects.filter(company=request.user.company, merged_into__isnull=True).filter(
                     Q(type_id__in=changed_ids) | Q(type__parent_id__in=changed_ids)).update(
                         catalogue_group_id=target_id, updated_at=now)
                 AuditLog.objects.bulk_create([

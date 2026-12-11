@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Объединение техники · {{ target }}{% endblock %}
+{% block content %}<section class="container-fluid py-3" style="max-width:64rem">
+<a href="{% url 'resources:equipment_unit_detail' target.pk %}">← К карточке машины</a>
+<h1 class="h3 mt-3">Объединить карточки техники</h1>
+<div class="alert alert-warning"><strong>Основная карточка останется:</strong> {{ target }}. Выберите старую или ошибочно созданную карточку-дубль. Её факты, назначения, перемещения, ремонты и связи УАТ будут перенесены сюда. Дубль будет скрыт, но запись об объединении сохранится.</div>
+<form method="post" class="card card-body">{% csrf_token %}{{ form.non_field_errors }}
+{% for field in form %}<div class="mb-3">{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}</div>{% endfor %}
+<p class="small text-muted">Если у двух карточек есть факт на одну дату и смену либо пересекающиеся назначения, система остановит объединение и перечислит конфликты.</p>
+<div class="d-flex gap-2"><button class="btn btn-warning">Объединить карточки</button><a class="btn btn-outline-secondary" href="{% url 'resources:equipment_unit_detail' target.pk %}">Отмена</a></div>
+</form></section>{% endblock %}
