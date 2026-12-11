@@ -1006,6 +1006,17 @@ class MovementReviewRequestTests(TestCase):
         completed_page=self.client.get(url,{'status':'COMPLETED'})
         self.assertEqual({row.pk for row in completed_page.context['dispatcher_review_requests']},{completed.pk,accepted.pk})
 
+    def test_existing_movement_route_keeps_legacy_sbo_rmm_stage(self):
+        from .departure_workflow import LEGACY_ROUTE, initial_route, route_summary
+        legacy=initial_route(LEGACY_ROUTE)
+        row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',
+            movement_date=timezone.localdate(),to_camp=self.camp,requested_by=self.personnel,
+            status='PENDING_APPROVAL',approval_route=legacy)
+        self.assertIn('SBO_RMM',{item['code'] for item in route_summary(row)})
+        self.assertNotIn('SBO',{item['code'] for item in route_summary(row)})
+        self.assertIn('SBO',initial_route())
+        self.assertNotIn('SBO_RMM',initial_route())
+
     def test_position_summary_combines_rest_arrivals_departures_and_exports_excel(self):
         day=timezone.localdate();position=self.employee.display_position
         self.slot.status='МО';self.slot.housing_camp=self.camp

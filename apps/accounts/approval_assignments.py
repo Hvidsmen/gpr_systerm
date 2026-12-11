@@ -14,7 +14,7 @@ MOVEMENT_STAGES = OrderedDict([
     ('MANAGER', ('Руководитель проекта или начальник участка', 'MANAGER')),
     ('SITE_CHIEF', ('Начальник участка', 'SITE_CHIEF')),
     ('PEREVAKHTA_SPECIALIST', ('Специалист перевахты', 'PEREVAKHTA_SPECIALIST')),
-    ('SBO_RMM', ('СБО и РММ', 'SBO_RMM')),
+    ('SBO', ('СБО', 'SBO_HEAD')),
     ('RMM_MECHANIZATION', ('РММ и механизация', 'RMM_MECHANIZATION')),
     ('DINING', ('Столовая', 'DINING')),
     ('AHO', ('АХО', 'AHO')),

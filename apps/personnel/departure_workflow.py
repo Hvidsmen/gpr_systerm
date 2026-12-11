@@ -11,7 +11,7 @@ from apps.planning.models import WorkTask
 from apps.planning.task_services import ensure,event as task_event,state
 from .models import ArrivalPreparation,CampStay,HousingEvent,MovementRecommendationOverride,MovementReviewEvent,MovementReviewRequest,Person
 
-ROUTE=[
+LEGACY_ROUTE=[
     ('MANAGER','Руководитель подразделения / проекта'),('SITE_CHIEF','Начальник участка'),
     ('PEREVAKHTA_SPECIALIST','Специалист перевахты'),
     ('SBO_RMM','СБО и РММ'),('RMM_MECHANIZATION','РММ и механизация'),
@@ -22,13 +22,35 @@ ROUTE=[
     ('PERSONNEL_SPECIALIST','Специалист по персоналу'),
     ('LABOR_ECONOMIST','Эксперт по экономике труда и заработной плате'),
 ]
-PARALLEL={code for code,_ in ROUTE[3:]}
+ROUTE=[
+    ('MANAGER','Руководитель подразделения / проекта'),('SITE_CHIEF','Начальник участка'),
+    ('PEREVAKHTA_SPECIALIST','Специалист перевахты'),
+    ('SBO','СБО'),('RMM_MECHANIZATION','РММ и механизация'),
+    ('DINING','Столовая'),('AHO','АХО'),
+    ('DUDINKA_HEAD','Руководитель ОП Дудинка'),
+    ('DUDINKA_SECURITY_DEPUTY','Заместитель руководителя ОП по безопасности'),
+    ('CHIEF_MECHANIC','Главный механик'),('PARAMEDIC','Фельдшер'),
+    ('PERSONNEL_SPECIALIST','Специалист по персоналу'),
+    ('LABOR_ECONOMIST','Эксперт по экономике труда и заработной плате'),
+]
 FIRST_GATE=('MANAGER','SITE_CHIEF')
-ROLE_LABELS=dict(ROUTE)
+ROLE_LABELS=dict([*LEGACY_ROUTE,*ROUTE])
 
-def initial_route():
+
+def route_definition(row=None):
+    stored=getattr(row,'approval_route',None) or {}
+    return LEGACY_ROUTE if 'SBO_RMM' in stored and 'SBO' not in stored else ROUTE
+
+
+def parallel_codes(row=None):
+    return {code for code,_ in route_definition(row)[3:]}
+
+
+PARALLEL=parallel_codes()
+
+def initial_route(definition=None):
     return {code:{'status':'PENDING' if code in FIRST_GATE else 'WAITING','comment':'','actor':'','at':'',
-        'assignees':[],'pool':[]} for code,_ in ROUTE}
+        'assignees':[],'pool':[]} for code,_ in (definition or ROUTE)}
 
 def normalize_first_gate(route):
     """Keep legacy active routes compatible with the manager OR site-chief gate."""
@@ -42,7 +64,7 @@ def normalize_first_gate(route):
     return route
 
 def route_for(row):
-    route=initial_route()
+    route=initial_route(route_definition(row))
     if not row.approval_route and row.status not in {'PENDING_APPROVAL','RETURNED'}:
         for code in route:route[code]['status']='APPROVED'
     route.update(row.approval_route or {})
@@ -72,7 +94,7 @@ def task_route_roles(task):
 
 def route_summary(row):
     route=route_for(row)
-    return [{'code':code,'label':label,'status':route[code]['status'],'comment':route[code].get('comment',''),'actor':route[code].get('actor','')} for code,label in ROUTE]
+    return [{'code':code,'label':label,'status':route[code]['status'],'comment':route[code].get('comment',''),'actor':route[code].get('actor','')} for code,label in route_definition(row)]
 
 def is_dudinka_location(camp):
     """The Dudinka workflow is selected by location, not by a separate flag."""
@@ -335,7 +357,7 @@ def create_approval(row,selections=None):
 @transaction.atomic
 def decide(user,row,approved,comment='',sync_task=True,step=None):
     row=MovementReviewRequest.objects.select_for_update().get(pk=row.pk,company=user.company)
-    actor_role=role_code(user);route=route_for(row)
+    actor_role=role_code(user);route=route_for(row);definition=route_definition(row)
     pending=active_route_roles(row)
     from apps.accounts.approval_assignments import authorized
     if step is not None:
@@ -345,12 +367,12 @@ def decide(user,row,approved,comment='',sync_task=True,step=None):
                 selected_user_ids=selected if selected else None,**movement_scope(row)):
             raise PermissionDenied('На этом этапе назначен другой согласующий.')
     elif actor_role!='ADMIN':
-        step=next((code for code,_ in ROUTE if code in pending and authorized(user,'MOVEMENT',code,code,
+        step=next((code for code,_ in definition if code in pending and authorized(user,'MOVEMENT',code,code,
             selected_user_ids=route.get(code,{}).get('assignees') or None,**movement_scope(row))),None)
         if not step:raise PermissionDenied('Сейчас решение ожидается от другого участника маршрута.')
     if row.status not in {'PENDING_APPROVAL','RETURNED'}:raise ValidationError('Заявка уже обработана или находится на другом этапе.')
     if not approved and not comment.strip():raise ValidationError('При несогласовании укажите причину.')
-    step=step or next((code for code,_ in ROUTE if code in pending),None)
+    step=step or next((code for code,_ in definition if code in pending),None)
     if not step:raise ValidationError('В маршруте нет этапа, ожидающего решения.')
     if step=='PEREVAKHTA_SPECIALIST' and approved and not travel_details_complete(row):
         raise ValidationError('Сначала заполните обязательные первичные данные поездки. Только после этого можно запустить параллельные согласования.')
@@ -378,13 +400,13 @@ def decide(user,row,approved,comment='',sync_task=True,step=None):
                 if code!=step and route[code]['status'] in {'PENDING','WAITING'}:route[code]['status']='SKIPPED'
             route['PEREVAKHTA_SPECIALIST']['status']='PENDING'
         elif step=='PEREVAKHTA_SPECIALIST':
-            for code in PARALLEL:
+            for code in parallel_codes(row):
                 if route[code]['status']=='WAITING':route[code]['status']='PENDING'
     elif step in FIRST_GATE:
         alternative=next(code for code in FIRST_GATE if code!=step)
         if route[alternative]['status'] in {'PENDING','WAITING'}:
             route[alternative]['status']='PENDING';terminal_rejection=False
-    complete=all(route[code]['status'] in {'APPROVED','SKIPPED'} for code in PARALLEL)
+    complete=all(route[code]['status'] in {'APPROVED','SKIPPED'} for code in parallel_codes(row))
     row.status=('OPEN' if row.kind=='TRANSFER' else 'PEREVAKHTA') if complete else 'CANCELLED' if terminal_rejection else 'PENDING_APPROVAL'
     row.approval_route=route;row.approved_by=user if complete else None;row.approved_at=timezone.now() if complete else None;row.approval_comment=comment.strip()
     fields=['status','approval_route','approved_by','approved_at','approval_comment','updated_at']

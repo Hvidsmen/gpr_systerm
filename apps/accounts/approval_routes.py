@@ -43,7 +43,7 @@ DEFAULT_STAGES = {
     'MOVEMENT': [
         ('MANAGER', 'Руководитель проекта или начальник участка', 10, 'SEQUENTIAL', '', 'ANY', True),
         ('PEREVAKHTA_SPECIALIST', 'Специалист перевахты', 20, 'SEQUENTIAL', '', 'ANY', True),
-        ('SBO_RMM', 'СБО и РММ', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', False),
+        ('SBO', 'СБО', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
         ('RMM_MECHANIZATION', 'РММ и механизация', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
         ('DINING', 'Столовая', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
         ('AHO', 'АХО', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
@@ -67,7 +67,7 @@ def ensure_template(company, process, actor=None):
     for code, name, position, launch, parallel, decision, required in DEFAULT_STAGES[process]:
         stage = ApprovalStageTemplate.objects.create(route=route, code=code, name=name, position=position,
             launch_mode=launch, parallel_group=parallel, decision_rule=decision, is_required=required)
-        if process == 'MOVEMENT' and code in {'RMM_MECHANIZATION', 'DINING', 'AHO'}:
+        if process == 'MOVEMENT' and code in {'SBO', 'RMM_MECHANIZATION', 'DINING', 'AHO'}:
             from apps.resources.models import BrigadeGroup
             group_name = 'Водительский состав' if code == 'RMM_MECHANIZATION' else 'СБО'
             group = BrigadeGroup.objects.filter(company=company, name=group_name).first()

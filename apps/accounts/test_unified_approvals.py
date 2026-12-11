@@ -140,14 +140,61 @@ class UnifiedApprovalTests(TestCase):
 
     def test_position_group_conditions_use_relations_not_text(self):
         drivers = BrigadeGroup.objects.create(company=self.company, name='Водительский состав')
-        brigade = Brigade.objects.create(company=self.company, name='Водители', group=drivers)
-        mapping = PositionPlanningBrigade.objects.get(brigade=brigade)
+        sbo = BrigadeGroup.objects.create(company=self.company, name='СБО')
+        driver_brigade = Brigade.objects.create(company=self.company, name='Водители', group=drivers)
+        sbo_brigade = Brigade.objects.create(company=self.company, name='Работники СБО', group=sbo)
+        driver_mapping = PositionPlanningBrigade.objects.get(brigade=driver_brigade)
+        sbo_mapping = PositionPlanningBrigade.objects.get(brigade=sbo_brigade)
         template = ensure_template(self.company, 'MOVEMENT', self.admin)
+        self.assertFalse(template.stages.filter(code='SBO_RMM').exists())
+        sbo_stage = template.stages.get(code='SBO')
+        rmm_stage = template.stages.get(code='RMM_MECHANIZATION')
+        self.assertEqual(set(sbo_stage.position_groups.values_list('name',flat=True)),{'СБО'})
+        self.assertEqual(set(rmm_stage.position_groups.values_list('name',flat=True)),{'Водительский состав'})
+        self.assertTrue(sbo_stage.include_ungrouped)
+        self.assertTrue(rmm_stage.include_ungrouped)
         document = self.request()
-        document.position_ref = mapping.position
-        self.assertTrue(stage_applies(template.stages.get(code='RMM_MECHANIZATION'), document))
+        document.position_ref = driver_mapping.position
+        self.assertTrue(stage_applies(rmm_stage, document))
+        self.assertFalse(stage_applies(sbo_stage, document))
         self.assertFalse(stage_applies(template.stages.get(code='DINING'), document))
         self.assertFalse(stage_applies(template.stages.get(code='AHO'), document))
+        document.position_ref = sbo_mapping.position
+        self.assertTrue(stage_applies(sbo_stage, document))
+        self.assertFalse(stage_applies(rmm_stage, document))
+        document.position_ref = self.position
+        self.assertTrue(stage_applies(sbo_stage, document))
+        self.assertTrue(stage_applies(rmm_stage, document))
+
+    def test_migration_splits_sbo_from_rmm_and_preserves_configured_approver(self):
+        from django.apps import apps
+        from django.db import connection
+        from importlib import import_module
+        from types import SimpleNamespace
+        sbo = BrigadeGroup.objects.create(company=self.company, name='СБО')
+        drivers = BrigadeGroup.objects.create(company=self.company, name='Водительский состав')
+        template = ensure_template(self.company, 'MOVEMENT', self.admin)
+        old_stage = template.stages.get(code='SBO')
+        old_stage.code='SBO_RMM';old_stage.name='СБО и РММ';old_stage.is_required=False
+        old_stage.save(update_fields=['code','name','is_required','updated_at'])
+        rmm_stage = template.stages.get(code='RMM_MECHANIZATION')
+        rmm_stage.position_groups.set([sbo])
+        assignment = ApprovalAssignment.objects.create(company=self.company, process='MOVEMENT',
+            stage_code='SBO_RMM', user=self.manager, changed_by=self.admin)
+        graph = published_revision(template, self.admin)
+        node = graph.nodes.get(stage=old_stage)
+
+        migration = import_module('apps.accounts.migrations.0073_split_movement_sbo_rmm_stage')
+        migration.split_stage(apps, SimpleNamespace(connection=connection))
+
+        old_stage.refresh_from_db();rmm_stage.refresh_from_db();assignment.refresh_from_db();node.refresh_from_db()
+        self.assertEqual((old_stage.code,old_stage.name,old_stage.is_required),('SBO','СБО',True))
+        self.assertEqual(set(old_stage.position_groups.values_list('pk',flat=True)),{sbo.pk})
+        self.assertTrue(old_stage.include_ungrouped)
+        self.assertEqual(set(rmm_stage.position_groups.values_list('pk',flat=True)),{drivers.pk})
+        self.assertTrue(rmm_stage.include_ungrouped)
+        self.assertEqual(assignment.stage_code,'SBO')
+        self.assertEqual(node.name,'СБО')
 
     def test_center_contains_required_tabs(self):
         self.client.force_login(self.admin)
