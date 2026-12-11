@@ -11,6 +11,7 @@
 <div class="admin-filter-row">{% include 'accounts/_admin_field.html' with field=filter_form.q %}{% include 'accounts/_admin_field.html' with field=filter_form.access_group %}{% include 'accounts/_admin_field.html' with field=filter_form.role %}<div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Найти</button><a class="btn btn-outline-secondary" href="{% url 'accounts:user_list' %}{% if archive_mode %}?archive=yes{% endif %}">Сбросить</a></div></div>
 <details class="admin-filter-extra" {% if filter_form.auth_source.value or filter_form.active.value or filter_form.unassigned.value %}open{% endif %}><summary>Дополнительные фильтры</summary><div class="admin-filter-grid">{% include 'accounts/_admin_field.html' with field=filter_form.auth_source %}{% include 'accounts/_admin_field.html' with field=filter_form.active %}{% include 'accounts/_admin_field.html' with field=filter_form.unassigned %}</div></details></form>
 <div class="admin-list-toolbar"><span aria-label="Найдено: {{ matched_count }} из {{ total_count }}">Найдено: <strong>{{ matched_count }}</strong> <span class="text-muted">из {{ total_count }}</span></span><nav class="btn-group" aria-label="Вид списка"><a class="btn btn-sm btn-outline-primary {% if view_mode == 'table' %}active{% endif %}" href="?{{ table_view_query }}">Таблица</a><a class="btn btn-sm btn-outline-primary {% if view_mode == 'tree' %}active{% endif %}" href="?{{ tree_view_query }}">По группам</a></nav></div>
+{% if not archive_mode %}<div class="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-3"><div><strong>Связь с табелем ЗУП:</strong> связано {{ timesheet_match_summary.linked }}, готово к автоматическому сопоставлению {{ timesheet_match_summary.ready }}, точное ФИО не найдено у {{ timesheet_match_summary.not_found }}, требуют проверки {{ timesheet_match_summary.review }}.</div>{% if not full_view_read_only %}<form method="post" action="{% url 'accounts:user_timesheet_match' %}" onsubmit="return confirm('Сопоставить пользователей с сотрудниками ЗУП по однозначному точному ФИО? Существующие связи не изменятся.')">{% csrf_token %}<button class="btn btn-sm btn-outline-primary">Сопоставить по ФИО</button></form>{% endif %}</div>{% endif %}
 {% if archive_mode %}<p>Архивные учётные записи отключены. Права, назначения и история сохраняются. При восстановлении возвращается прежнее состояние активности.</p>{% endif %}
 {% if users %}
 {% if not full_view_read_only %}
@@ -24,7 +25,7 @@
         <table class="table table-hover admin-users-table">
             <thead class="table-light">
                 <tr>
-                    {% if not full_view_read_only %}<th><span class="visually-hidden">Выбрать</span></th>{% endif %}<th>Сотрудник</th><th>Контакты</th><th>Роль и группа доступа</th><th>Статус</th><th>Последний вход</th>{% if not full_view_read_only %}<th class="text-end">Действия</th>{% endif %}
+                    {% if not full_view_read_only %}<th><span class="visually-hidden">Выбрать</span></th>{% endif %}<th>Сотрудник</th><th>Контакты</th><th>Роль и группа доступа</th>{% if not archive_mode %}<th>Табель ЗУП</th>{% endif %}<th>Статус</th><th>Последний вход</th>{% if not full_view_read_only %}<th class="text-end">Действия</th>{% endif %}
                 </tr>
             </thead>
             <tbody>

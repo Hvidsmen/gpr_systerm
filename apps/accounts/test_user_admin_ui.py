@@ -6,6 +6,7 @@ from django.utils import timezone
 from .test_user_filters import UserFilterTests
 from .forms import CompanyUserAccessForm, CompanyUserCreateForm
 from .models import User, Role
+from apps.audit.models import AuditLog
 from apps.projects.models import Project, ConstructionObject
 from apps.resources.models import Employee
 
@@ -62,6 +63,61 @@ class UserAdminUITests(TestCase):
         choices = page.context['form'].fields['timesheet_employee'].queryset
         self.assertIn(own, choices)
         self.assertNotIn(foreign, choices)
+
+    def test_admin_auto_links_unique_timesheet_employee_by_exact_full_name(self):
+        employee = Employee.objects.create(
+            company=self.company, last_name='Иванов', first_name='Иван', employee_number='1001',
+        )
+        page = self.client.get(self.url)
+        self.assertContains(page, 'Сопоставить по ФИО')
+        self.assertContains(page, 'Можно сопоставить')
+        self.assertContains(page, 'Найдено однозначное совпадение: Иванов Иван.')
+
+        response = self.client.post(reverse('accounts:user_timesheet_match'))
+        self.assertRedirects(response, self.url)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.timesheet_employee, employee)
+        self.assertTrue(AuditLog.objects.filter(
+            entity_type='accounts.user', entity_id=str(self.user.pk),
+            comment__contains='однозначному ФИО',
+        ).exists())
+        page = self.client.get(self.url)
+        self.assertContains(page, 'Связан')
+        self.assertContains(page, '№ 1001')
+
+    def test_timesheet_match_reports_missing_and_ambiguous_names_without_linking(self):
+        page = self.client.get(self.url)
+        self.assertContains(page, 'Точное ФИО не найдено среди сотрудников ЗУП.')
+        for number in ('2001', '2002'):
+            Employee.objects.create(
+                company=self.company, last_name='Иванов', first_name='Иван', employee_number=number,
+            )
+        page = self.client.get(self.url)
+        self.assertContains(page, 'В ЗУП найдено несколько сотрудников с таким ФИО.')
+        self.client.post(reverse('accounts:user_timesheet_match'))
+        self.user.refresh_from_db()
+        self.assertIsNone(self.user.timesheet_employee_id)
+
+    def test_timesheet_match_preserves_manual_link_and_blocks_duplicate_portal_names(self):
+        manual = Employee.objects.create(
+            company=self.company, last_name='Ручной', first_name='Сотрудник', employee_number='3001',
+        )
+        self.user.timesheet_employee = manual
+        self.user.save(update_fields=['timesheet_employee'])
+        duplicate = User.objects.create_user(
+            username='ivan-filter-copy', company=self.company,
+            first_name='Иван', last_name='Иванов', role=self.role,
+        )
+        Employee.objects.create(company=self.company, last_name='Иванов', first_name='Иван')
+
+        self.client.post(reverse('accounts:user_timesheet_match'))
+        self.user.refresh_from_db()
+        duplicate.refresh_from_db()
+        self.assertEqual(self.user.timesheet_employee, manual)
+        self.assertIsNone(duplicate.timesheet_employee_id)
+        self.assertContains(
+            self.client.get(self.url), 'Несколько пользователей портала с таким ФИО.',
+        )
 
     def test_group_overrides_forged_rights_and_invalid_submission_preserves_input(self):
         obj = ConstructionObject.objects.create(company=self.company, project=Project.objects.create(company=self.company,name='P'),name='Один объект')

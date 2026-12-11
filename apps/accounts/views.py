@@ -1,9 +1,10 @@
 from django.shortcuts import render, redirect
 from django.contrib.auth import login, logout, update_session_auth_hash
+from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 from django.contrib import messages
 from django.views.generic import ListView, DetailView
 from django.utils.translation import gettext_lazy as _
@@ -72,7 +73,9 @@ class UserListView(CompanyScopedMixin, ListView):
     def get_queryset(self):
         from django.db.models import Q
         from .forms import UserFilterForm
-        queryset = super().get_queryset().select_related('company', 'role', 'access_group__role').prefetch_related('access_groups__role')
+        queryset = super().get_queryset().select_related(
+            'company', 'role', 'access_group__role', 'timesheet_employee',
+        ).prefetch_related('access_groups__role')
         self.filter_form = UserFilterForm(self.request.GET, company=self.request.user.company)
         self.archive_mode = self.request.GET.get('archive') == 'yes'
         queryset = queryset.filter(archived_at__isnull=not self.archive_mode)
@@ -104,6 +107,11 @@ class UserListView(CompanyScopedMixin, ListView):
         params.pop('page', None)
         context.update(filter_form=self.filter_form, total_count=self.total_count, filter_query=params.urlencode(), archive_mode=self.archive_mode)
         mode=self.list_mode();self.request.session['user_list_view']=mode
+        from .timesheet_user_matching import match_summary, matches_for_company
+        timesheet_matches = matches_for_company(self.request.user.company)
+        for user in context['users']:
+            user.timesheet_match = timesheet_matches.get(user.pk)
+        context['timesheet_match_summary'] = match_summary(timesheet_matches)
         groups={}
         if mode=='tree':
             for user in context['users']:
@@ -125,13 +133,31 @@ class UserListView(CompanyScopedMixin, ListView):
         return context
 
 
+@login_required
+@require_POST
+def match_timesheet_users(request):
+    from core.permissions import require_roles
+    from .timesheet_user_matching import auto_link_timesheet_users
+    require_roles(request.user, {'ADMIN'})
+    linked, _matches, summary = auto_link_timesheet_users(request.user.company, request.user)
+    message = (
+        f'Сопоставление завершено. Связано автоматически: {linked}. '
+        f'Не найдено точного ФИО: {summary["not_found"]}. '
+        f'Требуют ручной проверки: {summary["review"]}.'
+    )
+    if linked:
+        messages.success(request, message)
+    else:
+        messages.info(request, message)
+    return redirect('accounts:user_list')
+
+
 class UserDetailView(CompanyScopedMixin, DetailView):
     model = User
     template_name = 'accounts/user_detail.html'
     context_object_name = 'profile_user'
 
 
-from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect
 from django.contrib import messages
 

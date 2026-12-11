@@ -46,6 +46,7 @@ urlpatterns = [
     path('admin/update/',updates,name='portal_updates'),
     path('admin/update/status/',update_status,name='portal_update_status'),
     path('users/archive/', bulk_archive, name='user_bulk_archive'),
+    path('users/timesheet-match/', views.match_timesheet_users, name='user_timesheet_match'),
     path('integrations/1c/report/', download_report, name='one_c_report'),
     path('integrations/uat/', uat_discovery, name='uat'),
     path('integrations/uat/status/', uat_status, name='uat_status'),
