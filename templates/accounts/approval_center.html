@@ -7,7 +7,12 @@
 </nav>
 {% if active_tab == 'settings' %}
 <div class="alert alert-info">Шаблон применяется только к новым запускам. Каждый запущенный документ хранит собственную копию маршрута. Текстовые совпадения должностей и подразделений не используются.</div>
-<div class="btn-group mb-3" role="group" aria-label="Представление настроек"><a class="btn btn-outline-primary {% if settings_view == 'table' %}active{% endif %}" href="?tab=settings&view=table">Таблица</a><a class="btn btn-outline-primary {% if settings_view == 'graph' %}active{% endif %}" href="?tab=settings&view=graph">Граф</a></div>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <nav class="nav nav-pills gap-1" aria-label="Выбор маршрута согласования">
+    {% for code,label in settings_process_options %}<a class="nav-link py-1 px-3 {% if settings_process == code %}active{% endif %}" href="?tab=settings&amp;view={{ settings_view }}&amp;process={{ code }}" {% if settings_process == code %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  <div class="btn-group" role="group" aria-label="Представление настроек"><a class="btn btn-outline-primary {% if settings_view == 'table' %}active{% endif %}" href="?tab=settings&amp;view=table&amp;process={{ settings_process }}">Таблица</a><a class="btn btn-outline-primary {% if settings_view == 'graph' %}active{% endif %}" href="?tab=settings&amp;view=graph&amp;process={{ settings_process }}">Граф</a></div>
+</div>
 {% if settings_view == 'graph' %}
 {% include 'accounts/_approval_graph_settings.html' %}
 {% else %}

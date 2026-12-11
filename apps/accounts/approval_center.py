@@ -34,7 +34,7 @@ def _admin(user):
     return 'ADMIN' in role_codes(user)
 
 
-def _settings_context(user, view='table'):
+def _settings_context(user, view='table', selected_process=None):
     from apps.resources.models import BrigadeGroup
     from apps.production.dispatch_models import EmployeeActivity
     from apps.projects.models import ConstructionObject
@@ -43,9 +43,15 @@ def _settings_context(user, view='table'):
     attendance_day = timesheet_day()
     present_employee_ids = set(EmployeeActivity.objects.filter(
         company=user.company, date=attendance_day).values_list('employee_id', flat=True))
+    process_options = list(ApprovalAssignment.PROCESS_CHOICES)
+    process_codes = {code for code, _ in process_options}
+    if selected_process not in process_codes:
+        selected_process = process_options[0][0]
     routes = []
-    for process, _ in ApprovalAssignment.PROCESS_CHOICES:
+    for process, _ in process_options:
         route = ensure_template(user.company, process, user)
+        if process != selected_process:
+            continue
         published = published_revision(route, user)
         draft = route.graph_revisions.filter(status='DRAFT').first()
         graph = draft or published
@@ -81,7 +87,9 @@ def _settings_context(user, view='table'):
         'approval_objects': ConstructionObject.objects.filter(company=user.company).select_related('project'),
         'approval_camps': Camp.objects.filter(company=user.company, is_active=True),
         'approval_attendance_day': attendance_day,
-        'settings_view': view, 'graph_node_types': ApprovalGraphNode.TYPE_CHOICES}
+        'settings_view': view, 'settings_process': selected_process,
+        'settings_process_options': process_options,
+        'graph_node_types': ApprovalGraphNode.TYPE_CHOICES}
 
 
 @transaction.atomic
@@ -312,6 +320,9 @@ def center(request):
         params = {'tab': 'settings' if action in settings_actions else tab}
         if action in graph_actions or request.POST.get('return_view') == 'graph':
             params['view'] = 'graph'
+        process = request.GET.get('process')
+        if process in dict(ApprovalAssignment.PROCESS_CHOICES):
+            params['process'] = process
         anchor = request.POST.get('return_anchor', '')
         if not re.fullmatch(r'graph-(?:node|route)-\d+', anchor):
             anchor = ''
@@ -332,7 +343,8 @@ def center(request):
     context = {'tabs': TABS, 'active_tab': tab, 'instances': instances[:300], 'is_approval_admin': _admin(request.user)}
     if tab == 'settings':
         view = request.GET.get('view', 'table')
-        context.update(_settings_context(request.user, 'graph' if view == 'graph' else 'table'))
+        context.update(_settings_context(request.user, 'graph' if view == 'graph' else 'table',
+            request.GET.get('process')))
     if tab == 'mail':
         from apps.planning.models import TaskEmailNotice
         context['approval_notices'] = ApprovalNotice.objects.filter(company=request.user.company).select_related('intended_user')[:300]

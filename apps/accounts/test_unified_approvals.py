@@ -14,7 +14,7 @@ from apps.personnel import recruitment_request_workflow
 from .approval_assignments import add
 from .approval_routes import decision, ensure_template, reassign, require_route, route_preview, stage_applies
 from .approval_graphs import draft_revision, publish, published_revision, validate_revision
-from .models import ApprovalGraphNode, ApprovalNotice, ApprovalRouteEvent, Company, Role, User
+from .models import ApprovalAssignment, ApprovalGraphNode, ApprovalNotice, ApprovalRouteEvent, Company, Role, User
 
 
 class UnifiedApprovalTests(TestCase):
@@ -179,6 +179,21 @@ class UnifiedApprovalTests(TestCase):
         self.assertContains(response, 'Создать черновик')
         self.assertContains(response, 'Точка входа')
 
+    def test_route_settings_submenu_shows_only_selected_process(self):
+        self.client.force_login(self.admin)
+        url = reverse('accounts:approval_center')
+        response = self.client.get(url + '?tab=settings&view=table&process=GPR')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['settings_process'], 'GPR')
+        self.assertEqual(len(response.context['routes']), 1)
+        self.assertEqual(response.context['routes'][0]['route'].process, 'GPR')
+        for code, label in ApprovalAssignment.PROCESS_CHOICES:
+            self.assertContains(response,
+                f'href="?tab=settings&amp;view=table&amp;process={code}"')
+            self.assertContains(response, label)
+        self.assertContains(response,
+            'href="?tab=settings&amp;view=graph&amp;process=GPR"')
+
     def test_graph_pool_add_returns_to_the_same_graph_node(self):
         self.client.force_login(self.admin)
         template = ensure_template(self.company, 'RECRUITMENT', self.admin)
@@ -186,11 +201,11 @@ class UnifiedApprovalTests(TestCase):
         node = graph.nodes.filter(stage__isnull=False).select_related('stage').first()
         url = reverse('accounts:approval_center')
 
-        page = self.client.get(url + '?tab=settings&view=graph')
+        page = self.client.get(url + '?tab=settings&view=graph&process=RECRUITMENT')
         self.assertContains(page, 'name="return_view" value="graph"')
         self.assertContains(page, f'name="return_anchor" value="graph-node-{node.pk}"')
 
-        response = self.client.post(url, {
+        response = self.client.post(url + '?tab=settings&view=graph&process=RECRUITMENT', {
             'action': 'add_pool',
             'stage_id': node.stage_id,
             'user_id': self.manager_alt.pk,
@@ -199,6 +214,6 @@ class UnifiedApprovalTests(TestCase):
         })
         self.assertRedirects(
             response,
-            url + f'?tab=settings&view=graph#graph-node-{node.pk}',
+            url + f'?tab=settings&view=graph&process=RECRUITMENT#graph-node-{node.pk}',
             fetch_redirect_response=False,
         )
