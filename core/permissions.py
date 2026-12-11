@@ -25,12 +25,12 @@ CATALOG_MANAGER_ROLES = {PERSONNEL_CATALOG_MANAGER, EQUIPMENT_CATALOG_MANAGER}
 RECRUITER='RECRUITER'
 RECRUITMENT_HEAD='RECRUITMENT_HEAD'
 RECRUITMENT_ROLES={RECRUITER,RECRUITMENT_HEAD}
+RECRUITMENT_REQUESTER='RECRUITMENT_REQUESTER'
 ROLES |= CATALOG_MANAGER_ROLES | RECRUITMENT_ROLES
 RMM_SERVICE='RMM_SERVICE'
-# The role stays outside the general portal roles.  Its operational access is
-# explicitly whitelisted below: its planning flow, own tasks and read-only
-# fact / plan-fact reports.
-ASSIGNABLE_ROLES=ROLES | {RMM_SERVICE}
+# Narrow operational roles stay outside the general portal roles. Their routes
+# are explicitly whitelisted below so assigning one never grants broad access.
+ASSIGNABLE_ROLES=ROLES | {RMM_SERVICE,RECRUITMENT_REQUESTER}
 RMM_REPORT_ROLES=READ_ROLES | {RMM_SERVICE}
 PERSONNEL_CATALOG_EDIT_ROLES = PLAN_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
 PERSONNEL_CATALOG_READ_ROLES = READ_ROLES | {PERSONNEL_CATALOG_MANAGER,PEREVAKHTA_SPECIALIST}
@@ -241,7 +241,7 @@ def check_route(user, match, method):
     if namespace=='accounts' and name in {'training_enter','training_consume','training_health'}:
         require_roles(user,ROLES);return
     if namespace=='instructions' and name in {'index','article'}:
-        require_roles(user,ROLES)
+        require_roles(user,ROLES|{RECRUITMENT_REQUESTER})
         if method not in {'GET','HEAD'}:raise PermissionDenied
         return
     if codes == {RMM_SERVICE}:
@@ -260,6 +260,20 @@ def check_route(user, match, method):
         if own_account or planning_routes or report_routes:
             return
         raise PermissionDenied('Службе РММ доступны назначенные группы должностей в ГПР и СМГ, своё согласование, задания и отчёты факта / план-факта.')
+    if codes == {RECRUITMENT_REQUESTER}:
+        require_roles(user,{RECRUITMENT_REQUESTER})
+        own_account = namespace == 'accounts' and (
+            name in {'settings','logout','password_change','access_pending','impersonation_stop'}
+            or name == 'user_detail' and match.kwargs.get('pk') == user.pk
+        )
+        request_routes = namespace == 'personnel' and name in {
+            'recruitment_requests','recruitment_create','recruitment_detail',
+            'recruitment_edit','recruitment_document',
+        }
+        approval_routes = namespace == 'accounts' and name in {'approval_center','approval_detail'}
+        if own_account or approval_routes or request_routes or namespace == 'dashboard' and name == 'index' and method in SAFE_VIEW_METHODS:
+            return
+        raise PermissionDenied('Роль «Заявки на подбор персонала» работает только с созданием и сопровождением заявок.')
     if codes and codes.issubset(RECRUITMENT_ROLES):
         require_roles(user,RECRUITMENT_ROLES)
         own_account = namespace == 'accounts' and (name in {'settings','logout','password_change','access_pending','impersonation_stop'} or name == 'user_detail' and match.kwargs.get('pk') == user.pk)

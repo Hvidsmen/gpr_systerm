@@ -370,6 +370,13 @@ def detail(request, pk):
     instance = get_object_or_404(ApprovalRouteInstance.objects.select_related('initiated_by').prefetch_related(
         'stages__assignees__user', 'events__actor', 'events__previous_user', 'events__new_user'),
         pk=pk, company=request.user.company)
+    privileged = not role_codes(request.user).isdisjoint({'ADMIN', 'CEO', 'OBSERVER'})
+    participates = instance.initiated_by_id == request.user.pk or any(
+        assignee.user_id == request.user.pk
+        for stage in instance.stages.all() for assignee in stage.assignees.all()
+    )
+    if not privileged and not participates:
+        raise PermissionDenied('Это согласование недоступно пользователю.')
     users = {user.pk: user for user in User.objects.filter(company=request.user.company,
         is_active=True, archived_at__isnull=True)}
     snapshot = {row['code']: row for row in instance.snapshot.get('stages', [])}

@@ -1,4 +1,5 @@
-from core.permissions import role_code, role_codes, DISPATCHER_ROLES,RECRUITMENT_ROLES,RMM_SERVICE,ESTIMATOR_ROLES,ESTIMATOR_HEAD
+from core.permissions import (role_code, role_codes, DISPATCHER_ROLES, RECRUITMENT_ROLES,
+    RECRUITMENT_REQUESTER, RMM_SERVICE, ESTIMATOR_ROLES, ESTIMATOR_HEAD)
 
 
 def staging_portal(request):
@@ -16,7 +17,7 @@ def staging_portal(request):
 def planning_tasks(request):
     user=request.user
     if not user.is_authenticated or not user.company_id:return {}
-    role=role_code(user);codes=role_codes(user);restricted=DISPATCHER_ROLES | {'COMMANDANT'} | RECRUITMENT_ROLES
+    role=role_code(user);codes=role_codes(user);restricted=DISPATCHER_ROLES | {'COMMANDANT',RECRUITMENT_REQUESTER} | RECRUITMENT_ROLES
     result={'catalogue_menu_hidden':bool(codes) and codes.issubset(restricted),
         'full_view_read_only':codes == {'CEO'}}
     from .permissions import ROLES, CATALOG_MANAGER_ROLES

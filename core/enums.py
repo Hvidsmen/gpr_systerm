@@ -12,6 +12,7 @@ class UserRole(models.TextChoices):
     HR_HEAD = 'HR_HEAD', _('Руководитель кадровой службы')
     RECRUITMENT_HEAD = 'RECRUITMENT_HEAD', _('Руководитель банка сотрудников')
     RECRUITER = 'RECRUITER', _('Рекрутер')
+    RECRUITMENT_REQUESTER = 'RECRUITMENT_REQUESTER', _('Заявки на подбор персонала')
     TECH_HEAD = 'TECH_HEAD', _('Руководитель технической службы')
     SECURITY_HEAD = 'SECURITY_HEAD', _('Служба безопасности')
     SBO_HEAD = 'SBO_HEAD', _('Служба СБО')

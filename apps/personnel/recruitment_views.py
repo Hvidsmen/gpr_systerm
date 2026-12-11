@@ -127,7 +127,8 @@ def context(user):
         completed_at__isnull=True,closed_at__isnull=True).count(),
         'funnel':pool['all'],'ready':pool['ready'],
         'specialists':RecruitmentSpecialist.objects.filter(company=user.company,is_active=True).count()}
-    return {'personnel_section':'recruitment','can_dispatch':role in service.DISPATCH,'can_recruit':role in service.RECRUIT,
+    return {'personnel_section':'recruitment','request_only':role==service.RECRUITMENT_REQUESTER,
+        'can_dispatch':role in service.REQUESTERS,'can_recruit':role in service.RECRUIT,
         'can_prepare_arrivals':role in service.ARRIVAL_PROCESSORS,
         'can_administer_pool':role=='ADMIN','recruitment_counts':counts}
 
@@ -683,7 +684,7 @@ def pool_import(request):
 @login_required
 @require_http_methods(['GET','POST'])
 def request_edit(request,pk=None):
-    require_roles(request.user,service.DISPATCH)
+    require_roles(request.user,service.REQUESTERS)
     row=get_object_or_404(RecruitmentRequest,company=request.user.company,pk=pk) if pk else None
     initial={key:request.GET[key] for key in ('construction_object','camp') if key in request.GET}
     if request.GET.get('position'):
@@ -744,7 +745,7 @@ def request_detail(request,pk):
             require_roles(request.user,service.ASSIGN)
             bound=RecruiterAssignmentForm(request.POST,company=request.user.company,current=row.assigned_to)
         elif action=='close':
-            require_roles(request.user,service.DISPATCH|service.RECRUIT)
+            require_roles(request.user,service.REQUESTERS|service.RECRUIT)
             bound=ClosureReasonForm(request.POST)
         else:
             raise PermissionDenied('Неизвестное действие.')
@@ -765,8 +766,8 @@ def request_detail(request,pk):
         'row':row,'progress':service.progress(row),'assignment_form':assignment_form,'close_form':close_form,
         'approval_steps':approval.route_summary(row),'approval_task':approval.active_task(row),
         'can_approve_request':approval.can_decide(request.user,row),
-        'can_edit_request':role in service.DISPATCH and row.approval_status not in {'PROJECT_APPROVAL','LABOR_APPROVAL'} and not row.completed_at and not row.cancelled_at and not row.closed_at,
-        'can_close_request':approved and role in service.DISPATCH|service.RECRUIT and not row.completed_at and not row.cancelled_at and not row.closed_at,
+        'can_edit_request':role in service.REQUESTERS and row.approval_status not in {'PROJECT_APPROVAL','LABOR_APPROVAL'} and not row.completed_at and not row.cancelled_at and not row.closed_at,
+        'can_close_request':approved and role in service.REQUESTERS|service.RECRUIT and not row.completed_at and not row.cancelled_at and not row.closed_at,
         'can_assign_recruiter':approved and role in service.ASSIGN and not row.completed_at and not row.cancelled_at and not row.closed_at,
         'can_manage_candidates':can_manage,'can_add_candidates':can_manage and not row.closed_at,
         'events':row.events.select_related('actor','candidate')[:100],

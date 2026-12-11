@@ -7,7 +7,7 @@ from django.shortcuts import render
 from django.urls import reverse,resolve,Resolver404
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET
-from core.permissions import require_roles,ROLES,role_code,check_route
+from core.permissions import require_roles,ROLES,RECRUITMENT_REQUESTER,role_code,check_route
 from django.core.exceptions import PermissionDenied
 from .instructions_content import GUIDES
 
@@ -27,7 +27,7 @@ def allowed_return(request):
 @login_required
 @require_GET
 def index(request):
-    require_roles(request.user,ROLES)
+    require_roles(request.user,ROLES|{RECRUITMENT_REQUESTER})
     query=request.GET.get('q','').strip()[:200]
     stems={'заселить':'засел','выселить':'высел','переселить':'пересел','перевести':'перев','списать':'спис','сохранить':'сохран'}
     terms=[stems.get(term,term) for term in query.casefold().split()]
@@ -43,7 +43,7 @@ def index(request):
 @login_required
 @require_GET
 def article(request,slug):
-    require_roles(request.user,ROLES)
+    require_roles(request.user,ROLES|{RECRUITMENT_REQUESTER})
     guide=next((deepcopy(g) for g in GUIDES if g['slug']==slug),None)
     if guide is None:raise Http404('Инструкция не найдена.')
     related=[g for g in GUIDES if g['slug'] in guide.get('related',[])]

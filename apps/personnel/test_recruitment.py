@@ -36,6 +36,7 @@ class RecruitmentTests(TestCase):
         cls.recruiter=User.objects.create_user(username='recruiter',company=cls.company,role=Role.objects.get(code='RECRUITER'))
         cls.recruiter2=User.objects.create_user(username='recruiter2',company=cls.company,role=Role.objects.get(code='RECRUITER'))
         cls.recruitment_head=User.objects.create_user(username='recruitment-head',company=cls.company,role=Role.objects.get(code='RECRUITMENT_HEAD'))
+        cls.recruitment_requester=User.objects.create_user(username='recruitment-requester',company=cls.company,role=Role.objects.get(code='RECRUITMENT_REQUESTER'))
         cls.perevakhta=User.objects.create_user(username='recruitment-perevakhta',company=cls.company,role=Role.objects.get(code='PEREVAKHTA_SPECIALIST'))
         cls.manager=User.objects.create_user(username='recruitment-manager',company=cls.company,role=Role.objects.get(code='MANAGER'))
         cls.labor_economist=User.objects.create_user(username='recruitment-labor',company=cls.company,role=Role.objects.get(code='LABOR_ECONOMIST'))
@@ -694,6 +695,36 @@ class RecruitmentTests(TestCase):
         for route in ['personnel:housing','personnel:movements','resources:employee_list','production:fact_day_workspace','accounts:user_list','planning:workspace_list','personnel:recruitment_create']:
             self.assertEqual(self.client.get(reverse(route)).status_code,403,route)
         self.assertEqual(self.client.get(reverse('instructions:index')).status_code,200)
+    def test_recruitment_requester_only_works_with_requests(self):
+        self.client.force_login(self.recruitment_requester)
+        self.assertRedirects(self.client.get(reverse('dashboard:index')),reverse('personnel:recruitment_requests'))
+        page=self.client.get(reverse('personnel:recruitment_requests'))
+        self.assertEqual(page.status_code,200)
+        self.assertContains(page,'Заявки на подбор персонала')
+        self.assertContains(page,'Создать заявку')
+        self.assertNotContains(page,'Воронка кандидатов')
+        self.assertNotContains(page,'Все кандидаты')
+        self.assertNotContains(page,'Рекрутеры')
+        self.assertNotContains(page,'Справочник рекрутеров')
+        self.assertContains(page,reverse('personnel:recruitment_requests'))
+        self.assertNotContains(page,'Банк сотрудников')
+        self.assertEqual(self.client.get(reverse('personnel:recruitment_create')).status_code,200)
+        created=self.client.post(reverse('personnel:recruitment_create'),{
+            'construction_object':self.obj.pk,'camp':self.camp.pk,
+            'position_ref':self.position.pk,'quantity':1,'required_on':str(self.day),
+            'requirements':'Проверка роли','revision':0,
+        })
+        row=RecruitmentRequest.objects.get(created_by=self.recruitment_requester)
+        self.assertRedirects(created,reverse('personnel:recruitment_detail',args=[row.pk]))
+        from apps.accounts.approval_routes import current_instance
+        instance=current_instance(row,'RECRUITMENT')
+        self.assertEqual(self.client.get(reverse('accounts:approval_center')).status_code,200)
+        self.assertEqual(self.client.get(reverse('accounts:approval_detail',args=[instance.pk])).status_code,200)
+        self.assertEqual(self.client.get(reverse('instructions:article',args=['recruitment'])).status_code,200)
+        for route in ('personnel:recruitment_list','personnel:recruitment_pool',
+                      'personnel:recruitment_specialists','personnel:housing','personnel:movements'):
+            with self.subTest(route=route):
+                self.assertEqual(self.client.get(reverse(route)).status_code,403)
     def test_dispatcher_cannot_edit_candidates_and_recruiter_cannot_edit_need(self):
         row=self.row();self.client.force_login(self.dispatch)
         self.assertEqual(self.client.get(reverse('personnel:recruitment_candidate_create',args=[row.pk])).status_code,403)
@@ -810,9 +841,12 @@ class RecruitmentTests(TestCase):
         from apps.accounts.access_groups import GroupForm
         from apps.accounts.forms import CompanyUserAccessForm
         recruiter=Role.objects.get(code='RECRUITER');head=Role.objects.get(code='RECRUITMENT_HEAD')
+        requester=Role.objects.get(code='RECRUITMENT_REQUESTER')
         self.assertEqual(recruiter.name,'Рекрутер');self.assertEqual(head.name,'Руководитель банка сотрудников')
+        self.assertEqual(requester.name,'Заявки на подбор персонала')
         for form in (GroupForm(company=self.company),CompanyUserAccessForm(company=self.company)):
             self.assertIn(recruiter,form.fields['role'].queryset);self.assertIn(head,form.fields['role'].queryset)
+            self.assertIn(requester,form.fields['role'].queryset)
 
     def test_recruitment_head_assigns_recruiter_and_manages_the_bank(self):
         row=self.row();self.client.force_login(self.recruitment_head)

@@ -12,13 +12,15 @@ from .models import (RecruitmentRequest, RecruitmentCandidate, ArrivalPreparatio
 from .models import Person
 from .recruitment_models import POOL_UNAVAILABLE_STAGES,RECRUITMENT_TERMINAL_STAGES
 
+RECRUITMENT_REQUESTER = 'RECRUITMENT_REQUESTER'
 DISPATCH = {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'}
+REQUESTERS = DISPATCH | {RECRUITMENT_REQUESTER}
 RECRUIT = {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','RECRUITER','PEREVAKHTA_SPECIALIST'}
 ASSIGN = {'ADMIN','HR_HEAD','RECRUITMENT_HEAD','PEREVAKHTA_SPECIALIST'}
 RECRUITER_USER_ROLES = {'RECRUITER','RECRUITMENT_HEAD'}
 ARRIVAL_PROCESSORS = DISPATCH | {'PEREVAKHTA_SPECIALIST'}
 RECRUITMENT_APPROVERS = {'MANAGER','SITE_CHIEF','LABOR_ECONOMIST'}
-READ = DISPATCH | RECRUIT | RECRUITMENT_APPROVERS | {'PEREVAKHTA_SPECIALIST'}
+READ = REQUESTERS | RECRUIT | RECRUITMENT_APPROVERS | {'PEREVAKHTA_SPECIALIST'}
 EDITABLE_CANDIDATE_STAGES={value for value,_ in RecruitmentCandidate.STATES}
 ACTIVE_CANDIDATE_STAGES={value for value,_ in RecruitmentCandidate.STATES}-RECRUITMENT_TERMINAL_STAGES-{'RESERVE','ARRIVED'}
 TalentPoolFormConfirmationPairs=(('ready_for_arrival','ready_for_arrival_on'),('manager_approved','manager_approved_on'),
@@ -102,7 +104,7 @@ def sync_auto_closure(user,row):
 
 @transaction.atomic
 def save_request(user, values, pk=None, revision=None, approval_selections=None):
-    serialize(user,DISPATCH)
+    serialize(user,REQUESTERS)
     created=pk is None
     row=current(user,pk,revision) if pk else RecruitmentRequest(company=user.company,created_by=user)
     if row.closed_at:raise ValidationError('Подбор по заявке уже закрыт.')
@@ -163,7 +165,7 @@ def owned(user,row):
 
 @transaction.atomic
 def cancel_request(user, pk, revision, reason):
-    serialize(user,DISPATCH);row=current(user,pk,revision)
+    serialize(user,REQUESTERS);row=current(user,pk,revision)
     if not reason.strip():raise ValidationError('Укажите причину отмены.')
     row.cancelled_at=timezone.now();row.revision+=1;row.save()
     for prep in ArrivalPreparation.objects.select_for_update().filter(candidate__request=row,status='EXPECTED'):
@@ -178,7 +180,7 @@ def cancel_request(user, pk, revision, reason):
 
 @transaction.atomic
 def close_request(user,pk,revision,reason):
-    serialize(user,DISPATCH|RECRUIT);row=current(user,pk,revision)
+    serialize(user,REQUESTERS|RECRUIT);row=current(user,pk,revision)
     if row.closed_at:raise ValidationError('Подбор по заявке уже закрыт.')
     if row.approval_status!='APPROVED':raise ValidationError('Закрыть подбор можно после полного согласования заявки.')
     reason=' '.join((reason or '').split())

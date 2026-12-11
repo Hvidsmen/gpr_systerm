@@ -38,7 +38,9 @@ class CompanyAccessMiddleware:
             return redirect('accounts:access_pending')
         if match.view_name not in self.account_views and not request.user.company_id:
             raise PermissionDenied('Для доступа к данным администратор должен назначить вам компанию.')
-        from core.permissions import check_route, role_code, role_codes, DISPATCHER_ROLES, PERSONNEL_CATALOG_MANAGER, EQUIPMENT_CATALOG_MANAGER, RMM_SERVICE
+        from core.permissions import (check_route, role_code, role_codes, DISPATCHER_ROLES,
+            PERSONNEL_CATALOG_MANAGER, EQUIPMENT_CATALOG_MANAGER, RMM_SERVICE,
+            RECRUITMENT_REQUESTER)
         codes = role_codes(request.user)
         catalogue_home = {PERSONNEL_CATALOG_MANAGER: 'resources:employee_list',
                           EQUIPMENT_CATALOG_MANAGER: 'resources:equipment_type_list'}
@@ -48,6 +50,9 @@ class CompanyAccessMiddleware:
         if match.namespace == 'dashboard' and codes == {RMM_SERVICE}:
             from django.shortcuts import redirect
             return redirect('planning:workspace_list')
+        if match.namespace == 'dashboard' and codes == {RECRUITMENT_REQUESTER}:
+            from django.shortcuts import redirect
+            return redirect('personnel:recruitment_requests')
         if match.namespace=='dashboard' and codes == {'COMMANDANT'}:
             from django.shortcuts import redirect
             return redirect('personnel:lodging')
