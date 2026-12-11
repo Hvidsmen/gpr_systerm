@@ -1,0 +1,63 @@
+<section class="card mb-3" id="formation-matrix" style="scroll-margin-top:1rem">
+  <div class="card-header"><h2 class="h5 mb-0">Матрица формирования и корректировки ГПР/СМГ</h2></div>
+  <div class="card-body">
+    <p class="text-muted">Единые правила одновременно действуют в ГПР и СМГ. Они определяют, какая роль и какие конкретные сотрудники могут добавлять, изменять и удалять людей, технику и ГСМ. Руководитель проекта и начальник участка дополнительно должны быть назначены участниками конкретного плана.</p>
+    <section class="border rounded p-3 mb-3"><h3 class="h5">ГПР и СМГ</h3>
+      <div class="table-responsive mb-3"><table class="table table-sm align-middle">
+        <thead><tr><th>Роль</th><th>Сотрудники</th><th>Раздел</th><th>Область</th><th>Действия</th><th></th></tr></thead><tbody>
+        <tr class="table-light"><td><strong>Планировщик</strong></td><td>Все активные планировщики</td><td>Все разделы плана</td><td>Все объекты и группы должностей</td><td><span class="badge bg-primary">Полный доступ</span></td><td class="text-muted text-end">Системное правило</td></tr>
+        {% for role_group in formation_role_groups %}{% for rule in role_group.rows %}
+        <tr{% if forloop.first %} class="border-top"{% endif %}>
+          {% if forloop.first %}<td rowspan="{{ role_group.rows|length }}" class="align-top table-light border-end" data-formation-role-group="{{ role_group.role_code }}"><strong>{{ role_group.role_label }}</strong></td>
+          <td rowspan="{{ role_group.rows|length }}" class="align-top table-light border-end">{% if role_group.formation_user_ids %}{% for person in role_group.users %}<span class="badge bg-light text-dark border">{{ person.full_name }}</span> {% endfor %}{% else %}<span class="text-muted">Все пользователи роли</span>{% endif %}</td>{% endif %}
+          <td>{{ rule.resource_label }}</td>
+          <td>{% if rule.construction_object %}{{ rule.construction_object }}{% else %}Все объекты{% endif %}{% if rule.resource_kind == 'labor' %}<div class="small mt-1">{% if rule.all_groups %}<span class="badge bg-light text-dark border">Все группы должностей</span>{% else %}{% for group in rule.groups %}<span class="badge bg-light text-dark border">{{ group.name }}</span> {% endfor %}{% if rule.ungrouped %}<span class="badge bg-warning text-dark">Без группы</span>{% endif %}{% endif %}</div>{% endif %}</td>
+          <td>{% if rule.can_add %}<span class="badge bg-success">Добавление</span>{% endif %} {% if rule.can_edit %}<span class="badge bg-primary">Изменение</span>{% endif %} {% if rule.can_delete %}<span class="badge bg-danger">Удаление</span>{% endif %}</td>
+          <td class="text-end"><div class="d-flex gap-1 justify-content-end">
+            <details><summary class="btn btn-sm btn-outline-primary">Изменить</summary><form method="post" action="{% url 'accounts:approval_settings' %}{% if formation_return_to == 'center' %}?return_to=center{% endif %}" class="card card-body mt-2 text-start" style="min-width:380px">{% csrf_token %}
+              <input type="hidden" name="action" value="save_formation_rule"><input type="hidden" name="rule_ids" value="{{ rule.rule_ids }}">
+              <label class="form-label">Конкретные сотрудники</label><select class="form-select mb-2" name="formation_users" multiple size="5">{% for person in formation_people %}{% if person.role.code == rule.role_code %}<option value="{{ person.pk }}"{% if person.pk in rule.formation_user_ids %} selected{% endif %}>{{ person.full_name }} · {{ person.position|default:person.role.name }}</option>{% endif %}{% endfor %}</select>
+              <div class="form-text mb-2">Пусто — правило действует для всех пользователей роли.</div>
+              {% if rule.resource_kind == 'labor' %}<input type="hidden" name="formation_groups_submitted" value="1"><label class="form-label">Группы должностей</label><select class="form-select mb-2" name="formation_groups" multiple size="7"><option value="__all__"{% if rule.all_groups %} selected{% endif %}>Все группы, включая должности без группы</option><option value="__ungrouped__"{% if rule.ungrouped %} selected{% endif %}>Без группы — группа должности не назначена</option>{% for group in formation_labor_groups %}<option value="{{ group.pk }}"{% if group.pk in rule.group_ids %} selected{% endif %}>{{ group.name }}</option>{% endfor %}</select><div class="form-text mb-2">Выбранные группы хранятся и изменяются одной настройкой роли.</div>{% endif %}
+              <div class="d-flex flex-column gap-1 mb-2"><label><input type="checkbox" name="can_add"{% if rule.can_add %} checked{% endif %}> Добавлять</label><label><input type="checkbox" name="can_edit"{% if rule.can_edit %} checked{% endif %}> Изменять</label><label><input type="checkbox" name="can_delete"{% if rule.can_delete %} checked{% endif %}> Удалять</label></div>
+              <label class="form-label">Причина изменения</label><input class="form-control mb-2" name="reason" required maxlength="1000"><button class="btn btn-primary">Сохранить</button>
+            </form></details>
+            <details><summary class="btn btn-sm btn-outline-danger">Удалить</summary><form method="post" action="{% url 'accounts:approval_settings' %}{% if formation_return_to == 'center' %}?return_to=center{% endif %}" class="card card-body mt-2 text-start" style="min-width:320px">{% csrf_token %}<input type="hidden" name="action" value="delete_formation_rule"><input type="hidden" name="rule_ids" value="{{ rule.rule_ids }}"><label class="form-label">Причина удаления</label><input class="form-control mb-2" name="reason" required maxlength="1000"><button class="btn btn-danger">Удалить настройку роли</button></form></details>
+          </div></td>
+        </tr>
+        {% endfor %}{% empty %}<tr><td colspan="6" class="text-muted">Дополнительные правила ещё не настроены.</td></tr>{% endfor %}
+        </tbody></table></div>
+      <details><summary class="btn btn-sm btn-primary">Добавить правило корректировки</summary><form method="post" action="{% url 'accounts:approval_settings' %}{% if formation_return_to == 'center' %}?return_to=center{% endif %}" class="card card-body mt-2">{% csrf_token %}<input type="hidden" name="action" value="add_formation_rule"><div class="row g-2">
+        <div class="col-lg-3"><label class="form-label">Роль портала</label><select class="form-select" name="formation_role" data-formation-role required>{% for code,label in formation_roles %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="col-lg-3"><label class="form-label">Раздел плана</label><select class="form-select" name="formation_resource" data-formation-resource required>{% for code,label in formation_resources %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="col-lg-3"><label class="form-label">Строительный объект</label><select class="form-select" name="formation_object"><option value="">Все объекты</option>{% for object in formation_objects %}<option value="{{ object.pk }}">{{ object.project.name }} → {{ object.name }}</option>{% endfor %}</select></div>
+        <div class="col-lg-3"><label class="form-label">Конкретные сотрудники</label><select class="form-select" name="formation_users" data-formation-users multiple size="5">{% for person in formation_people %}<option value="{{ person.pk }}" data-role-code="{{ person.role.code }}">{{ person.full_name }} · {{ person.role.name }}</option>{% endfor %}</select><div class="form-text">Пусто — все пользователи выбранной роли.</div></div>
+        <div class="col-12" data-formation-groups-wrap><label class="form-label">Группы должностей</label><select class="form-select" name="formation_groups" multiple size="7"><option value="__all__">Все группы, включая должности без группы</option><option value="__ungrouped__" selected>Без группы — группа должности не назначена</option>{% for group in formation_labor_groups %}<option value="{{ group.pk }}">{{ group.name }}</option>{% endfor %}</select><div class="form-text">«Без группы» включено по умолчанию. Можно добавить нужные группы; для службы РММ выберите хотя бы группу или «Без группы».</div></div>
+      </div><fieldset class="d-flex flex-wrap gap-3 my-3"><legend class="h6 mb-1">Разрешённые действия</legend><label><input type="checkbox" name="can_add" checked> Добавлять</label><label><input type="checkbox" name="can_edit" checked> Изменять</label><label><input type="checkbox" name="can_delete" checked> Удалять</label></fieldset><button class="btn btn-primary align-self-start">Добавить правило</button></form></details>
+    </section>
+  </div>
+</section>
+<script>
+document.querySelectorAll('input[name="action"][value="add_formation_rule"]').forEach((input) => {
+  const form = input.form;
+  const role = form.querySelector('[data-formation-role]');
+  const resource = form.querySelector('[data-formation-resource]');
+  const users = form.querySelector('[data-formation-users]');
+  const groupsWrap = form.querySelector('[data-formation-groups-wrap]');
+  const groups = groupsWrap.querySelector('select');
+  const refresh = () => {
+    users.querySelectorAll('option').forEach((option) => {
+      const compatible = option.dataset.roleCode === role.value;
+      option.hidden = !compatible;
+      option.disabled = !compatible;
+      if (!compatible) option.selected = false;
+    });
+    const labor = resource.value === 'labor';
+    groupsWrap.hidden = !labor;
+    groups.disabled = !labor;
+  };
+  role.addEventListener('change', refresh);
+  resource.addEventListener('change', refresh);
+  refresh();
+});
+</script>

@@ -154,8 +154,26 @@ class UnifiedApprovalTests(TestCase):
         response = self.client.get(reverse('accounts:approval_center'))
         self.assertEqual(response.status_code, 200)
         for label in ('Требуют моего решения', 'Все согласования', 'История',
-                      'Настройки маршрутов', 'Шаблоны заданий', 'Письма'):
+                      'Настройки маршрутов', 'Матрица ГПР/СМГ', 'Шаблоны заданий', 'Письма'):
             self.assertContains(response, label)
+
+    def test_formation_matrix_is_available_in_unified_center_only_to_admin(self):
+        url = reverse('accounts:approval_center')
+        self.client.force_login(self.admin)
+        response = self.client.get(url + '?tab=formation')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['active_tab'], 'formation')
+        self.assertContains(response, 'Матрица формирования и корректировки ГПР/СМГ')
+        self.assertContains(response, 'Добавить правило корректировки')
+        self.assertContains(response, reverse('accounts:approval_settings') + '?return_to=center')
+
+        requester = User.objects.create_user(username='route-requester', company=self.company,
+            role=Role.objects.get(code='RECRUITMENT_REQUESTER'))
+        self.client.force_login(requester)
+        response = self.client.get(url + '?tab=formation')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['active_tab'], 'mine')
+        self.assertNotContains(response, 'Матрица ГПР/СМГ')
 
     def test_graph_has_explicit_entry_and_is_frozen_in_document_snapshot(self):
         template = ensure_template(self.company, 'RECRUITMENT', self.admin)

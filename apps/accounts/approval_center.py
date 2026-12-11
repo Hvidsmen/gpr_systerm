@@ -26,6 +26,7 @@ from .models import (
 TABS = [
     ('mine', 'Требуют моего решения'), ('all', 'Все согласования'),
     ('history', 'История'), ('settings', 'Настройки маршрутов'),
+    ('formation', 'Матрица ГПР/СМГ'),
     ('tasks', 'Шаблоны заданий'), ('mail', 'Письма'),
 ]
 
@@ -287,7 +288,7 @@ def center(request):
     tab = request.GET.get('tab', 'mine')
     if tab not in dict(TABS):
         tab = 'mine'
-    if tab in {'settings', 'mail'} and not _admin(request.user):
+    if tab in {'settings', 'formation', 'mail'} and not _admin(request.user):
         tab = 'mine'
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -347,6 +348,10 @@ def center(request):
         view = request.GET.get('view', 'table')
         context.update(_settings_context(request.user, 'graph' if view == 'graph' else 'table',
             request.GET.get('process')))
+    if tab == 'formation':
+        from .approval_views import formation_context
+        context.update(formation_context(request.user))
+        context['formation_return_to'] = 'center'
     if tab == 'mail':
         from apps.planning.models import TaskEmailNotice
         context['approval_notices'] = ApprovalNotice.objects.filter(company=request.user.company).select_related('intended_user')[:300]

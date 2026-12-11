@@ -98,6 +98,30 @@ def _formation_role_groups(bundles):
     return list(groups.values())
 
 
+def formation_context(user):
+    """Context for the shared GPR/SMG formation matrix."""
+    from apps.projects.models import ConstructionObject
+    from apps.resources.models import BrigadeGroup
+    from apps.planning.models import PlanFormationRule
+    objects=ConstructionObject.objects.filter(company=user.company).select_related('project').order_by('project__name','name')
+    labor_groups=list(BrigadeGroup.objects.filter(company=user.company).order_by('sort_order','name'))
+    people=list(User.objects.filter(company=user.company,is_active=True,archived_at__isnull=True,
+        role__code__in=[code for code,label in PlanFormationRule.ROLE_CHOICES]).select_related('role').order_by(
+        'role__name','last_name','first_name','username'))
+    rules=list(PlanFormationRule.objects.filter(company=user.company).select_related(
+        'group','construction_object','changed_by').prefetch_related('users__role'))
+    bundles=_formation_bundles(rules)
+    return {'formation_rules':bundles,'formation_role_groups':_formation_role_groups(bundles),
+        'formation_roles':PlanFormationRule.ROLE_CHOICES,'formation_resources':PlanFormationRule.RESOURCE_CHOICES,
+        'formation_labor_groups':labor_groups,'formation_people':people,'formation_objects':objects}
+
+
+def _formation_redirect(request):
+    if request.GET.get('return_to')=='center':
+        return redirect('/accounts/approvals/?tab=formation')
+    return redirect('accounts:approval_settings')
+
+
 @login_required
 def settings_view(request):
     require_roles(request.user,{'ADMIN'})
@@ -212,7 +236,7 @@ def settings_view(request):
                     messages.success(request,'Общее правило корректировки добавлено для ГПР и СМГ.')
             except (ValidationError,ConstructionObject.DoesNotExist,BrigadeGroup.DoesNotExist,ValueError) as exc:
                 messages.error(request,'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Выберите объект и группу своей компании.')
-            return redirect('accounts:approval_settings')
+            return _formation_redirect(request)
         if request.POST.get('action')=='save_formation_groups':
             role=request.POST.get('formation_role','')
             if role not in {'TECH_HEAD','SBO_HEAD'}:
@@ -341,26 +365,13 @@ def settings_view(request):
         'last_name','first_name','username')
     from apps.projects.models import ConstructionObject
     from apps.personnel.models import Camp
-    from apps.resources.models import BrigadeGroup
-    from apps.planning.models import PlanFormationRule,PlanLaborGroupPermission,TaskEmailNotice
+    from apps.planning.models import TaskEmailNotice
     objects=ConstructionObject.objects.filter(company=request.user.company).select_related('project').order_by('project__name','name')
     camps=Camp.objects.filter(company=request.user.company,is_active=True).order_by('name')
-    labor_groups=list(BrigadeGroup.objects.filter(company=request.user.company).order_by('sort_order','name'))
-    formation_selected={role:set(PlanLaborGroupPermission.objects.filter(company=request.user.company,role_code=role).values_list('group_id',flat=True)) for role in ['TECH_HEAD','SBO_HEAD']}
-    formation_groups=[{'code':role,'label':label,'groups':[{'group':group,'selected':group.pk in formation_selected[role]} for group in labor_groups]} for role,label in [('TECH_HEAD','Техническая служба'),('SBO_HEAD','Служба СБО')]]
-    formation_people=list(User.objects.filter(company=request.user.company,is_active=True,archived_at__isnull=True,
-        role__code__in=[code for code,label in PlanFormationRule.ROLE_CHOICES]).select_related('role').order_by(
-        'role__name','last_name','first_name','username'))
-    formation_rules=list(PlanFormationRule.objects.filter(company=request.user.company).select_related(
-        'group','construction_object','changed_by').prefetch_related('users__role'))
     task_notices=TaskEmailNotice.objects.filter(company=request.user.company).select_related(
         'task','intended_user')[:100]
-    formation_bundles=_formation_bundles(formation_rules)
-    formation_role_groups=_formation_role_groups(formation_bundles)
-    return render(request,'accounts/approval_settings.html',{'processes':rows,'history':history,'notices':notices,
+    context={'processes':rows,'history':history,'notices':notices,
         'task_notices':task_notices,
         'observers':observers,'observer_choices':observer_choices,'approval_objects':objects,'approval_camps':camps,
-        'formation_groups':formation_groups,'formation_rules':formation_bundles,
-        'formation_role_groups':formation_role_groups,
-        'formation_roles':PlanFormationRule.ROLE_CHOICES,'formation_resources':PlanFormationRule.RESOURCE_CHOICES,
-        'formation_labor_groups':labor_groups,'formation_people':formation_people})
+        **formation_context(request.user)}
+    return render(request,'accounts/approval_settings.html',context)
