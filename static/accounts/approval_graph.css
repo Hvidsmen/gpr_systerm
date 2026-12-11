@@ -1,0 +1,80 @@
+.approval-graph-shell {
+    border: 1px solid #d8e2ec;
+    border-radius: .5rem;
+    background: #fff;
+    box-shadow: 0 .125rem .35rem rgba(28, 54, 84, .06);
+    overflow: hidden;
+}
+
+.approval-graph-toolbar {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 46px;
+    padding: .45rem .65rem;
+    border-bottom: 1px solid #d8e2ec;
+    background: #fff;
+}
+
+.approval-graph-scale {
+    min-width: 4.25rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.approval-graph-viewport {
+    position: relative;
+    height: clamp(460px, 58vh, 720px);
+    min-height: 460px;
+    overflow: hidden;
+    border: 0 !important;
+    border-radius: 0 !important;
+    cursor: grab;
+    touch-action: none;
+    background-color: #f7f9fb !important;
+    background-image:
+        linear-gradient(rgba(39, 82, 128, .055) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(39, 82, 128, .055) 1px, transparent 1px);
+    background-size: 24px 24px;
+}
+
+.approval-graph-viewport.is-panning {
+    cursor: grabbing;
+}
+
+.approval-graph-viewport svg {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    user-select: none;
+}
+
+.approval-graph-node {
+    cursor: pointer;
+}
+
+.approval-graph-node rect {
+    filter: drop-shadow(0 2px 3px rgba(35, 64, 96, .14));
+    transition: filter .15s ease, stroke .15s ease;
+}
+
+.approval-graph-node:hover rect,
+.approval-graph-node:focus rect {
+    stroke: #084298;
+    filter: drop-shadow(0 3px 6px rgba(13, 110, 253, .25));
+}
+
+.approval-graph-node text {
+    pointer-events: none;
+}
+
+@media (max-width: 767.98px) {
+    .approval-graph-toolbar {
+        flex-wrap: wrap;
+    }
+
+    .approval-graph-viewport {
+        height: 480px;
+        min-height: 420px;
+    }
+}

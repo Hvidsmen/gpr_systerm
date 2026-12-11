@@ -183,6 +183,23 @@ class UnifiedApprovalTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Создать черновик')
         self.assertContains(response, 'Точка входа')
+        self.assertContains(response, 'data-graph-zoom-in')
+        self.assertContains(response, 'data-graph-zoom-out')
+        self.assertContains(response, 'data-graph-fit')
+        self.assertContains(response, 'По размеру')
+        self.assertContains(response, 'accounts/approval_graph.js')
+
+    def test_document_graph_uses_the_same_zoomable_viewer(self):
+        row = self.request()
+        recruitment_request_workflow.submit(row, self.admin, self.selections())
+        instance = self.company.approval_route_instances.get(process='RECRUITMENT', document_id=str(row.pk))
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('accounts:approval_detail', args=[instance.pk]) + '?view=graph')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-approval-graph')
+        self.assertContains(response, 'data-graph-zoom-in')
+        self.assertContains(response, 'data-graph-fit')
+        self.assertContains(response, 'accounts/approval_graph.js')
 
     def test_route_settings_submenu_shows_only_selected_process(self):
         self.client.force_login(self.admin)

@@ -6,12 +6,25 @@
   </div>
   <div class="card-body">
     {% if item.graph_errors %}<div class="alert alert-warning py-2"><strong>Проверка графа:</strong><ul class="mb-0">{% for error in item.graph_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% else %}<div class="alert alert-success py-2">Граф корректен и готов к публикации.</div>{% endif %}
-    <div class="border rounded overflow-auto bg-light mb-3" aria-label="Граф маршрута {{ item.route.get_process_display }}">
-      <svg viewBox="0 0 3000 1500" style="min-width:2600px;height:650px" role="img" data-graph-editable="{% if item.draft_graph %}1{% else %}0{% endif %}">
-        <defs><marker id="arrow-{{ item.route.pk }}" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#6c757d"/></marker></defs>
-        {% for edge in item.graph_edges %}<line x1="{{ edge.source.x }}" y1="{{ edge.source.y }}" x2="{{ edge.target.x }}" y2="{{ edge.target.y }}" stroke="#6c757d" stroke-width="3" marker-end="url(#arrow-{{ item.route.pk }})"/><text x="{{ edge.source.x }}" y="{{ edge.source.y }}" dx="8" dy="-8" font-size="18" fill="#8a5a00">{% if edge.is_else %}Иначе{% else %}{{ edge.condition_label }}{% endif %}</text>{% endfor %}
-        {% for node in item.graph_nodes %}<a href="#graph-node-{{ node.pk }}"><g transform="translate({{ node.x }} {{ node.y }})" class="approval-graph-node" style="cursor:pointer"><rect x="-105" y="-42" width="210" height="84" rx="{% if node.node_type == 'ENTRY' or node.node_type == 'END' %}40{% else %}10{% endif %}" fill="{% if node.node_type == 'ENTRY' %}#d1e7dd{% elif node.node_type == 'END' %}#cfe2ff{% elif node.node_type == 'STAGE' %}#fff{% elif node.node_type == 'XOR' or node.node_type == 'OR' or node.node_type == 'AND' %}#fff3cd{% else %}#e2e3e5{% endif %}" stroke="#0d6efd" stroke-width="2"/><text text-anchor="middle" y="-8" font-size="15" font-weight="bold">{{ node.get_node_type_display }}</text><text text-anchor="middle" y="18" font-size="14">{{ node.name|truncatechars:27 }}</text></g></a>{% endfor %}
-      </svg>
+    <div class="approval-graph-shell mb-3" data-approval-graph data-graph-key="route-{{ item.route.pk }}-revision-{{ item.graph.pk }}">
+      <div class="approval-graph-toolbar" role="toolbar" aria-label="Масштаб и положение графа">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Масштаб графа">
+          <button class="btn btn-outline-secondary" type="button" data-graph-zoom-out title="Уменьшить" aria-label="Уменьшить граф">−</button>
+          <button class="btn btn-outline-secondary approval-graph-scale" type="button" data-graph-reset title="Масштаб 100%">100%</button>
+          <button class="btn btn-outline-secondary" type="button" data-graph-zoom-in title="Увеличить" aria-label="Увеличить граф">+</button>
+        </div>
+        <button class="btn btn-outline-secondary btn-sm" type="button" data-graph-fit><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i> По размеру</button>
+        <span class="small text-muted ms-auto d-none d-md-inline">Колесо — масштаб · перетащите фон — перемещение</span>
+      </div>
+      <div class="approval-graph-viewport border rounded bg-light" aria-label="Граф маршрута {{ item.route.get_process_display }}" data-graph-viewport>
+        <svg viewBox="0 0 1200 600" role="img" data-graph-editable="{% if item.draft_graph %}1{% else %}0{% endif %}">
+          <defs><marker id="arrow-{{ item.route.pk }}" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#6c757d"/></marker></defs>
+          <g data-graph-content>
+            {% for edge in item.graph_edges %}<line x1="{{ edge.source.x }}" y1="{{ edge.source.y }}" x2="{{ edge.target.x }}" y2="{{ edge.target.y }}" stroke="#6c757d" stroke-width="3" vector-effect="non-scaling-stroke" marker-end="url(#arrow-{{ item.route.pk }})"/><text x="{{ edge.source.x }}" y="{{ edge.source.y }}" dx="8" dy="-8" font-size="18" fill="#8a5a00">{% if edge.is_else %}Иначе{% else %}{{ edge.condition_label }}{% endif %}</text>{% endfor %}
+            {% for node in item.graph_nodes %}<a href="#graph-node-{{ node.pk }}"><g transform="translate({{ node.x }} {{ node.y }})" class="approval-graph-node" {% if node.node_type == 'ENTRY' %}data-graph-entry{% endif %}><rect x="-105" y="-42" width="210" height="84" rx="{% if node.node_type == 'ENTRY' or node.node_type == 'END' %}40{% else %}10{% endif %}" fill="{% if node.node_type == 'ENTRY' %}#d1e7dd{% elif node.node_type == 'END' %}#cfe2ff{% elif node.node_type == 'STAGE' %}#fff{% elif node.node_type == 'XOR' or node.node_type == 'OR' or node.node_type == 'AND' %}#fff3cd{% else %}#e2e3e5{% endif %}" stroke="#0d6efd" stroke-width="2" vector-effect="non-scaling-stroke"/><text text-anchor="middle" y="-8" font-size="15" font-weight="bold">{{ node.get_node_type_display }}</text><text text-anchor="middle" y="18" font-size="14">{{ node.name|truncatechars:27 }}</text></g></a>{% endfor %}
+          </g>
+        </svg>
+      </div>
     </div>
     {% if item.draft_graph %}
     <div class="row g-3 mb-3">
@@ -25,28 +38,3 @@
   </div>
 </section>
 {% endfor %}
-<script>
-document.querySelectorAll('svg[data-graph-editable="1"]').forEach((svg) => {
-  svg.querySelectorAll('.approval-graph-node').forEach((node) => {
-    let start = null;
-    const point = (event) => {
-      const value = svg.createSVGPoint(); value.x = event.clientX; value.y = event.clientY;
-      return value.matrixTransform(svg.getScreenCTM().inverse());
-    };
-    node.addEventListener('pointerdown', (event) => {
-      event.preventDefault(); const origin = point(event); const match = node.getAttribute('transform').match(/[-\d.]+/g);
-      start = {origin, x: Number(match[0]), y: Number(match[1]), moved: false}; node.setPointerCapture(event.pointerId);
-    });
-    node.addEventListener('pointermove', (event) => {
-      if (!start) return; const current = point(event); const x = Math.round(start.x + current.x - start.origin.x); const y = Math.round(start.y + current.y - start.origin.y);
-      start.moved = start.moved || Math.abs(current.x - start.origin.x) + Math.abs(current.y - start.origin.y) > 4;
-      node.setAttribute('transform', `translate(${x} ${y})`); start.current = {x, y};
-    });
-    node.addEventListener('pointerup', () => {
-      const href = node.closest('a').getAttribute('href'); const editor = document.querySelector(href); const moved = start && start.moved;
-      if (moved && editor) { const form = editor.querySelector('input[value="save_graph_node"]')?.form; if (form) { form.elements.x.value = start.current.x; form.elements.y.value = start.current.y; form.requestSubmit(); } }
-      else if (editor) editor.scrollIntoView({behavior: 'smooth', block: 'center'}); start = null;
-    });
-  });
-});
-</script>

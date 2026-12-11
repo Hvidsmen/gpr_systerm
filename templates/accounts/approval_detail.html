@@ -1,5 +1,7 @@
 {% extends 'base.html' %}
+{% load static %}
 {% block title %}{{ instance.document_label }} · Согласование{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'accounts/approval_graph.css' %}?v=20261211-1">{% endblock %}
 {% block content %}
 <p><a href="{% url 'accounts:approval_center' %}?tab=all">← Все согласования</a>{% if instance.document_url %} · <a href="{{ instance.document_url }}">Открыть карточку документа</a>{% endif %}</p>
 <header class="d-flex flex-wrap justify-content-between gap-3 mb-3"><div><h1 class="h3">{{ instance.document_label }}</h1><p class="text-muted">{{ instance.get_process_display }} · раунд {{ instance.round }} · инициатор {{ instance.initiated_by.full_name|default:'Система' }}</p></div><span class="badge {% if instance.status == 'APPROVED' %}bg-success{% elif instance.status == 'RETURNED' %}bg-danger{% else %}bg-warning text-dark{% endif %} align-self-start">{{ instance.get_status_display }}</span></header>
@@ -13,3 +15,4 @@
 {% endif %}
 <section class="card"><div class="card-header"><h2 class="h5 mb-0">История</h2></div><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Дата</th><th>Событие</th><th>Этап</th><th>Кто</th><th>Комментарий</th></tr></thead><tbody>{% for event in instance.events.all %}<tr><td>{{ event.created_at|date:'d.m.Y H:i' }}</td><td>{{ event.get_event_display }}{% if event.previous_user or event.new_user %}<div class="small">{{ event.previous_user.full_name }} → {{ event.new_user.full_name }}</div>{% endif %}</td><td>{{ event.stage.name|default:'—' }}</td><td>{{ event.actor.full_name|default:'Система' }}</td><td>{{ event.comment|default:'—' }}</td></tr>{% empty %}<tr><td colspan="5">История пока пуста.</td></tr>{% endfor %}</tbody></table></div></section>
 {% endblock %}
+{% block extra_js %}<script src="{% static 'accounts/approval_graph.js' %}?v=20261211-1" defer></script>{% endblock %}
