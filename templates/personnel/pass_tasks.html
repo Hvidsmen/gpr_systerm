@@ -1,6 +1,9 @@
-{% extends 'base.html' %}
+{% extends 'base.html' %}{% load access %}
 {% block content %}
-<h1>Задания на пропуск</h1>
+<div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-3">
+<h1 class="mb-0">Задания на пропуск</h1>
+{% if request.user|has_role:'ADMIN' %}<a class="btn btn-outline-primary" href="{% url 'accounts:approval_center' %}?tab=passes">Настроить исполнителей</a>{% endif %}
+</div>
 <nav class="nav nav-tabs mb-3">
   <a class="nav-link {% if status == "open" %}active{% endif %}" href="?status=open">Ожидают выдачи</a>
   <a class="nav-link {% if status == "done" %}active{% endif %}" href="?status=done">Выданные</a>

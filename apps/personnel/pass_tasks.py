@@ -12,7 +12,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from apps.planning.models import WorkTask
 from apps.planning.task_services import ensure, state
-from core.permissions import role_codes
+from core.permissions import can_handle_pass_tasks
 from .recruitment_stage_flow import apply_pass_decision
 from .models import TalentPoolCandidate, TalentPoolDocument, TalentPoolStageEvent
 
@@ -60,7 +60,7 @@ class PassForm(forms.Form):
 
 
 def tasks(user):
-    if role_codes(user).isdisjoint({'ADMIN', 'SECURITY_HEAD'}):
+    if not can_handle_pass_tasks(user):
         raise PermissionDenied
     return WorkTask.objects.filter(
         company=user.company, kind='PASS', pass_candidate__company=user.company,

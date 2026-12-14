@@ -534,3 +534,10 @@ class ZupTimesheetEntry(models.Model):
 from .invitation_models import CompanyMailSettings,InvitationBatch,SentEmail,UserInvitation
 from .training_models import TrainingCopy, TrainingResetRun, TrainingTicketUse
 from .uat_sync_models import UatDepartment,UatVehicle,UatWaybill,UatWaybillTask,UatRepairSheet
+
+
+class PassTaskMatrix(BaseTimestampedModel):
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='pass_task_matrix')
+    restricted = models.BooleanField(default=False)
+    executors = models.ManyToManyField(User, blank=True, related_name='+')
+    changed_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='+')

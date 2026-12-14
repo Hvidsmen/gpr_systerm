@@ -1,0 +1,24 @@
+<section class="card">
+  <header class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <h2 class="h5 mb-0">Матрица пропусков</h2>
+    <a href="{% url 'personnel:pass_tasks' %}">Задания на пропуск →</a>
+  </header>
+  <form method="post" class="card-body" data-pass-matrix>{% csrf_token %}
+    <p>Исполнители видят общую очередь, карточки и документы. Достаточно одного решения о выдаче или отказе.</p>
+    <p>Изменения сразу применяются к открытым заданиям и истории пропусков вашей компании. Администратор сохраняет доступ.</p>
+    {{ pass_form.non_field_errors }}
+    <fieldset class="mb-3">
+      <legend class="h6">{{ pass_form.mode.label }}</legend>
+      {% for choice in pass_form.mode %}<div>{{ choice }}</div>{% endfor %}
+      {{ pass_form.mode.errors }}
+    </fieldset>
+    <div class="mb-3 col-lg-8">
+      {{ pass_form.executors.label_tag }}
+      {{ pass_form.executors }}
+      {{ pass_form.executors.errors }}
+      <div class="form-text">Можно выбрать нескольких человек. Если сотрудника нет в списке, проверьте роль «Служба безопасности» в разделе «Пользователи и доступ».</div>
+    </div>
+    <button class="btn btn-primary" type="submit">Сохранить матрицу</button>
+    {% if pass_form.matrix %}<small class="ms-2 text-muted">Последнее изменение · {{ pass_form.matrix.changed_by|default:'—' }} · {{ pass_form.matrix.updated_at|date:'d.m.Y H:i' }}</small>{% endif %}
+  </form>
+</section>
