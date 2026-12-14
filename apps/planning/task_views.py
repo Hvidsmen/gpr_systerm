@@ -38,6 +38,7 @@ def gpr_link(task):
 
 
 def link(task):
+    if task.kind=='PASS':return reverse('personnel:pass_task',args=[task.pk])
     if task.key.startswith(('personnel-movement-batch:','personnel-movement-approval:')):return None
     if task.key.startswith('personnel-recruitment-approval:'):
         from apps.personnel.recruitment_request_workflow import task_request_id
@@ -141,6 +142,7 @@ class TaskCreate(View):
 class TaskDetail(View):
     def get(self,request,pk):
         task=get_object_or_404(service.visible(request.user).select_related('assigned_to','created_by','construction_object','work'),pk=pk)
+        if task.kind=='PASS':return redirect(link(task))
         if task.key.startswith(('personnel-movement-batch:','personnel-movement-approval:')):
             # Backfill notices for movement tasks created before initial mail
             # synchronisation was added.  queue_task is idempotent, so opening
@@ -188,6 +190,7 @@ class TaskDetail(View):
     def post(self,request,pk):
         if role_code(request.user)=='OBSERVER':raise PermissionDenied
         task=get_object_or_404(service.visible(request.user),pk=pk)
+        if task.kind=='PASS':return redirect(link(task))
         if (role_code(request.user)=='CEO' and task.created_by_id!=request.user.pk
                 and not service.is_executor(request.user,task)):
             raise PermissionDenied

@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Задания на пропуск</h1>
+<nav class="nav nav-tabs mb-3">
+  <a class="nav-link {% if not done %}active{% endif %}" href="?status=open">Ожидают выдачи</a>
+  <a class="nav-link {% if done %}active{% endif %}" href="?status=done">Выданные</a>
+</nav>
+<div class="table-responsive">
+<table class="table table-hover align-middle">
+<thead><tr><th>Сотрудник</th><th>Должность</th><th>Объект</th><th>Документы направлены</th>
+{% if done %}<th>Дата выдачи</th><th>Кто подтвердил</th>{% endif %}</tr></thead>
+<tbody>
+{% for task in page %}{% with row=task.pass_candidate %}
+<tr>
+  <td><a href="{% url 'personnel:pass_task' task.pk %}">{{ row.full_name }}</a></td>
+  <td>{% firstof row.position row.source_data.position '—' %}</td>
+  <td>{% firstof row.construction_object row.source_data.construction_site '—' %}</td>
+  <td>{{ row.pass_documents_sent_on|date:'d.m.Y' }}</td>
+  {% if done %}<td>{{ row.pass_ready_on|date:'d.m.Y' }}</td><td>{{ row.pass_ready_by|default:'—' }}</td>{% endif %}
+</tr>
+{% endwith %}{% empty %}<tr><td colspan="6">Нет заданий в этом разделе.</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{% if page.has_other_pages %}
+<nav class="d-flex gap-3">
+{% if page.has_previous %}<a href="?status={{ done|yesno:'done,open' }}&amp;page={{ page.previous_page_number }}">Назад</a>{% endif %}
+{{ page.number }} из {{ page.paginator.num_pages }}
+{% if page.has_next %}<a href="?status={{ done|yesno:'done,open' }}&amp;page={{ page.next_page_number }}">Далее</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

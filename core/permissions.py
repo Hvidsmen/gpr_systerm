@@ -236,6 +236,9 @@ def check_route(user, match, method):
     if namespace == 'works' and name == 'complex_object_list' and method not in SAFE_VIEW_METHODS:
         require_roles(user, {'ADMIN'})
         return
+    if namespace=='personnel' and name in {'pass_tasks','pass_task','pass_document'}:
+        if codes.isdisjoint({'ADMIN','SECURITY_HEAD'}):raise PermissionDenied
+        return
     if has_full_view_access(user, method):
         return
     if namespace=='accounts' and name in {'training_enter','training_consume','training_health'}:

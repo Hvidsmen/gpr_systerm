@@ -1,10 +1,13 @@
 from django.urls import path
 from . import views, housing_views, plan_assignments, employee_search
 from .admin_cleanup import cleanup as admin_cleanup
-from . import base_city_views
+from . import base_city_views, pass_tasks
 from .timesheets import timesheets
 app_name='personnel'
 urlpatterns=[
+    path('passes/',pass_tasks.queue,name='pass_tasks'),
+    path('passes/<int:pk>/',pass_tasks.detail,name='pass_task'),
+    path('passes/<int:pk>/documents/<int:doc_id>/',pass_tasks.document,name='pass_document'),
     path('timesheets/', timesheets, name='timesheets'),
     path('base-cities/',base_city_views.city_list,name='base_city_list'),
     path('base-cities/create/',base_city_views.city_create,name='base_city_create'),

@@ -186,6 +186,7 @@ class TalentPoolForm(forms.ModelForm):
     def __init__(self,*args,company,user,allow_duplicate=False,**kwargs):
         super().__init__(*args,**kwargs);self.instance.company=company
         self.allow_duplicate=allow_duplicate;self.duplicate_candidates=[]
+        self._pass_actor=user
         self._original_confirmations={field:getattr(self.instance,field) for pair in self.confirmation_pairs for field in pair}
         if not self.instance.pk:self.instance.created_by=user
         self.fields['stage'].choices=RECRUITMENT_STAGES
@@ -279,6 +280,10 @@ class TalentPoolForm(forms.ModelForm):
             source['pass_documents']=instance.pass_documents_sent_on.isoformat() if instance.pass_documents_sent else ''
             source['pass_submitted']=source['pass_documents']
         if 'pass_ready' in self.cleaned_data:
+            if instance.pass_ready and (not self._original_confirmations['pass_ready'] or
+                    instance.pass_ready_on != self._original_confirmations['pass_ready_on']):
+                instance.pass_ready_by=self._pass_actor
+                instance.pass_confirmed_at=timezone.now()
             source['pass_received']=instance.pass_ready_on.isoformat() if instance.pass_ready else ''
         if 'responsible_hr' in self.cleaned_data:
             source['responsible_hr']=instance.responsible_hr.name if instance.responsible_hr_id else ''
