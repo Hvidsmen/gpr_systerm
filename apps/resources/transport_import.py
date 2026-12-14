@@ -29,6 +29,7 @@ HEADERS=['№','Год выпуска','Марка/модель','Инвента
     'Проведение ТО весна-лето 2026г. (да,нет), готовность ТС к эксплуатации..','Примечание']
 FIELDS=['number','year','model','inventory','plate','vin','site','planning_type','shift_one','shift_two','in_gpr','condition','repair_status',
     'defects','repair_date','request_details','request_status','parts_status','expected_parts_date','maintenance','comment']
+SCRAP_LABELS = {'под списание', 'на списании', 'на запчасти'}
 PLACEHOLDERS={'','-','—','б/н','нет','н/д','отсутствует'}
 
 
@@ -113,9 +114,9 @@ def validate(data):
     if not any(reliable_number(k, data.get(k)) for k in ['vin','inventory','plate']):errors.append('Нет надёжного номера машины.')
     if len(data.get('planning_type','')+' / '+data.get('model',''))>150:errors.append('Название техники и модели длиннее 150 символов.')
     condition=key(data.get('condition',''))
-    if condition not in {'испр','не испр','исправна','в ремонте','под списание','на запчасти'}:errors.append('Укажите техническое состояние: Испр., Не испр. или Под списание.')
+    if condition not in {'испр','не испр','исправна','в ремонте'} | SCRAP_LABELS:errors.append('Укажите техническое состояние: Испр., Не испр. или Под списание.')
     status=key(data.get('repair_status',''))
-    if status not in {'в работе','в простое','в ремонте','в ожидании р','в ожидании зч','под списание','на запчасти'}:errors.append('Неизвестная отметка работы / ремонта за день.')
+    if status not in {'в работе','в простое','в ремонте','в ожидании р','в ожидании зч'} | SCRAP_LABELS:errors.append('Неизвестная отметка работы / ремонта за день.')
     if condition in {'испр','исправна'} and status not in {'в работе','в простое'}:errors.append('Исправная машина имеет отметку ремонта. Уточните состояние.')
     if condition not in {'испр','исправна'} and status=='в работе':errors.append('Неисправная машина отмечена в работе. Уточните состояние.')
     if key(data.get('in_gpr','')) not in {'','да','нет'}:errors.append('В ГПР: укажите Да, Нет или оставьте пустым.')
@@ -209,7 +210,7 @@ def _apply_row(user,row,lookups=None):
         machine=Equipment(company=user.company,type=model,name=data['model'],brand_model=data['model'],manufacture_year=int(data['year']) if data['year'] else None,
             inventory_number=data['inventory'],plate_number=data['plate'] if usable(data['plate']) else '',vin=data['vin'] if usable(data['vin']) else '',site_name=camp.name)
         machine.full_clean();machine.save()
-    condition='READY' if key(data['condition']) in {'испр','исправна'} else 'SCRAP' if key(data['condition']) in {'под списание','на запчасти'} else 'REPAIR'
+    condition='READY' if key(data['condition']) in {'испр','исправна'} else 'SCRAP' if key(data['condition']) in SCRAP_LABELS else 'REPAIR'
     stay=transport.present(user.company,row.date).filter(equipment=machine).select_related('camp').first()
     if stay and stay.camp_id!=camp.pk:
         transport.move(user,stay.camp,row.date,[machine.pk],'TRANSFER',target=camp,signed=transport.snapshot(user,stay.camp,row.date),comment=f'Импорт: {row.source_file}, строка {row.source_row}')

@@ -156,3 +156,37 @@ class TransportImportTests(TestCase):
         self.assertEqual(check.rows.get(source_row=3).equipment.plate_number, 'A70')
         self.assertEqual(check.rows.get(source_row=4).equipment.vin, 'VIN-72')
         self.assertIn('Номера указывают на разные машины', check.rows.get(source_row=5).error)
+
+    def test_writeoff_daily_status_can_be_corrected_in_dispatcher_form(self):
+        batch = self.preview([self.row(condition='Под списание.', repair_status='Неизвестно')])
+        service.apply(self.admin, batch)
+        row = batch.rows.get(status='PENDING')
+        self.assertIn('Неизвестная отметка', row.error)
+        self.client.force_login(self.operator)
+        response = self.client.post(reverse('resources:transport_import_correction', args=[row.pk]),
+            {**row.data, 'version': row.updated_at.isoformat(), 'repair_status': 'На списании', 'action': 'apply'})
+        self.assertEqual(response.status_code, 302)
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'APPLIED')
+        self.assertEqual(service.transport.condition_on(row.equipment, self.day), 'SCRAP')
+        self.assertEqual(EquipmentDayDetails.objects.get(equipment=row.equipment, date=self.day).repair_status, 'На списании')
+        self.assertFalse(EquipmentDayRecord.objects.filter(equipment=row.equipment, date=self.day).exists())
+
+    def test_writeoff_retry_accepts_previous_daily_summary(self):
+        batch = self.preview([self.row(condition='Под списание', repair_status='На списании')])
+        self.assertEqual(batch.rows.get().status, 'READY')
+        batch.rows.update(status='PENDING', error='Неизвестная отметка работы / ремонта за день.')
+        service.apply(self.admin, batch)
+        self.assertEqual(service.retry_pending(self.operator), 1)
+        self.assertEqual(service.transport.condition_on(batch.rows.get().equipment, self.day), 'SCRAP')
+
+    def test_writeoff_status_does_not_allow_worked_or_ready_equipment(self):
+        batch = self.preview([self.row(condition='На списании', repair_status='В работе'),
+                              self.row(condition='Испр.', repair_status='На списании')])
+        self.assertEqual(batch.rows.filter(status='PENDING').count(), 2)
+
+    def test_writeoff_condition_alias_is_not_classified_as_repair(self):
+        batch = self.preview([self.row(condition='НА СПИСАНИИ.', repair_status='Под списание')])
+        service.apply(self.admin, batch)
+        row = batch.rows.get(status='APPLIED')
+        self.assertEqual(service.transport.condition_on(row.equipment, self.day), 'SCRAP')
