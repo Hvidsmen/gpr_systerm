@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'personnel/recruitment.css' %}">{% endblock %}
 {% block content %}
-<a href="{% url 'personnel:pass_tasks' %}{% if not form %}?status=done{% endif %}">← Задания на пропуск</a>
+<a href="{% url 'personnel:pass_tasks' %}{% if row.stage == 'PASS_REJECTED' %}?status=rejected{% elif not form %}?status=done{% endif %}">← Задания на пропуск</a>
 <h1 class="mt-3">{{ row.full_name }}</h1>
 <p>Этап подбора · {{ row.get_stage_display }}</p>
 {% if form %}
@@ -12,7 +12,20 @@
   <div>{{ form.pass_ready_on.label_tag }}{{ form.pass_ready_on }}{{ form.pass_ready_on.errors }}</div>
   <button type="submit" class="btn btn-primary">Подтвердить выдачу</button>
 </form>
+<details class="mt-3" {% if refusal.errors %}open{% endif %}>
+  <summary class="text-danger">Отказать в выдаче пропуска</summary>
+  <form method="post" class="mt-2">{% csrf_token %}
+    <input type="hidden" name="action" value="reject">
+    {{ refusal.reason.label_tag }} {{ refusal.reason }} {{ refusal.reason.errors }}
+    <button type="submit" class="btn btn-danger mt-2">Подтвердить отказ</button>
+  </form>
+</details>
 </section>
-{% else %}<p class="alert alert-success">Пропуск выдан {{ row.pass_ready_on|date:'d.m.Y' }}</p>{% endif %}
+{% elif row.stage != 'PASS_REJECTED' %}<p class="alert alert-success">Пропуск выдан {{ row.pass_ready_on|date:'d.m.Y' }}</p>
+{% if row.stage == 'PASS_PROCESSING' %}<p class="alert alert-warning">Для готовности к заезду ещё нужны отметки в банке сотрудников
+{% if not row.manager_approved %} · согласование заказчика{% endif %}
+{% if not row.security_approved %} · согласование СЭБ{% endif %}
+{% if not row.medical_exam_passed %} · медосмотр{% endif %}</p>{% endif %}
+{% endif %}
 {% include 'personnel/_candidate_profile.html' %}
 {% endblock %}

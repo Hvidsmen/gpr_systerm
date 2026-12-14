@@ -186,6 +186,7 @@ class TalentPoolForm(forms.ModelForm):
     def __init__(self,*args,company,user,allow_duplicate=False,**kwargs):
         super().__init__(*args,**kwargs);self.instance.company=company
         self.allow_duplicate=allow_duplicate;self.duplicate_candidates=[]
+        self._original_stage=self.instance.stage
         self._pass_actor=user
         self._original_confirmations={field:getattr(self.instance,field) for pair in self.confirmation_pairs for field in pair}
         if not self.instance.pk:self.instance.created_by=user
@@ -290,6 +291,11 @@ class TalentPoolForm(forms.ModelForm):
         source['full_name']=instance.full_name;source['phone']=instance.phone;source['notes']=instance.notes
         source['funnel_stage']=instance.stage
         instance.source_data=source;instance.is_active=instance.stage not in POOL_UNAVAILABLE_STAGES
+        from .recruitment_stage_flow import apply_pass_decision
+        if instance.stage=='PASS_REJECTED' and self._original_stage!='PASS_REJECTED':
+            apply_pass_decision(instance,self._pass_actor,self.cleaned_data['stage_reason'])
+        elif instance.stage!='PASS_REJECTED':
+            apply_pass_decision(instance,self._pass_actor)
         if commit:instance.save()
         return instance
     def clean(self):
@@ -297,6 +303,8 @@ class TalentPoolForm(forms.ModelForm):
         files=[file for field in ('base_documents','manager_documents','security_documents') for file in (data.get(field) or [])]
         if len(files)>10:self.add_error(None,'За один раз можно добавить до 10 файлов во все разделы документов.')
         requested_stage=data.get('stage')
+        if requested_stage=='PASS_REJECTED' and self._original_stage!='PASS_REJECTED' and not data.get('stage_reason'):
+            self.add_error('stage_reason','Укажите причину отказа в пропуске.')
         if requested_stage and requested_stage!='RESERVE':
             if not data.get('position'):self.add_error('position','Выберите должность перед переводом кандидата из резерва.')
             if not data.get('construction_object'):self.add_error('construction_object','Выберите объект перед переводом кандидата из резерва.')

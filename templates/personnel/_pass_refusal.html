@@ -1,0 +1,6 @@
+{% if row.stage == 'PASS_REJECTED' and row.source_data.pass_refusal %}
+<div class="alert alert-danger text-break" role="status">
+  <strong>Отказ в пропуске</strong> · {{ row.source_data.pass_refusal.actor }} · {{ row.source_data.pass_refusal.at }}
+  <div>{{ row.source_data.pass_refusal.reason|linebreaksbr }}</div>
+</div>
+{% endif %}

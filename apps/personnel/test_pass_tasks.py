@@ -130,6 +130,15 @@ class PassTaskTests(TestCase):
         row.refresh_from_db()
         self.assertEqual(row.pass_ready_by, self.security)
         self.assertTrue(row.pass_ready)
+        self.assertEqual(row.stage, 'PASS_PROCESSING')
+        data.update(manager_approved='on', manager_approved_on=self.day,
+                    security_approved='on', security_approved_on=self.day,
+                    medical_exam_passed='on', medical_exam_on=self.day)
+        self.assertEqual(self.client.post(bank, data).status_code, 200)
+        row.refresh_from_db()
+        self.assertEqual(row.stage, 'READY')
+        self.assertEqual(row.ready_for_arrival_on, self.day)
+        self.assertEqual(row.pass_ready_by, self.security)
 
     def test_bulk_archive_restore(self):
         admin = User.objects.create_user(username='pass-admin', company=self.company, role=Role.objects.get(code='ADMIN'))
@@ -138,3 +147,66 @@ class PassTaskTests(TestCase):
             self.client.post(reverse('personnel:recruitment_pool_bulk_action'),
                              {'action': action, 'selected': [self.row.pk]})
             self.assertEqual(self.row.pass_tasks.get().status, expected)
+
+    def test_issue_advances_and_updates_arrival(self):
+        for flag, field in [('manager_approved', 'manager_approved_on'), ('security_approved', 'security_approved_on'),
+                            ('medical_exam_passed', 'medical_exam_on')]:
+            setattr(self.row, flag, True)
+            setattr(self.row, field, self.day)
+        self.row.save()
+        self.assertRedirects(self.client.post(self.url, {'pass_ready': 'on', 'pass_ready_on': self.day}), self.url)
+        self.row.refresh_from_db()
+        self.assertEqual(self.row.stage, 'READY')
+        self.assertTrue(self.row.ready_for_arrival)
+        self.assertEqual(self.row.ready_for_arrival_on, self.day)
+        self.assertEqual(self.row.source_data['readiness'], self.day.isoformat())
+        self.assertEqual(self.row.stage_events.get().to_stage, 'READY')
+        self.assertEqual(self.row.pass_tasks.get().status, 'DONE')
+        self.assertContains(self.client.get(self.queue, {'status': 'done'}), self.row.full_name)
+
+    def test_refusal_requires_reason_and_keeps_history(self):
+        data = {'action': 'reject', 'reason': '   '}
+        self.assertContains(self.client.post(self.url, data), 'Укажите причину отказа')
+        self.assertEqual(self.row.pass_tasks.get().status, 'OPEN')
+        self.assertFalse(self.row.stage_events.exists())
+        data['reason'] = 'Недействительный документ'
+        self.assertRedirects(self.client.post(self.url, data), self.url)
+        self.client.post(self.url, {'pass_ready': 'on', 'pass_ready_on': self.day})
+        self.row.refresh_from_db()
+        self.assertEqual(self.row.stage, 'PASS_REJECTED')
+        self.assertFalse(self.row.is_active)
+        self.assertFalse(self.row.ready_for_arrival)
+        self.assertFalse(self.row.pass_ready)
+        self.assertIsNone(self.row.pass_ready_on)
+        event = self.row.stage_events.get()
+        self.assertEqual(event.actor, self.security)
+        self.assertIn(data['reason'], event.note)
+        self.assertEqual(self.row.pass_tasks.get().status, 'DONE')
+        self.assertContains(self.client.get(self.url), data['reason'])
+        self.assertContains(self.client.get(self.queue, {'status': 'rejected'}), self.row.full_name)
+        for status in ('open', 'done'):
+            self.assertNotContains(self.client.get(self.queue, {'status': status}), self.row.full_name)
+        self.client.force_login(self.hr)
+        self.assertContains(self.client.get(reverse('personnel:recruitment_candidate_inline', args=[self.row.pk])),
+                            data['reason'])
+
+    def test_bank_requires_reason_and_allows_resubmission(self):
+        from apps.projects.models import Project, ConstructionObject
+        from apps.resources.models import Position
+        project = Project.objects.create(company=self.company, name='Стройка')
+        site = ConstructionObject.objects.create(company=self.company, project=project, name='Объект')
+        job = Position.objects.create(company=self.company, name='Водитель', code='driver')
+        self.client.force_login(self.hr)
+        bank = reverse('personnel:recruitment_candidate_inline', args=[self.row.pk])
+        data = dict(full_name=self.row.full_name, stage='PASS_REJECTED', position=job.pk,
+                    construction_object=site.pk)
+        self.assertContains(self.client.post(bank, data), 'Укажите причину отказа', status_code=422)
+        data['stage_reason'] = 'Недостаточно документов'
+        self.assertEqual(self.client.post(bank, data).status_code, 200)
+        self.assertEqual(self.row.pass_tasks.get().status, 'DONE')
+        data.update(stage='PASS_PROCESSING', stage_reason='Документы дополнены')
+        self.assertEqual(self.client.post(bank, data).status_code, 200)
+        self.row.refresh_from_db()
+        self.assertEqual(self.row.pass_tasks.get().status, 'OPEN')
+        self.assertNotIn('pass_refusal', self.row.source_data)
+        self.assertTrue(self.row.stage_events.filter(to_stage='PASS_REJECTED', note='Недостаточно документов').exists())

@@ -13,6 +13,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 from apps.planning.models import WorkTask
 from apps.planning.task_services import ensure, state
 from core.permissions import role_codes
+from .recruitment_stage_flow import apply_pass_decision
 from .models import TalentPoolCandidate, TalentPoolDocument, TalentPoolStageEvent
 
 
@@ -26,10 +27,18 @@ def sync_pass_task(row):
         return
     task = WorkTask.objects.filter(company_id=row.company_id, key=key, kind='PASS',
                                    pass_candidate=row).first()
-    if task and row.pass_ready and row.pass_ready_on:
+    if task and row.stage == 'PASS_REJECTED' and row.source_data.get('pass_refusal'):
+        state(task, 'DONE', text='Отказ в пропуске')
+    elif task and row.pass_ready and row.pass_ready_on:
         state(task, 'DONE', row.pass_ready_by, f'Выдан {row.pass_ready_on:%d.%m.%Y}')
     elif task and task.status in ('OPEN', 'DONE'):
         state(task, 'SUPERSEDED')
+
+
+class RefusalForm(forms.Form):
+    reason = forms.CharField(label='Причина отказа', max_length=2000,
+                             error_messages={'required': 'Укажите причину отказа в пропуске.'},
+                             widget=forms.Textarea(attrs={'rows': 3, 'class': 'form-control'}))
 
 
 class PassForm(forms.Form):
@@ -57,6 +66,7 @@ def tasks(user):
         company=user.company, kind='PASS', pass_candidate__company=user.company,
         pass_candidate__archived_at__isnull=True,
     ).filter(
+        models.Q(status='DONE', pass_candidate__stage='PASS_REJECTED') |
         models.Q(status='DONE', pass_candidate__pass_ready=True) |
         models.Q(status='OPEN', pass_candidate__stage='PASS_PROCESSING', pass_candidate__is_active=True,
                  pass_candidate__pass_documents_sent=True, pass_candidate__pass_documents_sent_on__isnull=False,
@@ -68,12 +78,20 @@ def tasks(user):
 @never_cache
 @require_GET
 def queue(request):
-    done = request.GET.get('status') == 'done'
-    rows = tasks(request.user).filter(status='DONE' if done else 'OPEN').select_related(
+    status = request.GET.get('status', 'open')
+    if status not in ('done', 'rejected'):
+        status = 'open'
+    rows = tasks(request.user).filter(status='OPEN' if status == 'open' else 'DONE')
+    if status == 'rejected':
+        rows = rows.filter(pass_candidate__stage='PASS_REJECTED')
+    elif status == 'done':
+        rows = rows.exclude(pass_candidate__stage='PASS_REJECTED')
+    rows = rows.select_related(
         'pass_candidate__position', 'pass_candidate__construction_object', 'pass_candidate__pass_ready_by'
-    ).order_by('-updated_at' if done else 'pass_candidate__pass_documents_sent_on', 'pk')
+    ).order_by('pass_candidate__pass_documents_sent_on' if status == 'open' else '-updated_at', 'pk')
     page = Paginator(rows, 50).get_page(request.GET.get('page'))
-    return render(request, 'personnel/pass_tasks.html', {'page': page, 'done': done})
+    return render(request, 'personnel/pass_tasks.html', {'page': page, 'status': status})
+
 
 
 @login_required
@@ -92,26 +110,40 @@ def detail(request, pk):
             return redirect('personnel:pass_task', pk=pk)
     else:
         row = task.pass_candidate
-    form = None
+    form = refusal = None
     if task.status == 'OPEN':
-        form = PassForm(row, request.POST if request.method == 'POST' else None)
-        if form.is_valid():
-            day = form.cleaned_data['pass_ready_on']
-            row.pass_ready = True
-            row.pass_ready_on = day
-            row.pass_ready_by = request.user
-            row.pass_confirmed_at = timezone.now()
-            row.source_data = {**(row.source_data or {}), 'pass_received': day.isoformat()}
-            row.save(update_fields=['pass_ready', 'pass_ready_on', 'pass_ready_by',
+        data = request.POST if request.method == 'POST' else None
+        rejecting = request.POST.get('action') == 'reject'
+        form = PassForm(row, None if rejecting else data)
+        refusal = RefusalForm(data if rejecting else None)
+        if refusal.is_valid() or form.is_valid():
+            previous = row.stage
+            if rejecting:
+                reason = refusal.cleaned_data['reason']
+                apply_pass_decision(row, request.user, reason)
+                note = f'Отказ в пропуске. {reason}'
+                state(task, 'DONE', request.user, note)
+                messages.success(request, 'Отказ в пропуске записан в карточку.')
+            else:
+                day = form.cleaned_data['pass_ready_on']
+                row.pass_ready = True
+                row.pass_ready_on = day
+                row.pass_ready_by = request.user
+                row.pass_confirmed_at = timezone.now()
+                row.source_data = {**(row.source_data or {}), 'pass_received': day.isoformat()}
+                apply_pass_decision(row, request.user)
+                note = f'Подтверждена выдача пропуска за {day:%d.%m.%Y}.'
+                messages.success(request, 'Выдача пропуска подтверждена.')
+            row.save(update_fields=['stage', 'is_active', 'ready_for_arrival', 'ready_for_arrival_on',
+                                    'pass_ready', 'pass_ready_on', 'pass_ready_by',
                                     'pass_confirmed_at', 'source_data', 'updated_at'])
             TalentPoolStageEvent.objects.create(
-                company=row.company, candidate=row, actor=request.user, from_stage=row.stage,
-                to_stage=row.stage, note=f'Подтверждена выдача пропуска за {day:%d.%m.%Y}.')
-            messages.success(request, 'Выдача пропуска подтверждена. Карточка обновлена.')
+                company=row.company, candidate=row, actor=request.user, from_stage=previous,
+                to_stage=row.stage, note=note)
             return redirect('personnel:pass_task', pk=pk)
     documents = list(row.documents.filter(company=request.user.company))
     return render(request, 'personnel/pass_task.html', {
-        'task': task, 'row': row, 'form': form, 'pass_view': True,
+        'task': task, 'row': row, 'form': form, 'refusal': refusal, 'pass_view': True,
         **{kind.lower() + '_documents': [doc for doc in documents if doc.kind == kind]
            for kind in ('BASE', 'MANAGER', 'SECURITY')},
     })

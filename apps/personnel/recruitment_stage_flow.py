@@ -224,3 +224,27 @@ def return_to_stage(candidate_id,company,actor,target_stage,reason):
     TalentPoolStageEvent.objects.create(company=company,candidate=candidate,from_stage=previous,
         to_stage=target_stage,actor=actor,note=reason)
     return candidate
+
+
+def apply_pass_decision(candidate, actor, refusal=''):
+    """Apply the decision to the card before saving it and logging the transition."""
+    source = dict(candidate.source_data or {})
+    if refusal:
+        candidate.stage = 'PASS_REJECTED'
+        candidate.is_active = False
+        candidate.pass_ready = False
+        candidate.pass_ready_on = None
+        candidate.ready_for_arrival = False
+        candidate.ready_for_arrival_on = None
+        source.update(pass_received='', readiness='', pass_refusal={
+            'reason': refusal, 'actor': str(actor), 'at': timezone.localtime().strftime('%d.%m.%Y %H:%M'),
+        })
+    else:
+        source.pop('pass_refusal', None)
+        if candidate.stage == 'PASS_PROCESSING' and stage_from_confirmations(candidate) == 'READY':
+            candidate.stage = 'READY'
+            candidate.ready_for_arrival = True
+            candidate.ready_for_arrival_on = candidate.pass_ready_on
+            source['readiness'] = candidate.pass_ready_on.isoformat()
+    source['funnel_stage'] = candidate.stage
+    candidate.source_data = source
