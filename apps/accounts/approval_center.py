@@ -13,7 +13,7 @@ from core.permissions import role_codes
 from .approval_assignments import add, assignments, disable
 from .approval_routes import can_change_route, ensure_template, reassign
 from .approval_graphs import (
-    draft_revision, publish as publish_graph_revision, published_revision,
+    ENTRY_EVENTS, draft_revision, publish as publish_graph_revision, published_revision,
     validate_revision,
 )
 from .models import (
@@ -35,6 +35,44 @@ def _admin(user):
     return 'ADMIN' in role_codes(user)
 
 
+def _describe_graph(nodes, edges, objects, camps):
+    labels = {
+        'MOVEMENT_KIND': ENTRY_EVENTS,
+        'CONSTRUCTION_OBJECT': {str(obj.pk): obj.name for obj in objects},
+        'CAMP': {str(camp.pk): camp.name for camp in camps},
+    }
+    by_id = {node.pk: node for node in nodes}
+    for node in nodes:
+        node.outgoing = []
+        node.incoming = []
+        node.caption = node.stage.name if node.stage_id else node.name
+        node.conditions = []
+        if node.settings:
+            stage = node.settings['stage']
+            node.conditions = [item.name for item in (stage.construction_object, stage.camp) if item]
+            node.conditions.extend(group.name for group in stage.position_groups.all())
+            if stage.include_ungrouped:
+                node.conditions.append('Без группы')
+            node.people = list({a.user_id: a.user.full_name for a in node.settings['pool']}.values())
+        if node.node_type == 'ENTRY':
+            node.conditions.append(ENTRY_EVENTS.get((node.config or {}).get('event', 'DEFAULT'), 'Начало'))
+    for edge in edges:
+        source, target = by_id[edge.source_id], by_id[edge.target_id]
+        source.outgoing.append(edge)
+        target.incoming.append(edge)
+        edge.source, edge.target = source, target
+        condition = edge.condition or {}
+        field = condition.get('field', 'ALWAYS')
+        value = condition.get('value', '')
+        values = value if isinstance(value, list) else [value]
+        edge.choice = f'{field}:{value}'
+        edge.keep_condition = field != 'ALWAYS' and str(value) not in labels.get(field, {})
+        edge.rule = 'Иначе' if edge.is_else else 'Всегда' if field == 'ALWAYS' else ', '.join(
+            labels.get(field, {}).get(str(v), str(v)) for v in values)
+        if edge.is_else or field != 'ALWAYS' or edge.condition_label:
+            source.conditions.append(edge.rule if edge.is_else or field != 'ALWAYS' else edge.condition_label)
+
+
 def _settings_context(user, view='table', selected_process=None):
     from apps.resources.models import BrigadeGroup
     from apps.projects.models import ConstructionObject
@@ -47,6 +85,8 @@ def _settings_context(user, view='table', selected_process=None):
     process_codes = {code for code, _ in process_options}
     if selected_process not in process_codes:
         selected_process = process_options[0][0]
+    objects = ConstructionObject.objects.filter(company=user.company).select_related('project')
+    camps = Camp.objects.filter(company=user.company, is_active=True)
     routes = []
     for process, _ in process_options:
         route = ensure_template(user.company, process, user)
@@ -56,9 +96,16 @@ def _settings_context(user, view='table', selected_process=None):
         draft = route.graph_revisions.filter(status='DRAFT').first()
         graph = draft or published
         stages = []
-        for stage in route.stages.prefetch_related('position_groups'):
-            pool = assignments(user.company, process, stage.code,
-                construction_object=stage.construction_object, camp=stage.camp)
+        pools = {}
+        if view == 'graph':
+            # A graph covers all document scopes, including object-specific pools.
+            for member in ApprovalAssignment.objects.filter(company=user.company, process=process,
+                    is_active=True, user__company=user.company).select_related(
+                    'user__role', 'construction_object', 'camp').order_by('-is_default', 'pk'):
+                pools.setdefault(member.stage_code, []).append(member)
+        for stage in route.stages.select_related('construction_object', 'camp').prefetch_related('position_groups'):
+            pool = pools.get(stage.code, []) if view == 'graph' else assignments(
+                user.company, process, stage.code, construction_object=stage.construction_object, camp=stage.camp)
             for assignment in pool:
                 assignment.timesheet_linked = bool(assignment.user.timesheet_employee_id)
                 assignment.was_present = assignment.user.timesheet_employee_id in attendance['present']
@@ -72,7 +119,8 @@ def _settings_context(user, view='table', selected_process=None):
                     choices = eligible_users(user.company, accepted_roles(process, stage.code, expected), include_admin=True)
                 except ValidationError:
                     choices = User.objects.filter(company=user.company, is_active=True, archived_at__isnull=True)
-            selected_groups = set(stage.position_groups.values_list('pk', flat=True))
+            selected_groups = {group.pk for group in stage.position_groups.all()}
+            choices = choices.select_related('role')
             stages.append({'stage': stage, 'pool': pool, 'choices': choices,
                 'group_choices': [{'group': group, 'selected': group.pk in selected_groups}
                     for group in BrigadeGroup.objects.filter(company=user.company)]})
@@ -81,12 +129,14 @@ def _settings_context(user, view='table', selected_process=None):
         for node in graph_nodes:
             node.settings = stage_settings.get(node.stage_id)
         graph_edges = list(graph.edges.select_related('source', 'target'))
+        if view == 'graph':
+            _describe_graph(graph_nodes, graph_edges, objects, camps)
         routes.append({'route': route, 'stages': stages, 'graph': graph,
             'published_graph': published, 'draft_graph': draft, 'graph_nodes': graph_nodes,
             'graph_edges': graph_edges, 'graph_errors': validate_revision(graph)})
     return {'routes': routes, 'position_groups': BrigadeGroup.objects.filter(company=user.company),
-        'approval_objects': ConstructionObject.objects.filter(company=user.company).select_related('project'),
-        'approval_camps': Camp.objects.filter(company=user.company, is_active=True),
+        'approval_objects': objects,
+        'approval_camps': camps,
         'approval_attendance_day': attendance_day,
         'approval_attendance_loaded': attendance['loaded'],
         'approval_attendance_run': attendance['run'],
@@ -184,29 +234,35 @@ def _graph_action(request, action):
         return 'Узел добавлен в черновик.'
     if action == 'save_graph_node':
         node = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('node_id'), revision=revision)
-        node.name = request.POST.get('name', '').strip() or node.name
+        node.name = node.stage.name if node.stage_id else (request.POST.get('name', '').strip() or node.name)
         try:
             node.x = int(request.POST.get('x', node.x)); node.y = int(request.POST.get('y', node.y))
         except ValueError:
             raise ValidationError('Координаты узла должны быть целыми числами.')
         node.save(update_fields=['name', 'x', 'y', 'updated_at'])
-        if node.stage_id and node.name != node.stage.name:
-            node.stage.name = node.name; node.stage.save(update_fields=['name', 'updated_at'])
         return 'Узел сохранён.'
     if action == 'delete_graph_node':
         node = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('node_id'), revision=revision)
         node.delete()
         return 'Узел и связанные переходы удалены из черновика.'
-    if action == 'add_graph_edge':
+    if action in {'add_graph_edge', 'save_graph_edge'}:
         source = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('source_id'), revision=revision)
         target = get_object_or_404(ApprovalGraphNode, pk=request.POST.get('target_id'), revision=revision)
         if source.pk == target.pk:
             raise ValidationError('Нельзя соединить узел с самим собой.')
-        if revision.edges.filter(source=source, target=target).exists():
+        edge = (get_object_or_404(ApprovalGraphEdge, pk=request.POST.get('edge_id'), revision=revision,
+            source=source) if action == 'save_graph_edge' else ApprovalGraphEdge(revision=revision, source=source))
+        if revision.edges.filter(source=source, target=target).exclude(pk=edge.pk).exists():
             raise ValidationError('Такой переход уже существует.')
         choice = request.POST.get('condition_choice', 'ALWAYS:')
         field, _, value = choice.partition(':')
-        if field not in {'ALWAYS', 'MOVEMENT_KIND', 'CONSTRUCTION_OBJECT', 'CAMP'}:
+        if field == 'KEEP' and action == 'save_graph_edge':
+            condition = edge.condition
+        elif field == 'ALWAYS':
+            condition = {}
+        elif field in {'MOVEMENT_KIND', 'CONSTRUCTION_OBJECT', 'CAMP'}:
+            condition = {'field': field, 'value': value}
+        else:
             raise ValidationError('Выберите условие из справочника.')
         if field == 'MOVEMENT_KIND' and value not in {'ARRIVAL', 'DEPARTURE', 'TRANSFER'}:
             raise ValidationError('Выберите допустимый тип заявки.')
@@ -218,11 +274,13 @@ def _graph_action(request, action):
             from apps.personnel.models import Camp
             if not Camp.objects.filter(pk=value, company=request.user.company).exists():
                 raise ValidationError('Выберите местонахождение своей компании.')
-        condition = {} if field == 'ALWAYS' else {'field': field, 'value': value}
-        ApprovalGraphEdge.objects.create(revision=revision, source=source, target=target,
-            condition=condition, condition_label=request.POST.get('condition_label', '').strip(),
-            is_else=bool(request.POST.get('is_else')))
-        return 'Переход добавлен.'
+        edge.target = target
+        edge.is_else = bool(request.POST.get('is_else'))
+        edge.condition = {} if edge.is_else else condition
+        edge.condition_label = request.POST.get('condition_label', '').strip()
+        edge.full_clean()
+        edge.save()
+        return 'Переход сохранён.'
     if action == 'delete_graph_edge':
         get_object_or_404(ApprovalGraphEdge, pk=request.POST.get('edge_id'), revision=revision).delete()
         return 'Переход удалён из черновика.'
@@ -293,7 +351,7 @@ def center(request):
     if request.method == 'POST':
         action = request.POST.get('action')
         graph_actions = {'create_graph_draft', 'discard_graph_draft', 'add_graph_node', 'save_graph_node',
-            'delete_graph_node', 'add_graph_edge', 'delete_graph_edge', 'publish_graph'}
+            'delete_graph_node', 'add_graph_edge', 'save_graph_edge', 'delete_graph_edge', 'publish_graph'}
         try:
             if action in {'save_stage', 'add_pool', 'remove_pool', 'set_default'} | graph_actions and not _admin(request.user):
                 raise PermissionDenied('Настройки маршрутов доступны только администратору.')

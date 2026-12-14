@@ -304,3 +304,47 @@ class UnifiedApprovalTests(TestCase):
             url + f'?tab=settings&view=graph&process=RECRUITMENT#graph-node-{node.pk}',
             fetch_redirect_response=False,
         )
+
+    def test_graph_node_displays_people_and_conditions_and_opens_dialog(self):
+        self.client.force_login(self.admin)
+        template = ensure_template(self.company, 'RECRUITMENT', self.admin)
+        node = published_revision(template, self.admin).nodes.get(stage__code='PROJECT')
+        node.stage.camp = self.camp
+        node.stage.save()
+        url = reverse('accounts:approval_center') + '?tab=settings&view=graph&process=RECRUITMENT'
+        page = self.client.get(url)
+        self.assertContains(page, f'data-open-editor="graph-node-{node.pk}"')
+        self.assertNotContains(page, f'href="#graph-node-{node.pk}"')
+        html = page.content.decode()
+        svg = html.split('data-graph-content>')[1].split('</svg>')[0]
+        self.assertIn('route-manager +1', svg)
+        self.assertIn(self.camp.name, svg)
+        dialog = html.split(f'<dialog class="graph-editor" id="graph-node-{node.pk}"')[1].split('</dialog>')[0]
+        for field in ('user_id', 'camp', 'construction_object', 'position_groups'):
+            self.assertIn(f'name="{field}"', dialog)
+
+    def test_graph_transition_condition_can_only_be_edited_in_draft(self):
+        self.client.force_login(self.admin)
+        template = ensure_template(self.company, 'RECRUITMENT', self.admin)
+        published = published_revision(template, self.admin)
+        draft = draft_revision(template, self.admin)
+        url = reverse('accounts:approval_center') + '?tab=settings&view=graph&process=RECRUITMENT'
+
+        def update(graph):
+            edge = graph.edges.get(source__stage__code='PROJECT')
+            response = self.client.post(url, {
+                'action': 'save_graph_edge', 'revision_id': graph.pk, 'edge_id': edge.pk,
+                'source_id': edge.source_id, 'target_id': edge.target_id,
+                'condition_choice': f'CAMP:{self.camp.pk}', 'condition_label': 'Условие',
+                'return_anchor': f'graph-node-{edge.source_id}',
+            })
+            edge.refresh_from_db()
+            return response, edge
+
+        response, edge = update(published)
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(edge.condition)
+        response, edge = update(draft)
+        self.assertRedirects(response, url + f'#graph-node-{edge.source_id}', fetch_redirect_response=False)
+        self.assertEqual(edge.condition, {'field': 'CAMP', 'value': str(self.camp.pk)})
+        self.assertContains(self.client.get(url), f'{self.camp.name} · Условие')

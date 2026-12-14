@@ -1,0 +1,26 @@
+<form method="post" class="row g-2 my-2">{% csrf_token %}{% include 'accounts/_graph_return.html' %}
+  <input type="hidden" name="revision_id" value="{{ item.graph.pk }}">
+  <input type="hidden" name="source_id" value="{{ node.pk }}">
+  {% if edge %}<input type="hidden" name="edge_id" value="{{ edge.pk }}">{% endif %}
+  <div class="col-md-4"><label class="form-label">Куда</label><select class="form-select" name="target_id" required>
+    <option value="">Выберите узел</option>
+    {% for dest in item.graph_nodes %}{% if dest.pk != node.pk %}<option value="{{ dest.pk }}" {% if dest.pk == edge.target_id %}selected{% endif %}>{{ dest.caption }}</option>{% endif %}{% endfor %}
+  </select></div>
+  <div class="col-md-4"><label class="form-label">Условие</label><select class="form-select" name="condition_choice">
+    {% if edge.keep_condition %}<option value="KEEP:" selected>Сохранить условие · {{ edge.rule }}</option>{% endif %}
+    <option value="ALWAYS:">Без условия</option>
+    <optgroup label="Тип заявки">
+      <option value="MOVEMENT_KIND:ARRIVAL" {% if edge.choice == 'MOVEMENT_KIND:ARRIVAL' %}selected{% endif %}>Заезд</option>
+      <option value="MOVEMENT_KIND:DEPARTURE" {% if edge.choice == 'MOVEMENT_KIND:DEPARTURE' %}selected{% endif %}>Выезд</option>
+      <option value="MOVEMENT_KIND:TRANSFER" {% if edge.choice == 'MOVEMENT_KIND:TRANSFER' %}selected{% endif %}>Перемещение</option>
+    </optgroup>
+    <optgroup label="Объект">{% for object in approval_objects %}<option value="CONSTRUCTION_OBJECT:{{ object.pk }}" {% if edge.condition.field == 'CONSTRUCTION_OBJECT' and edge.condition.value|stringformat:"s" == object.pk|stringformat:"s" %}selected{% endif %}>{{ object.name }}</option>{% endfor %}</optgroup>
+    <optgroup label="Местонахождение">{% for camp in approval_camps %}<option value="CAMP:{{ camp.pk }}" {% if edge.condition.field == 'CAMP' and edge.condition.value|stringformat:"s" == camp.pk|stringformat:"s" %}selected{% endif %}>{{ camp.name }}</option>{% endfor %}</optgroup>
+  </select></div>
+  <label class="col-md-4">Подпись<input class="form-control mt-2" name="condition_label" value="{{ edge.condition_label }}" maxlength="200"></label>
+  <div class="col-12 d-flex align-items-center gap-3 flex-wrap">
+    <label><input type="checkbox" name="is_else" {% if edge.is_else %}checked{% endif %}> Иначе</label>
+    <button class="btn btn-primary btn-sm" name="action" value="{% if edge %}save_graph_edge{% else %}add_graph_edge{% endif %}">Сохранить переход</button>
+    {% if edge %}<button class="btn btn-outline-danger btn-sm" name="action" value="delete_graph_edge" formnovalidate onclick="return confirm('Удалить переход?')">Удалить переход</button>{% endif %}
+  </div>
+</form>

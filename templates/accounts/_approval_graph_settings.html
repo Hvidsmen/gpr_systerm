@@ -14,27 +14,89 @@
           <button class="btn btn-outline-secondary" type="button" data-graph-zoom-in title="Увеличить" aria-label="Увеличить граф">+</button>
         </div>
         <button class="btn btn-outline-secondary btn-sm" type="button" data-graph-fit><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i> По размеру</button>
-        <span class="small text-muted ms-auto d-none d-md-inline">Колесо — масштаб · перетащите фон — перемещение</span>
+        {% if item.draft_graph %}<button type="button" class="btn btn-primary btn-sm" data-open-editor="graph-add-{{ item.route.pk }}">+ Добавить узел</button>{% endif %}
+        <span class="small text-muted ms-auto d-none d-md-inline">Нажмите на узел для настройки · Колесо — масштаб · перетащите фон — перемещение</span>
       </div>
       <div class="approval-graph-viewport border rounded bg-light" aria-label="Граф маршрута {{ item.route.get_process_display }}" data-graph-viewport>
-        <svg viewBox="0 0 1200 600" role="img" data-graph-editable="{% if item.draft_graph %}1{% else %}0{% endif %}">
+        <svg viewBox="0 0 1200 600" role="group" aria-label="Узлы маршрута" data-graph-editable="{% if item.draft_graph %}1{% else %}0{% endif %}">
           <defs><marker id="arrow-{{ item.route.pk }}" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#6c757d"/></marker></defs>
           <g data-graph-content>
-            {% for edge in item.graph_edges %}<line x1="{{ edge.source.x }}" y1="{{ edge.source.y }}" x2="{{ edge.target.x }}" y2="{{ edge.target.y }}" stroke="#6c757d" stroke-width="3" vector-effect="non-scaling-stroke" marker-end="url(#arrow-{{ item.route.pk }})"/><text x="{{ edge.source.x }}" y="{{ edge.source.y }}" dx="8" dy="-8" font-size="18" fill="#8a5a00">{% if edge.is_else %}Иначе{% else %}{{ edge.condition_label }}{% endif %}</text>{% endfor %}
-            {% for node in item.graph_nodes %}<a href="#graph-node-{{ node.pk }}"><g transform="translate({{ node.x }} {{ node.y }})" class="approval-graph-node" {% if node.node_type == 'ENTRY' %}data-graph-entry{% endif %}><rect x="-105" y="-42" width="210" height="84" rx="{% if node.node_type == 'ENTRY' or node.node_type == 'END' %}40{% else %}10{% endif %}" fill="{% if node.node_type == 'ENTRY' %}#d1e7dd{% elif node.node_type == 'END' %}#cfe2ff{% elif node.node_type == 'STAGE' %}#fff{% elif node.node_type == 'XOR' or node.node_type == 'OR' or node.node_type == 'AND' %}#fff3cd{% else %}#e2e3e5{% endif %}" stroke="#0d6efd" stroke-width="2" vector-effect="non-scaling-stroke"/><text text-anchor="middle" y="-8" font-size="15" font-weight="bold">{{ node.get_node_type_display }}</text><text text-anchor="middle" y="18" font-size="14">{{ node.name|truncatechars:27 }}</text></g></a>{% endfor %}
+            {% for edge in item.graph_edges %}
+            <line x1="{{ edge.source.x }}" y1="{{ edge.source.y }}" x2="{{ edge.target.x }}" y2="{{ edge.target.y }}" stroke="#93a6bc" stroke-width="1.5" vector-effect="non-scaling-stroke" marker-end="url(#arrow-{{ item.route.pk }})"/>
+            {% endfor %}
+            {% for node in item.graph_nodes %}
+            <g transform="translate({{ node.x }} {{ node.y }})" class="approval-graph-node" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="graph-node-{{ node.pk }}" data-open-editor="graph-node-{{ node.pk }}" {% if node.node_type == 'ENTRY' %}data-graph-entry{% endif %}>
+              <title>{{ node.caption }}{% if node.people %} · {{ node.people|join:", " }}{% endif %}{% if node.conditions %} · {{ node.conditions|join:" · " }}{% endif %}</title>
+              <rect x="-106" y="-46" width="212" height="92" rx="10" fill="{% if node.node_type == 'ENTRY' %}#e4f6ed{% elif node.node_type == 'END' %}#e4efff{% elif node.stage_id %}#fff{% else %}#fff6de{% endif %}" stroke="{% if node.stage_id %}#548ad1{% else %}#92a7bc{% endif %}" vector-effect="non-scaling-stroke"/>
+              <text x="-96" y="-29" font-size="10" fill="#54677e">{{ node.get_node_type_display }}{% if node.stage_id %} · {% if not node.settings.stage.is_active %}Отключён{% elif node.stage.decision_rule == 'ALL' %}Все{% else %}Один{% endif %}{% endif %}</text>
+              <text x="-96" y="-9" font-size="12" font-weight="bold" fill="#122d4e">{{ node.caption|truncatechars:27 }}</text>
+              {% if node.stage_id %}
+              <text x="-96" y="12" font-size="11" fill="{% if node.people %}#1558ac{% else %}#ae402b{% endif %}">{% if node.people %}{{ node.people.0|truncatechars:24 }}{% if node.people|length > 1 %} +{{ node.people|length|add:"-1" }}{% endif %}{% else %}Нет согласующих{% endif %}</text>
+              {% else %}
+              <text x="-96" y="12" font-size="11" fill="#475e77">Входов {{ node.incoming|length }} · Выходов {{ node.outgoing|length }}</text>
+              {% endif %}
+              <text x="-96" y="33" font-size="11" fill="#735513">{% if node.conditions %}{{ node.conditions.0|truncatechars:25 }}{% if node.conditions|length > 1 %} +{{ node.conditions|length|add:"-1" }}{% endif %}{% elif node.node_type != 'END' %}Без условий{% endif %}</text>
+            </g>
+            {% endfor %}
           </g>
         </svg>
       </div>
+      {% if item.draft_graph %}
+      <dialog class="graph-editor" id="graph-add-{{ item.route.pk }}" aria-label="Добавить узел">
+        <header><strong>Добавить узел</strong><button type="button" class="btn-close" aria-label="Закрыть" data-close-editor></button></header>
+        {% include 'accounts/_graph_add.html' %}
+      </dialog>
+      {% endif %}
+      {% for node in item.graph_nodes %}
+      <dialog class="graph-editor" id="graph-node-{{ node.pk }}" aria-labelledby="graph-title-{{ node.pk }}">
+        <header>
+          <div><small class="text-muted">{{ node.get_node_type_display }}</small><h3 class="h5 mb-0" id="graph-title-{{ node.pk }}">{{ node.caption }}</h3></div>
+          <button type="button" class="btn-close" aria-label="Закрыть" data-close-editor autofocus></button>
+        </header>
+        <div class="graph-editor-body">
+          {% if node.settings %}
+          {% with row=node.settings %}
+          <section>{% include 'accounts/_approval_pool_fields.html' %}</section>
+          <section><h4 class="h6">Условия и настройки этапа</h4>
+            {% if item.draft_graph %}<small>Изменения этапа и согласующих применяются к новым запускам сразу.</small>{% endif %}
+            {% include 'accounts/_approval_stage_fields.html' %}
+          </section>
+          {% endwith %}
+          {% endif %}
+          <section>
+            <h4 class="h6">Переходы и условия</h4>
+            {% for edge in node.incoming %}
+            <div class="graph-rule"><span>Из «{{ edge.source.caption }}»</span><strong>{{ edge.rule }}{% if edge.condition_label %} · {{ edge.condition_label }}{% endif %}</strong></div>
+            {% endfor %}
+            {% for edge in node.outgoing %}
+            <div class="graph-rule"><span>В «{{ edge.target.caption }}»</span><strong>{{ edge.rule }}{% if edge.condition_label %} · {{ edge.condition_label }}{% endif %}</strong></div>
+            {% if item.draft_graph %}
+            <details><summary>Изменить переход</summary>{% include 'accounts/_graph_edge.html' %}</details>
+            {% endif %}
+            {% endfor %}
+            {% if item.draft_graph and node.node_type != 'END' %}
+            <details class="mt-2"><summary>Добавить переход</summary>{% include 'accounts/_graph_edge.html' %}</details>
+            {% elif not item.draft_graph %}<small class="text-muted">Для изменения переходов создайте черновик маршрута.</small>{% endif %}
+          </section>
+          {% if item.draft_graph %}
+          <section>
+            <form method="post" class="row g-2 align-items-end" data-node-position>{% csrf_token %}{% include 'accounts/_graph_return.html' %}
+              <input type="hidden" name="action" value="save_graph_node"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><input type="hidden" name="node_id" value="{{ node.pk }}">
+              {% if not node.stage_id %}<label class="col">Название<input class="form-control" name="name" value="{{ node.caption }}" maxlength="200"></label>{% endif %}
+              <label class="col-3">X<input class="form-control" type="number" name="x" value="{{ node.x }}" required></label>
+              <label class="col-3">Y<input class="form-control" type="number" name="y" value="{{ node.y }}" required></label>
+              <div class="col-auto"><button class="btn btn-outline-primary">Сохранить узел</button></div>
+            </form>
+            <form method="post" class="mt-3" onsubmit="return confirm('Удалить узел и его переходы из черновика?')">{% csrf_token %}
+              <input type="hidden" name="action" value="delete_graph_node"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><input type="hidden" name="node_id" value="{{ node.pk }}">
+              <button class="btn btn-outline-danger btn-sm">Удалить узел</button>
+            </form>
+          </section>
+          {% endif %}
+        </div>
+      </dialog>
+      {% endfor %}
     </div>
-    {% if item.draft_graph %}
-    <div class="row g-3 mb-3">
-      <div class="col-xl-5"><form method="post" class="border rounded p-3 h-100">{% csrf_token %}<input type="hidden" name="action" value="add_graph_node"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><h3 class="h6">Добавить узел</h3><div class="row g-2"><div class="col-md-5"><select class="form-select form-select-sm" name="node_type" required>{% for code,label in graph_node_types %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></div><div class="col-md-7"><input class="form-control form-control-sm" name="name" placeholder="Название узла"></div><div class="col-md-6"><select class="form-select form-select-sm" name="stage_id"><option value="">Новый этап (для узла этапа)</option>{% for row in item.stages %}<option value="{{ row.stage.pk }}">{{ row.stage.name }}</option>{% endfor %}</select></div><div class="col-md-4"><select class="form-select form-select-sm" name="entry_event"><option value="DEFAULT">Общий вход</option><option value="ARRIVAL">Заезд</option><option value="DEPARTURE">Выезд</option><option value="TRANSFER">Перемещение</option></select></div><div class="col-md-2"><button class="btn btn-primary btn-sm w-100">Добавить</button></div></div></form></div>
-      <div class="col-xl-7"><form method="post" class="border rounded p-3 h-100">{% csrf_token %}<input type="hidden" name="action" value="add_graph_edge"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><h3 class="h6">Добавить переход</h3><div class="row g-2"><div class="col-md-3"><select class="form-select form-select-sm" name="source_id" required><option value="">Откуда…</option>{% for node in item.graph_nodes %}<option value="{{ node.pk }}">{{ node.name }}</option>{% endfor %}</select></div><div class="col-md-3"><select class="form-select form-select-sm" name="target_id" required><option value="">Куда…</option>{% for node in item.graph_nodes %}<option value="{{ node.pk }}">{{ node.name }}</option>{% endfor %}</select></div><div class="col-md-3"><select class="form-select form-select-sm" name="condition_choice"><option value="ALWAYS:">Без условия</option><optgroup label="Тип заявки"><option value="MOVEMENT_KIND:ARRIVAL">Заезд</option><option value="MOVEMENT_KIND:DEPARTURE">Выезд</option><option value="MOVEMENT_KIND:TRANSFER">Перемещение</option></optgroup>{% if approval_objects %}<optgroup label="Объект">{% for object in approval_objects %}<option value="CONSTRUCTION_OBJECT:{{ object.pk }}">{{ object.name }}</option>{% endfor %}</optgroup>{% endif %}{% if approval_camps %}<optgroup label="Местонахождение">{% for camp in approval_camps %}<option value="CAMP:{{ camp.pk }}">{{ camp.name }}</option>{% endfor %}</optgroup>{% endif %}</select></div><div class="col-md-2"><input class="form-control form-control-sm" name="condition_label" placeholder="Подпись"></div><div class="col-md-1"><button class="btn btn-primary btn-sm w-100">+</button></div><div class="col-12"><label class="small"><input type="checkbox" name="is_else"> ветка «Иначе» (обязательна для «Только одна ветка»)</label></div></div></form></div>
-    </div>
-    {% endif %}
-    <h3 class="h6">Узлы</h3>
-    <div class="row g-2">{% for node in item.graph_nodes %}<div class="col-xl-4 col-lg-6" id="graph-node-{{ node.pk }}"><div class="border rounded p-2 h-100"><div class="d-flex justify-content-between gap-2"><div><span class="badge bg-light text-dark border">{{ node.get_node_type_display }}</span><strong class="d-block mt-1">{{ node.name }}</strong>{% if node.stage %}<span class="small text-muted">{{ node.stage.get_decision_rule_display }}{% if node.stage.sla_hours %} · {{ node.stage.sla_hours }} ч.{% endif %}</span>{% endif %}</div>{% if item.draft_graph %}<form method="post" onsubmit="return confirm('Удалить узел и его переходы из черновика?')">{% csrf_token %}<input type="hidden" name="action" value="delete_graph_node"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><input type="hidden" name="node_id" value="{{ node.pk }}"><button class="btn btn-outline-danger btn-sm">×</button></form>{% endif %}</div>{% if item.draft_graph %}<form method="post" class="row g-1 mt-2">{% csrf_token %}<input type="hidden" name="action" value="save_graph_node"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><input type="hidden" name="node_id" value="{{ node.pk }}"><div class="col-6"><input class="form-control form-control-sm" name="name" value="{{ node.name }}"></div><div class="col-2"><input class="form-control form-control-sm" type="number" name="x" value="{{ node.x }}" title="X"></div><div class="col-2"><input class="form-control form-control-sm" type="number" name="y" value="{{ node.y }}" title="Y"></div><div class="col-2"><button class="btn btn-outline-primary btn-sm w-100">ОК</button></div></form>{% endif %}{% if node.settings %}<div class="small mt-2"><strong>Согласующие:</strong> {% for assignment in node.settings.pool %}<span class="badge {% if assignment.is_default %}bg-primary{% else %}bg-secondary{% endif %}">{{ assignment.user.full_name }}{% if assignment.is_default %} · по умолчанию{% endif %}</span>{% empty %}<span class="text-danger">пул не заполнен</span>{% endfor %}</div><form method="post" class="d-flex gap-1 mt-2">{% csrf_token %}<input type="hidden" name="action" value="add_pool"><input type="hidden" name="stage_id" value="{{ node.stage.pk }}"><input type="hidden" name="return_view" value="graph"><input type="hidden" name="return_anchor" value="graph-node-{{ node.pk }}"><select class="form-select form-select-sm" name="user_id" required><option value="">Добавить из сотрудников…</option>{% for person in node.settings.choices %}<option value="{{ person.pk }}">{{ person.full_name }}</option>{% endfor %}</select><label class="small text-nowrap align-self-center"><input type="checkbox" name="is_default"> осн.</label><button class="btn btn-outline-primary btn-sm">+</button></form><a class="small" href="?tab=settings&amp;view=table&amp;process={{ settings_process }}#stage-{{ node.stage.pk }}">Все настройки этапа</a>{% endif %}</div></div>{% endfor %}</div>
-    {% if item.draft_graph %}<h3 class="h6 mt-3">Переходы</h3><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Откуда</th><th>Куда</th><th>Условие</th><th></th></tr></thead><tbody>{% for edge in item.graph_edges %}<tr><td>{{ edge.source.name }}</td><td>{{ edge.target.name }}</td><td>{% if edge.is_else %}Иначе{% else %}{{ edge.condition_label|default:'Всегда' }}{% endif %}</td><td><form method="post">{% csrf_token %}<input type="hidden" name="action" value="delete_graph_edge"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><input type="hidden" name="edge_id" value="{{ edge.pk }}"><button class="btn btn-outline-danger btn-sm">Удалить</button></form></td></tr>{% endfor %}</tbody></table></div>{% endif %}
   </div>
 </section>
 {% endfor %}
