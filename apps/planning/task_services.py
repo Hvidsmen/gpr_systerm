@@ -126,7 +126,8 @@ def visible(user):
     if role_code(user)=='PLANNER':
         q=q.filter(Q(construction_object__in=user.assigned_objects.filter(company=user.company))|Q(construction_object__isnull=True))
     codes=role_codes(user)
-    if codes.isdisjoint({'ADMIN','SECURITY_HEAD'}):q=q.exclude(kind='PASS')
+    from core.permissions import can_handle_pass_tasks
+    if not can_handle_pass_tasks(user):q=q.exclude(kind='PASS')
     if codes.isdisjoint({'ADMIN','OBSERVER','CEO'}):
         movement=movement_task_filter(user,codes)
         recruitment=Q(key__startswith='personnel-recruitment-approval:') if codes & {'MANAGER','SITE_CHIEF','LABOR_ECONOMIST'} else Q(pk__in=[])

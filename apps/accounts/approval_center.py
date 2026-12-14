@@ -27,7 +27,7 @@ from .models import (
 TABS = [
     ('mine', 'Требуют моего решения'), ('all', 'Все согласования'),
     ('history', 'История'), ('settings', 'Настройки маршрутов'),
-    ('formation', 'Матрица ГПР/СМГ'),
+    ('formation', 'Матрица ГПР/СМГ'), ('passes', 'Матрица пропусков'),
     ('tasks', 'Шаблоны заданий'), ('mail', 'Письма'),
 ]
 
@@ -399,6 +399,18 @@ def center(request):
     if not request.user.company_id:
         raise PermissionDenied('Пользователю не назначена компания.')
     tab = request.GET.get('tab', 'mine')
+    if tab == 'passes':
+        if not _admin(request.user):
+            raise PermissionDenied
+        from .pass_matrix import PassMatrixForm
+        form = PassMatrixForm(request.user, request.POST if request.method == 'POST' else None)
+        if form.is_valid():
+            form.save()
+            messages.success(request, 'Матрица пропусков сохранена.')
+            return redirect(request.path + '?tab=passes')
+        return render(request, 'accounts/approval_center.html', {
+            'tabs': TABS, 'active_tab': tab, 'is_approval_admin': True, 'pass_form': form,
+        })
     if tab not in dict(TABS):
         tab = 'mine'
     if tab in {'settings', 'formation', 'mail'} and not _admin(request.user):

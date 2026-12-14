@@ -5,7 +5,7 @@
 {% block content %}
 <header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3"><div><h1 class="h3 mb-1">Согласования</h1><p class="text-muted mb-0">Единый центр ГПР, СМГ, заезда и выезда и заявок на подбор персонала.</p></div></header>
 <nav class="nav nav-tabs mb-3" aria-label="Разделы согласований">
-  {% for code,label in tabs %}{% if code != 'settings' and code != 'formation' and code != 'mail' or is_approval_admin %}<a class="nav-link {% if active_tab == code %}active{% endif %}" href="?tab={{ code }}">{{ label }}</a>{% endif %}{% endfor %}
+  {% for code,label in tabs %}{% if code != 'settings' and code != 'formation' and code != 'mail' and code != 'passes' or is_approval_admin %}<a class="nav-link {% if active_tab == code %}active{% endif %}" href="?tab={{ code }}">{{ label }}</a>{% endif %}{% endfor %}
 </nav>
 {% if active_tab == 'settings' %}
 <div class="alert alert-info">Шаблон применяется только к новым запускам. Каждый запущенный документ хранит собственную копию маршрута. Текстовые совпадения должностей и подразделений не используются.</div>
@@ -24,6 +24,8 @@
     <hr>{% include 'accounts/_approval_pool_fields.html' %}
   </details>{% endfor %}</div></section>{% endfor %}
 {% endif %}
+{% elif active_tab == 'passes' %}
+{% include 'accounts/_pass_matrix.html' %}
 {% elif active_tab == 'formation' %}
 <div class="alert alert-info">Матрица определяет, кто может формировать и корректировать людей, технику и ГСМ в ГПР и СМГ. Настройки маршрутов согласования находятся в соседней вкладке.</div>
 {% include 'accounts/_formation_matrix.html' %}
@@ -37,4 +39,4 @@
 {% if legacy_tasks %}<section class="card mt-4"><div class="card-header"><h2 class="h5 mb-0">Ранее запущенные согласования</h2></div><div class="list-group list-group-flush">{% for task in legacy_tasks %}<a class="list-group-item list-group-item-action" href="{% url 'planning:task_detail' task.pk %}"><strong>{{ task.title }}</strong><span class="d-block small text-muted">{{ task.role_label }} · {{ task.created_at|date:'d.m.Y H:i' }}</span></a>{% endfor %}</div></section>{% endif %}
 {% endif %}
 {% endblock %}
-{% block extra_js %}<script src="{% static 'accounts/approval_graph.js' %}?v=stage-save-2" defer></script>{% endblock %}
+{% block extra_js %}{% if active_tab == 'passes' %}<script src="{% static 'accounts/pass_matrix.js' %}" defer></script>{% else %}<script src="{% static 'accounts/approval_graph.js' %}?v=stage-save-2" defer></script>{% endif %}{% endblock %}

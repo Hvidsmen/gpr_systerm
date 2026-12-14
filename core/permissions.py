@@ -206,6 +206,18 @@ def scope_queryset(queryset, user, include_archived=False, *, production_scope=F
     return queryset
 
 
+def can_handle_pass_tasks(user):
+    codes = role_codes(user)
+    if 'ADMIN' in codes:
+        return True
+    if 'SECURITY_HEAD' not in codes or not user.company_id or not user.is_active or user.archived_at:
+        return False
+    from apps.accounts.models import PassTaskMatrix
+    # Keep a restricted list closed even if its last member loses the role.
+    return not PassTaskMatrix.objects.filter(company_id=user.company_id, restricted=True).exclude(
+        executors=user).exists()
+
+
 def check_route(user, match, method):
     namespace, name = match.namespace, match.url_name
     codes = role_codes(user)
@@ -237,7 +249,7 @@ def check_route(user, match, method):
         require_roles(user, {'ADMIN'})
         return
     if namespace=='personnel' and name in {'pass_tasks','pass_task','pass_document'}:
-        if codes.isdisjoint({'ADMIN','SECURITY_HEAD'}):raise PermissionDenied
+        if not can_handle_pass_tasks(user):raise PermissionDenied
         return
     if has_full_view_access(user, method):
         return

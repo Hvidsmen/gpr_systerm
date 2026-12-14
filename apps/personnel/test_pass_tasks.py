@@ -210,3 +210,46 @@ class PassTaskTests(TestCase):
         self.assertEqual(self.row.pass_tasks.get().status, 'OPEN')
         self.assertNotIn('pass_refusal', self.row.source_data)
         self.assertTrue(self.row.stage_events.filter(to_stage='PASS_REJECTED', note='Недостаточно документов').exists())
+
+    def test_matrix_limits_existing_tasks_and_can_restore_role(self):
+        admin = User.objects.create_user(username='matrix-admin', company=self.company, role=Role.objects.get(code='ADMIN'))
+        second = User.objects.create_user(username='second-security', company=self.company, role=self.security.role)
+        matrix = reverse('accounts:approval_center') + '?tab=passes'
+        self.assertEqual(self.client.post(matrix, {'mode': 'all'}).status_code, 403)
+        self.client.force_login(admin)
+        self.assertContains(self.client.get(self.queue), 'Настроить исполнителей')
+        self.assertContains(self.client.get(matrix), second.username)
+        self.assertRedirects(self.client.post(matrix, {'mode': 'selected', 'executors': [second.pk]}), matrix)
+        self.assertContains(self.client.get(self.url), self.row.full_name)
+        self.client.force_login(self.security)
+        self.assertNotIn(self.task, visible(self.security))
+        self.assertNotContains(self.client.get(reverse('planning:task_list')), self.queue)
+        for link in (self.url, self.queue):
+            self.assertEqual(self.client.get(link).status_code, 403)
+        self.assertEqual(self.client.post(self.url, {'action': 'reject', 'reason': 'test'}).status_code, 403)
+        self.client.force_login(second)
+        self.assertIn(self.task, visible(second))
+        self.assertContains(self.client.get(self.queue), self.row.full_name)
+        self.assertNotContains(self.client.get(self.queue), 'Настроить исполнителей')
+        self.client.force_login(admin)
+        self.assertRedirects(self.client.post(matrix, {'mode': 'all'}), matrix)
+        self.assertIn(self.task, visible(self.security))
+
+    def test_matrix_checks_company_role_and_multiple_executors(self):
+        admin = User.objects.create_user(username='matrix-admin', company=self.company, role=Role.objects.get(code='ADMIN'))
+        self.client.force_login(admin)
+        matrix = reverse('accounts:approval_center') + '?tab=passes'
+        foreign = User.objects.create_user(username='foreign', company=Company.objects.create(name='Чужая'),
+                                           role=self.security.role)
+        second = User.objects.create_user(username='second-security', company=self.company, role=self.security.role)
+        for ids in ([], [foreign.pk], [self.hr.pk]):
+            response = self.client.post(matrix, {'mode': 'selected', 'executors': ids})
+            self.assertTrue(response.context['pass_form'].errors)
+        members = [self.security.pk, second.pk]
+        self.assertRedirects(self.client.post(matrix, {'mode': 'selected', 'executors': members}), matrix)
+        self.assertIn(self.task, visible(self.security))
+        self.assertIn(self.task, visible(second))
+        self.client.force_login(second)
+        self.assertRedirects(self.client.post(self.url, {'pass_ready': 'on', 'pass_ready_on': self.day}), self.url)
+        self.client.force_login(self.security)
+        self.assertContains(self.client.get(self.queue, {'status': 'done'}), second.username)
