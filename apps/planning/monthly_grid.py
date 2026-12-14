@@ -58,8 +58,9 @@ def matrix(user,version):
     catalogue=catalogue_links(version.company,resources)
     from .table_resource_crew import monthly_crew_brigades
     crew_brigades = monthly_crew_brigades(version.company, resources)
-    from .plan_finance import gpr_finances,total
-    finance=gpr_finances(version,works)
+    from .plan_finance import gpr_finances,prices_for,total
+    prices = prices_for(version.company, {row.work_id for row in works})
+    finance=gpr_finances(version,works,prices=prices)
     for row in works+resources:
         key=identity(row);bucket=buckets.setdefault(key,{'source':row,'months':{}});bucket['months'][row.month]=row
     groups=defaultdict(lambda:defaultdict(list))
@@ -91,7 +92,7 @@ def matrix(user,version):
             from .plan_workbench import locate_work
             located=SimpleNamespace(metadata={'id':work.pk,'kind':work.kind,'unit':work.unit,
                 'catalog_item_count':len(items)},label=label)
-            locate_work(located,work)
+            locate_work(located,work,items=items,prices=prices[work.pk])
             entry.update(vars(located))
             entry['incomplete']=work.kind=='COMPOSITE' and len(included)<len(items)
             entry['finance']=total(finance[r.pk] for r in cells_by_month.values())

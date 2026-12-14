@@ -54,9 +54,10 @@ def allocation_finance(version,row,prices):
     return info(spec,daily,start,end)
 
 
-def gpr_finances(version,allocations):
+def gpr_finances(version,allocations,*,prices=None):
     from django.core.exceptions import ValidationError
-    allocations=list(allocations);prices=prices_for(version.company,{r.work_id for r in allocations})
+    allocations=list(allocations)
+    if prices is None:prices=prices_for(version.company,{r.work_id for r in allocations})
     result={}
     for row in allocations:
         try:result[row.pk]=allocation_finance(version,row,prices)

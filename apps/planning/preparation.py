@@ -21,6 +21,8 @@ SERVICE_TASK_DESCRIPTION='Заполните и проверьте раздел�
 
 
 def record(owner):
+    if hasattr(owner, '_display_preparation'):
+        return owner._display_preparation
     return PlanPreparation.objects.filter(**({'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner})).first()
 
 

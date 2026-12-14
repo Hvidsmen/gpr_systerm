@@ -28,6 +28,11 @@ class WorkspaceMonths(View):
         return self.display(request,version)
 
     def display(self,request,version,add_form=None,add_kind=None,status=200):
+        from copy import copy
+        from . import preparation
+        # Keep the read snapshot off the version used by subsequent writes.
+        version = copy(version)
+        version._display_preparation = preparation.record(version)
         from .formation_access import prime_resource_permissions
         prime_resource_permissions(request.user,version)
         data=monthly_grid.matrix(request.user,version)
@@ -35,7 +40,6 @@ class WorkspaceMonths(View):
         from .approval_workflow import panel
         from .gpr_ui import path_context
         info={**context(request.user,version),**panel(version,request.user)}
-        from . import preparation
         can_launch=preparation.submission_actor_allowed(request.user,version,info.get('resource_preparation')) and version.status in {'DRAFT','REJECTED'} and bool(info.get('resource_preparation')) and info.get('resources_ready',False)
         from .work_selection_views import BranchForm
         from .daily_schedule_table_forms import AddEntryForm

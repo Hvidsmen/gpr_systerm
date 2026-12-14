@@ -57,12 +57,12 @@ def catalogue_options(works,choices,included=None):
     return result
 
 
-def locate_work(entry,work):
+def locate_work(entry,work,*,items=None,prices=None):
     """Present every historical plan/fact with current catalogue metadata."""
     metadata=entry.metadata
     if work:
         from apps.works.progress import work_specification
-        live=work_specification(work)
+        live=work_specification(work,items=items,prices=prices)
         for field in ('name','unit','unit_price','kind','allow_fractional','items','complex_object_id','complex_object_name'):
             if field in live:metadata[field]=live[field]
         entry.label=work.name

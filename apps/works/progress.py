@@ -6,13 +6,19 @@ from django.core.exceptions import ValidationError
 ZERO = Decimal("0")
 
 
-def work_specification(work):
-    from .prices import price_on
+def work_specification(work, *, items=None, prices=None):
+    from django.utils import timezone
+    from .prices import price_on, rate_on
+    if items is None:
+        items = work.items.order_by("sequence", "pk")
+    else:
+        items = sorted(items, key=lambda item: (item.sequence, item.pk))
+    price = price_on(work) if prices is None else rate_on(prices, timezone.localdate(), work.unit_price)
     spec = {
         "id": work.pk,
         "name": work.name,
         "unit": work.unit,
-        "unit_price": str(price_on(work)),
+        "unit_price": str(price),
         "kind": work.kind,
         "allow_fractional": work.allow_fractional,
         "items": [
@@ -23,7 +29,7 @@ def work_specification(work):
                 "norm": str(item.quantity_per_unit),
                 "weight": str(item.weight),
             }
-            for item in work.items.order_by("sequence", "pk")
+            for item in items
         ],
     }
 
