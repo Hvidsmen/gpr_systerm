@@ -5,6 +5,48 @@
   const MAX_SCALE = 3;
   const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
 
+  function stageEditor(dialog) {
+    const form = dialog.querySelector('[data-stage-form]');
+    if (!form) return () => dialog.close();
+
+    const status = dialog.querySelector('[data-stage-status]');
+    const discard = dialog.querySelector('[data-stage-discard]');
+    const resume = dialog.querySelector('[data-stage-continue]');
+    const snapshot = () => JSON.stringify([...new FormData(form)]);
+    const initial = snapshot();
+    const changed = () => initial !== snapshot();
+    function show(message, asking = false) {
+      status.textContent = message;
+      discard.hidden = resume.hidden = !asking;
+    }
+    const update = () => show(changed() ? 'Есть несохранённые изменения этапа' : '');
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    resume.addEventListener('click', update);
+    discard.addEventListener('click', () => {
+      form.reset();
+      show('');
+      dialog.close();
+    });
+    function close() {
+      if (!changed()) return dialog.close();
+      show('Сохранить изменения этапа перед закрытием?', true);
+    }
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      close();
+    });
+    // Pool and transition actions reload the page independently.
+    dialog.addEventListener('submit', event => {
+      if (event.target !== form && changed()) {
+        event.preventDefault();
+        event.stopPropagation();
+        show('Сначала сохраните изменения этапа или отмените их.', true);
+      }
+    }, true);
+    return close;
+  }
+
   function initialise(shell) {
     const viewport = shell.querySelector('[data-graph-viewport]');
     const svg = viewport?.querySelector('svg');
@@ -159,11 +201,12 @@
       dialog.scrollTop = 0;
     };
     editors.forEach(dialog => {
-      dialog.querySelector('[data-close-editor]').addEventListener('click', () => dialog.close());
+      const close = stageEditor(dialog);
+      dialog.querySelector('[data-close-editor]').addEventListener('click', close);
       dialog.addEventListener('click', event => {
         if (event.target !== dialog) return;
         const r = dialog.getBoundingClientRect();
-        if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close();
+        if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) close();
       });
       dialog.addEventListener('close', () => {
         if (location.hash === '#' + dialog.id) history.replaceState(history.state, '', location.pathname + location.search);

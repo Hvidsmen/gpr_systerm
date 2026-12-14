@@ -102,6 +102,14 @@
           </section>
           {% endif %}
         </div>
+        {% if node.settings %}
+        <footer class="graph-stage-actions">
+          <span class="me-auto" role="status" data-stage-status></span>
+          <button type="button" class="btn btn-outline-danger" data-stage-discard hidden>Не сохранять</button>
+          <button type="button" class="btn btn-outline-secondary" data-stage-continue hidden>Продолжить правку</button>
+          <button type="submit" class="btn btn-primary" form="graph-stage-{{ node.pk }}">Сохранить изменения</button>
+        </footer>
+        {% endif %}
       </dialog>
       {% endfor %}
     </div>

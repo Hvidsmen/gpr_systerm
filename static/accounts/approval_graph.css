@@ -116,3 +116,19 @@ body:has(.graph-editor[open]) { overflow:hidden; }
 form:has(select[name="decision_rule"] option:checked:not([value="LEAD_ONE"])) .approval-lead {
     display: none;
 }
+
+.graph-stage-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .6rem;
+    padding: .85rem 1.4rem;
+    background: #fff;
+    border-top: 1px solid #dce5ef;
+    box-shadow: 0 -4px 12px #112c500c;
+}
+.graph-stage-actions [role="status"] { color: #825000; font-size: .9rem; }

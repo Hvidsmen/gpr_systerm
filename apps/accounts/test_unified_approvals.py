@@ -325,6 +325,37 @@ class UnifiedApprovalTests(TestCase):
         for field in ('user_id', 'camp', 'construction_object', 'position_groups'):
             self.assertIn(f'name="{field}"', dialog)
 
+    def test_graph_save_rmm_groups_updates_incoming_rule(self):
+        self.client.force_login(self.admin)
+        BrigadeGroup.objects.create(company=self.company, name='Водительский состав')
+        group = BrigadeGroup.objects.create(company=self.company, name='РММ')
+        route = ensure_template(self.company, 'MOVEMENT', self.admin)
+        node = published_revision(route, self.admin).nodes.get(stage__code='RMM')
+        stage = node.stage
+        url = reverse('accounts:approval_center') + '?tab=settings&view=graph&process=MOVEMENT'
+        anchor = f'graph-node-{node.pk}'
+        data = dict(action='save_stage', stage_id=stage.pk, name=stage.name, position=stage.position,
+                    launch_mode=stage.launch_mode, parallel_group=stage.parallel_group,
+                    decision_rule=stage.decision_rule, is_required='on', is_active='on',
+                    position_groups=[group.pk], return_view='graph', return_anchor=anchor)
+        for ungrouped in (True, False):
+            if ungrouped:
+                data['include_ungrouped'] = 'on'
+            else:
+                data.pop('include_ungrouped')
+            response = self.client.post(url, data)
+            self.assertEqual(response.url, url + '#' + anchor)
+            stage.refresh_from_db()
+            self.assertEqual(list(stage.position_groups.all()), [group])
+            self.assertEqual(stage.include_ungrouped, ungrouped)
+            html = self.client.get(url).content.decode()
+            dialog = html.split(f'<dialog class="graph-editor" id="{anchor}"')[1].split('</dialog>')[0]
+            self.assertIn(f'id="graph-stage-{node.pk}" data-stage-form', dialog)
+            self.assertIn(f'form="graph-stage-{node.pk}">Сохранить изменения', dialog)
+            self.assertIn('data-stage-discard', dialog)
+            rule = 'РММ или без группы' if ungrouped else 'РММ'
+            self.assertIn(f'<strong>{rule}</strong>', dialog)
+
     def test_graph_transition_condition_can_only_be_edited_in_draft(self):
         self.client.force_login(self.admin)
         template = ensure_template(self.company, 'RECRUITMENT', self.admin)
