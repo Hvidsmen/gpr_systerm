@@ -27,6 +27,12 @@ class FleetImportTests(TestCase):
         self.rows=read_rows(workbook([ROW]))
         self.url=reverse('resources:fleet_import')
 
+    def test_shared_sti_uses_individual_plates_on_reimport(self):
+        rows = read_rows(workbook([ROW[:3] + ['СТИ', plate, vin] + ROW[6:]
+                                   for plate, vin in [('A101', 'VIN1'), ('A102', 'VIN2')]]))
+        self.assertEqual(apply(self.user, rows, fingerprint(self.company))['new_units'], 2)
+        self.assertEqual(inspect(self.company, rows)['new_units'], 0)
+
     def test_import_shared_position_hierarchy_and_repeated_import(self):
         report=apply(self.user,self.rows,fingerprint(self.company))
         self.assertEqual(report['new_units'],1)

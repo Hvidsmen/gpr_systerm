@@ -21,7 +21,7 @@ from apps.production.transport_details_models import EquipmentDayDetails
 from apps.production.transport_detail_values import SOURCE_DETAIL_FIELDS as DETAIL_FIELDS,from_source,lookup_context
 from .models import Equipment,EquipmentType
 from .transport_import_models import TransportImportBatch,TransportImportRow,TransportImportFile
-from .fleet_import import index,key
+from .fleet_import import identifying_inventory,index,key
 
 HEADERS=['№','Год выпуска','Марка/модель','Инвентарный номер','Гос.рег.знак','VIN№(заводской номер)','Участок','Категория',
     '1 смена','2 смена','В ГПР','Тех. состояние','Состояние','Краткое описание неисправностей, поломок','Дата постановки на ремонт',
@@ -40,6 +40,11 @@ def text(value):
 
 def normalized(value):return re.sub(r'[\s\-]+','',unicodedata.normalize('NFKC',text(value))).upper().translate(str.maketrans('АВЕКМНОРСТУХ','ABEKMHOPCTYX'))
 def usable(value):return key(value) not in PLACEHOLDERS
+
+
+def reliable_number(field, value):
+    return usable(value) and (field != 'inventory' or identifying_inventory(value))
+
 
 def fingerprint(company):
     # A change in master data or the transport journal invalidates the preview.
@@ -105,7 +110,7 @@ def validate(data):
     for field,limit in [('plate',50),('inventory',50),('vin',100)]:
         if len(data.get(field,''))>limit:errors.append(f'{field}: слишком длинное значение.')
     if data.get('year') and (not data['year'].isdigit() or not 1900<=int(data['year'])<=2100):errors.append('Некорректный год выпуска.')
-    if not any(usable(data.get(k)) and (k!='inventory' or key(data[k])!='сск') for k in ['vin','inventory','plate']):errors.append('Нет надёжного номера машины.')
+    if not any(reliable_number(k, data.get(k)) for k in ['vin','inventory','plate']):errors.append('Нет надёжного номера машины.')
     if len(data.get('planning_type','')+' / '+data.get('model',''))>150:errors.append('Название техники и модели длиннее 150 символов.')
     condition=key(data.get('condition',''))
     if condition not in {'испр','не испр','исправна','в ремонте','под списание','на запчасти'}:errors.append('Укажите техническое состояние: Испр., Не испр. или Под списание.')
@@ -127,13 +132,13 @@ def collisions(company,rows):
     for unit in units.values():
         for field,attr in attrs.items():
             value=getattr(unit,attr)
-            if usable(value) and not (field=='inventory' and key(value)=='сск'):masters[field][normalized(value)].append(unit.pk)
+            if reliable_number(field, value):masters[field][normalized(value)].append(unit.pk)
     for row in rows:
         data=row['data'];errors=validate(data);candidates=set();duplicate=None
         if row.get('error'):errors.insert(0,row['error'])
         for field in masters:
             value=data.get(field,'')
-            if not usable(value) or field=='inventory' and key(value)=='сск':continue
+            if not reliable_number(field, value):continue
             ids=masters[field].get(normalized(value),[]);candidates.update(ids)
             if len(ids)>1:errors.append(f'{value}: номер уже указан у нескольких машин справочника.')
             if normalized(value) in seen[field]:errors.append(f'{value}: повтор строки {seen[field][normalized(value)]}.')
@@ -142,13 +147,13 @@ def collisions(company,rows):
             duplicate=next(iter(candidates));unit=units[duplicate]
             for field,attr in attrs.items():
                 incoming=data.get(field,'');actual=getattr(unit,attr)
-                if usable(incoming) and usable(actual) and not (field=='inventory' and (key(incoming)=='сск' or key(actual)=='сск')) and normalized(incoming)!=normalized(actual):
+                if reliable_number(field, incoming) and reliable_number(field, actual) and normalized(incoming)!=normalized(actual):
                     errors.append(f'{incoming}: не совпадает с номером существующей машины {actual}.')
         result.append({**row,'error':' '.join(errors),'duplicate_of_id':duplicate,'equipment_id':duplicate if not errors else None})
         if not errors:
             for field in seen:
                 value=data.get(field,'')
-                if usable(value) and not (field=='inventory' and key(value)=='сск'):seen[field][normalized(value)]=f'{row["source_file"]}, строка {row["source_row"]}'
+                if reliable_number(field, value):seen[field][normalized(value)]=f'{row["source_file"]}, строка {row["source_row"]}'
     return result
 
 
@@ -303,7 +308,12 @@ def retry_pending(user,*,existing_only=False):
         successful=list(batch.rows.filter(status='APPLIED').order_by('pk'))
         for row in batch.rows.select_for_update().filter(status='PENDING').order_by('pk'):
             data=_queued_values(row)
-            repeated=next((previous for previous in successful if any(usable(data.get(field)) and not (field=='inventory' and key(data[field])=='сск') and normalized(data[field])==normalized(previous.data.get(field,'')) for field in ['vin','plate','inventory'])),None)
+            repeated = next((previous for previous in successful if any(
+                reliable_number(field, data.get(field))
+                and reliable_number(field, previous.data.get(field))
+                and normalized(data[field]) == normalized(previous.data[field])
+                for field in ('vin', 'plate', 'inventory')
+            )), None)
             if repeated:
                 row.data=data;row.error='; '.join(['Эта машина уже загружена из другой строки этого импорта. Закройте повтор либо исправьте номера.',*validate(data)]);row.duplicate_of_id=repeated.equipment_id;row.save();continue
             check=collisions(user.company,[{'data':data,'source_file':row.source_file,'source_row':row.source_row,'error':''}])[0]

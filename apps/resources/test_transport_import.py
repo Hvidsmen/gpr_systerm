@@ -112,3 +112,47 @@ class TransportImportTests(TestCase):
         response=self.client.get(reverse('production:transport_board'),params|{'export':'xlsx'})
         book=load_workbook(BytesIO(response.content),data_only=True)
         self.assertIn('Доставлены',[c.value for row in book['Ремонт и обслуживание'] for c in row])
+
+    def test_shared_sti_is_not_a_machine_identifier(self):
+        rows = [self.row(inventory='СТИ', vin='VIN-70', plate='ВА370086'),
+                self.row(inventory='СТИ', vin='VIN-72', plate='В941СС186')]
+        batch = self.preview(rows, user=self.operator)
+        self.assertEqual(batch.rows.filter(status='READY').count(), 2)
+        service.apply(self.operator, batch)
+        ids = dict(batch.rows.filter(status='APPLIED').values_list('equipment__vin', 'equipment_id'))
+        self.assertEqual(set(ids), {'VIN-70', 'VIN-72'})
+        self.assertEqual(len(set(ids.values())), 2)
+        self.assertEqual(Equipment.objects.filter(pk__in=ids.values(), inventory_number='СТИ').count(), 2)
+        again = self.preview(rows[::-1], user=self.operator)
+        self.assertEqual({r.data['vin']: r.equipment_id for r in again.rows.all()}, ids)
+
+    def test_retry_old_sti_error_keeps_real_duplicates_pending(self):
+        batch = self.preview([self.row(inventory='СТИ'),
+                              self.row(inventory='СТИ', vin='VIN-200', plate='A200'),
+                              self.row(inventory='СТИ', vin='VIN-100', plate='A300'),
+                              self.row(inventory='СТИ', vin='VIN-400', plate='A100')])
+        batch.rows.filter(source_row=4).update(status='PENDING', error='СТИ: повтор строки 3.')
+        service.apply(self.admin, batch)
+        self.assertEqual(service.retry_pending(self.operator), 1)
+        self.assertEqual(batch.rows.get(source_row=4).equipment.vin, 'VIN-200')
+        self.assertEqual(batch.rows.filter(status='PENDING').count(), 2)
+        self.assertEqual(service.retry_pending(self.operator), 0)
+
+    def test_sti_alone_is_insufficient_but_numbered_inventory_is_unique(self):
+        batch = self.preview([self.row(inventory=' сти. ', vin='', plate=''),
+                              self.row(inventory='СТИ-123', vin='', plate=''),
+                              self.row(inventory='СТИ-123', vin='VIN-300', plate='A300')])
+        self.assertIn('Нет надёжного номера', batch.rows.get(source_row=3).error)
+        self.assertEqual(batch.rows.get(source_row=4).status, 'READY')
+        self.assertIn('повтор строки', batch.rows.get(source_row=5).error)
+
+    def test_sti_matches_each_number_independently_and_rejects_conflicts(self):
+        batch = self.preview([self.row(inventory='СТИ', vin='VIN-70', plate='A70'),
+                              self.row(inventory='СТИ', vin='VIN-72', plate='A72')])
+        service.apply(self.admin, batch)
+        check = self.preview([self.row(inventory='СТИ', vin='VIN-70', plate=''),
+                              self.row(inventory='СТИ', vin='', plate='A72'),
+                              self.row(inventory='СТИ', vin='VIN-70', plate='A72')])
+        self.assertEqual(check.rows.get(source_row=3).equipment.plate_number, 'A70')
+        self.assertEqual(check.rows.get(source_row=4).equipment.vin, 'VIN-72')
+        self.assertIn('Номера указывают на разные машины', check.rows.get(source_row=5).error)
