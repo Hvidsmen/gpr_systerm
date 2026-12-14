@@ -348,3 +348,31 @@ class UnifiedApprovalTests(TestCase):
         self.assertRedirects(response, url + f'#graph-node-{edge.source_id}', fetch_redirect_response=False)
         self.assertEqual(edge.condition, {'field': 'CAMP', 'value': str(self.camp.pk)})
         self.assertContains(self.client.get(url), f'{self.camp.name} · Условие')
+
+    def test_parallel_branch_shows_target_stage_conditions_on_its_line(self):
+        self.client.force_login(self.admin)
+        BrigadeGroup.objects.create(company=self.company, name='Водительский состав')
+        BrigadeGroup.objects.create(company=self.company, name='СБО')
+        template = ensure_template(self.company, 'MOVEMENT', self.admin)
+        graph = published_revision(template, self.admin)
+        rmm = graph.nodes.get(stage__code='RMM_MECHANIZATION')
+        sbo = graph.nodes.get(stage__code='SBO')
+        url = reverse('accounts:approval_center') + '?tab=settings&view=graph&process=MOVEMENT'
+
+        def line_to(page, node):
+            return page.content.decode().split(f'data-target="{node.pk}">')[1].split('</g>')[0]
+
+        page = self.client.get(url)
+        self.assertIn('Параллельный запуск → РММ и механизация · Водительский состав или без группы',
+                      line_to(page, rmm))
+        self.assertNotIn('Водительский состав', line_to(page, sbo))
+        self.assertIn('СБО или без группы', line_to(page, sbo))
+        self.assertNotContains(page, 'Без условий')
+        rmm.stage.include_ungrouped = False
+        rmm.stage.save()
+        edge = graph.edges.get(target=rmm)
+        edge.condition = {'field': 'MOVEMENT_KIND', 'value': 'ARRIVAL'}
+        edge.save()
+        updated = line_to(self.client.get(url), rmm)
+        self.assertIn('Заезд и Водительский состав', updated)
+        self.assertNotIn('без группы', updated)

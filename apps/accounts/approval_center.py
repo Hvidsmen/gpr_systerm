@@ -1,4 +1,5 @@
 import re
+from textwrap import wrap
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -49,13 +50,16 @@ def _describe_graph(nodes, edges, objects, camps):
         node.conditions = []
         if node.settings:
             stage = node.settings['stage']
-            node.conditions = [item.name for item in (stage.construction_object, stage.camp) if item]
-            node.conditions.extend(group.name for group in stage.position_groups.all())
+            if stage.construction_object_id:
+                node.conditions.append(f'Объект — {stage.construction_object.name}')
+            if stage.camp_id:
+                node.conditions.append(f'Место — {stage.camp.name}')
+            groups = [group.name for group in stage.position_groups.all()]
             if stage.include_ungrouped:
-                node.conditions.append('Без группы')
+                groups.append('без группы' if groups else 'Без группы')
+            if groups:
+                node.conditions.append(' или '.join(groups))
             node.people = list({a.user_id: a.user.full_name for a in node.settings['pool']}.values())
-        if node.node_type == 'ENTRY':
-            node.conditions.append(ENTRY_EVENTS.get((node.config or {}).get('event', 'DEFAULT'), 'Начало'))
     for edge in edges:
         source, target = by_id[edge.source_id], by_id[edge.target_id]
         source.outgoing.append(edge)
@@ -67,10 +71,47 @@ def _describe_graph(nodes, edges, objects, camps):
         values = value if isinstance(value, list) else [value]
         edge.choice = f'{field}:{value}'
         edge.keep_condition = field != 'ALWAYS' and str(value) not in labels.get(field, {})
-        edge.rule = 'Иначе' if edge.is_else else 'Всегда' if field == 'ALWAYS' else ', '.join(
-            labels.get(field, {}).get(str(v), str(v)) for v in values)
-        if edge.is_else or field != 'ALWAYS' or edge.condition_label:
-            source.conditions.append(edge.rule if edge.is_else or field != 'ALWAYS' else edge.condition_label)
+        conditions = []
+        if edge.is_else:
+            conditions.append('Иначе')
+        elif field != 'ALWAYS':
+            conditions.append(' или '.join(labels.get(field, {}).get(str(v), str(v)) for v in values))
+        conditions.extend(target.conditions)
+        edge.rule = ' и '.join(f'({part})' if len(conditions) > 1 and ' или ' in part else part
+                               for part in conditions) or 'Всегда'
+        edge.caption = ' · '.join(filter(None, [edge.rule if conditions else '', edge.condition_label]))
+    _layout_transitions(nodes, edges)
+
+
+def _layout_transitions(nodes, edges):
+    # Reserve one shared strip per column of branches, without changing saved coordinates.
+    cuts = []
+    for edge in edges:
+        left, right = sorted((edge.source.x, edge.target.x))
+        if edge.caption and 212 <= right - left < 460 and not any(left < x < right for x in cuts):
+            cuts.append((left + right) // 2)
+    for node in nodes:
+        node.display_x = node.x + 236 * sum(x <= node.x for x in cuts)
+    for edge in edges:
+        source, target = edge.source, edge.target
+        x1, x2 = source.display_x, target.display_x
+        direction = 1 if x2 >= x1 else -1
+        start, end = x1 + direction * 106, x2 - direction * 110
+        if abs(x2 - x1) < 220:
+            # Vertically stacked nodes in a manually arranged draft.
+            side = max(x1, x2) + 230
+            edge.path = f'M{x1 + 106} {source.y} H{side} V{target.y} H{x2 + 110}'
+            edge.label_x, edge.label_y = side, (source.y + target.y) // 2
+        else:
+            merge = len(target.incoming) > 1 and len(source.outgoing) == 1
+            turn = end - direction * 16 if merge else start + direction * 16
+            edge.path = f'M{start} {source.y} H{turn} V{target.y} H{end}'
+            edge.label_x = (start + turn if merge else turn + end) // 2
+            edge.label_y = source.y if merge else target.y
+        lines = wrap(edge.caption, width=26, max_lines=4, placeholder='…')
+        edge.lines = [(line, 4 + 15 * i - (len(lines) - 1) * 15 // 2) for i, line in enumerate(lines)]
+        edge.height = 15 * len(lines) + 12
+        edge.top = -(edge.height // 2)
 
 
 def _settings_context(user, view='table', selected_process=None):
