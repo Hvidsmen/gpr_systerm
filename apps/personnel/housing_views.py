@@ -366,6 +366,8 @@ def workspace(request, movements=False, movement_page='new'):
                 else form.cleaned_data.get('camp')) or camp
         for stage in movement_template.stages.filter(is_active=True).prefetch_related('position_groups'):
             pool_rows=assignments(request.user.company,'MOVEMENT',stage.code,camp=scope_camp)
+            if stage.code == 'MECHANIZATION' and not pool_rows:
+                continue
             pool=[assignment.user for assignment in pool_rows]
             selected_ids=set(request.POST.getlist('approval_'+stage.code)) if request.method=='POST' else {
                 str(assignment.user_id) for assignment in pool_rows

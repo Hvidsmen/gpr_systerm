@@ -438,11 +438,12 @@ class MovementReviewRequest(PersonnelModel):
         if self.status=='OPEN' and self.source=='DISPATCHER' and not self.approved_at and not self.has_approved_stage():return 'Черновик диспетчера'
         if self.status=='OPEN':return 'Ожидает проверки специалистом перевахты'
         if self.status=='PENDING_APPROVAL':
-            from .departure_workflow import FIRST_GATE,PARALLEL,ROLE_LABELS,route_for
+            from .departure_workflow import FIRST_GATE,parallel_codes,ROLE_LABELS,route_for
             route=route_for(self);pending=[code for code,data in route.items() if data.get('status')=='PENDING']
-            if any(code in PARALLEL for code in pending):
-                approved=sum(route[code].get('status')=='APPROVED' for code in PARALLEL)
-                return f'Параллельное согласование: {approved} из {len(PARALLEL)}'
+            parallel = {code for code in parallel_codes(self) if route[code].get('status') != 'SKIPPED'}
+            if parallel.intersection(pending):
+                approved=sum(route[code].get('status')=='APPROVED' for code in parallel)
+                return f'Параллельное согласование: {approved} из {len(parallel)}'
             if all(code in pending for code in FIRST_GATE):return 'Согласование: руководитель проекта или начальник участка'
             if pending:return 'Согласование: '+ROLE_LABELS[pending[0]]
             return 'На согласовании'

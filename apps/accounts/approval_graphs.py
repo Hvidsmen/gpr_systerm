@@ -161,6 +161,8 @@ def validate_revision(revision):
             pool = ApprovalAssignment.objects.filter(company=revision.route.company, process=revision.route.process,
                 stage_code=node.stage.code, is_active=True)
             if not pool.exists():
+                if revision.route.process == 'MOVEMENT' and node.stage.code == 'MECHANIZATION':
+                    continue
                 errors.append(f'Для обязательного этапа «{node.name}» не заполнен пул согласующих.')
             elif node.stage.decision_rule == 'LEAD_ONE':
                 ids = set(pool.filter(user__is_active=True, user__archived_at__isnull=True).values_list('user_id', flat=True))

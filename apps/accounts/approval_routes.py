@@ -44,7 +44,8 @@ DEFAULT_STAGES = {
         ('MANAGER', 'Руководитель проекта или начальник участка', 10, 'SEQUENTIAL', '', 'ANY', True),
         ('PEREVAKHTA_SPECIALIST', 'Специалист перевахты', 20, 'SEQUENTIAL', '', 'ANY', True),
         ('SBO', 'СБО', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
-        ('RMM_MECHANIZATION', 'РММ и механизация', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('RMM', 'РММ', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
+        ('MECHANIZATION', 'Механизация', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
         ('DINING', 'Столовая', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
         ('AHO', 'АХО', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
         ('DUDINKA_HEAD', 'Руководитель ОП Дудинка', 30, 'PARALLEL', 'MOVEMENT_SERVICES', 'ANY', True),
@@ -67,9 +68,9 @@ def ensure_template(company, process, actor=None):
     for code, name, position, launch, parallel, decision, required in DEFAULT_STAGES[process]:
         stage = ApprovalStageTemplate.objects.create(route=route, code=code, name=name, position=position,
             launch_mode=launch, parallel_group=parallel, decision_rule=decision, is_required=required)
-        if process == 'MOVEMENT' and code in {'SBO', 'RMM_MECHANIZATION', 'DINING', 'AHO'}:
+        if process == 'MOVEMENT' and code in {'SBO', 'RMM', 'MECHANIZATION', 'DINING', 'AHO'}:
             from apps.resources.models import BrigadeGroup
-            group_name = 'Водительский состав' if code == 'RMM_MECHANIZATION' else 'СБО'
+            group_name = 'Водительский состав' if code in {'RMM', 'MECHANIZATION'} else 'СБО'
             group = BrigadeGroup.objects.filter(company=company, name=group_name).first()
             if group:
                 stage.position_groups.add(group)
@@ -174,7 +175,11 @@ def route_preview(document, process, selections=None):
         if not stage.is_active:
             continue
         applies = stage_applies(stage, document)
-        pool, _ = stage_pool(stage, document) if applies else ([], [])
+        pool, members = stage_pool(stage, document) if applies else ([], [])
+        # An empty mechanization branch is dormant. Attendance filtering must
+        # never bypass a configured approval when everyone is absent.
+        if process == 'MOVEMENT' and stage.code == 'MECHANIZATION' and not members:
+            applies = False
         legacy_extra = []
         if (legacy_initial and process == 'MOVEMENT' and stage.code == 'MANAGER' and applies
                 and stage.decision_rule != 'LEAD_ONE'):
@@ -190,7 +195,9 @@ def route_preview(document, process, selections=None):
             not ApprovalAssignment.objects.filter(company=document.company, process=process,
                 stage_code=stage.code).exists())
         requested = selections.get(stage.code)
-        if applies and stage.decision_rule == 'LEAD_ONE':
+        if not applies and process == 'MOVEMENT':
+            selected = []
+        elif applies and stage.decision_rule == 'LEAD_ONE':
             # The initiator cannot remove the mandatory voter or narrow the second group.
             selected = list({person.pk: person for person in pool}.values())
             if stage.lead_user_id not in {person.pk for person in selected}:
