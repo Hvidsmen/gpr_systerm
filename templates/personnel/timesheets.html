@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+{% load access %}
+{% block title %}Табели — Персонал{% endblock %}
+{% block extra_css %}
+<style>
+.sheet-grid { max-height: 65vh; overflow: auto; }
+.sheet-grid th { position: sticky; background: var(--bs-body-bg, white); z-index: 1; }
+.sheet-grid thead th { top: 0; min-width: 3.2rem; }
+.sheet-grid th:first-child { left: 0; min-width: 14rem; max-width: 18rem; text-align: left; }
+.sheet-grid thead th:first-child { z-index: 2; }
+.sheet-grid .mark { display: block; border-radius: .3rem; padding: .25rem; background: #fff3da; color: #804900; }
+.sheet-grid .worked { background: #def4ec; color: #105a47; }
+.sheet-grid .mark + .mark { margin-top: .2rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div><h1 class="h3 mb-1">Табели</h1>
+    <div class="text-muted">1С ЗУП{% if latest %} · Последняя дата в табеле {{ latest|date:"d.m.Y" }}{% endif %}</div>
+  </div>
+  {% if request.user|has_role:'ADMIN' %}<a class="btn btn-outline-primary" href="{% url 'accounts:one_c_jobs' %}">Задания обмена 1С</a>{% endif %}
+</div>
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <label class="col-md-auto">Месяц<input type="month" name="month" class="form-control" value="{{ month }}" required></label>
+    <label class="col-md">Сотрудник<input class="form-control" type="search" name="q" value="{{ query }}" maxlength="250" placeholder="ФИО или табельный номер"></label>
+    <div class="col-auto"><button class="btn btn-primary">Показать</button></div>
+    <div class="col-auto"><a class="btn btn-outline-secondary" href="{% url 'personnel:timesheets' %}">Сбросить</a></div>
+  </div>
+</form>
+{% if rows %}
+<div class="d-flex flex-wrap gap-3 small mb-2">
+  <strong>Сотрудников {{ page.paginator.count }}</strong>
+  <span class="text-success">Работал</span><span class="text-warning-emphasis">Другой вид времени</span>
+  <span class="text-muted">Прочерк означает, что записи нет. Наведите на код для расшифровки.</span>
+</div>
+<div class="card sheet-grid">
+<table class="table table-sm table-bordered align-middle text-center mb-0 small" aria-label="Табель за {{ month }}">
+  <thead><tr><th>Сотрудник</th><th>Дней работы</th><th>Часов работы</th>{% for day in days %}<th>{{ day }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <th scope="row">{{ row.person.display_name }}<div class="text-muted fw-normal">{{ row.person.employee_number }}</div></th>
+      <td>{{ row.worked }}</td><td>{{ row.hours|floatformat:"-3" }}</td>
+      {% for cell in row.cells %}
+      <td>{% for entry in cell %}
+        <span class="mark{% if entry.is_present %} worked{% endif %}" title="{{ entry.date|date:'d.m.Y' }} · {{ entry.time_name|default:entry.time_code }} · {{ entry.hours|floatformat:'-3' }} ч · {{ entry.days|floatformat:'-3' }} дн.">
+          {{ entry.time_code|default:entry.time_name|default:"Без кода" }}
+          {% if entry.hours %}<small class="d-block">{{ entry.hours|floatformat:"-3" }} ч</small>{% endif %}
+        </span>
+      {% empty %}<span class="text-muted">—</span>{% endfor %}</td>
+      {% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if page.has_other_pages %}
+<nav class="d-flex align-items-center gap-3 mt-3">
+  {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">Назад</a>{% endif %}
+  <span>{{ page.number }} из {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">Далее</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="card card-body text-muted">{% if not latest %}Табели из 1С ЗУП ещё не загружены.{% elif query %}За выбранный месяц по этому запросу нет записей.{% else %}За выбранный месяц нет записей табеля.{% endif %}</div>
+{% endif %}
+{% endblock %}

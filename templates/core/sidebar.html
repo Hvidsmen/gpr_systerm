@@ -21,6 +21,7 @@
         {% if request.user|may:'personnel:recruitment_specialists' %}<a class="nav-link" href="{% url 'personnel:recruitment_specialists' %}" data-paths="/personnel/recruitment/specialists/"><i class="bi bi-person-vcard" aria-hidden="true"></i> Справочник рекрутеров</a>{% endif %}
         {% if request.user|may:'personnel:base_city_list' %}<a class="nav-link" href="{% url 'personnel:base_city_list' %}" data-paths="/personnel/base-cities/"><i class="bi bi-geo-alt" aria-hidden="true"></i> Базовые города</a>{% endif %}
         {% if request.user|may:'resources:employee_list' %}<a class="nav-link" href="{% url 'resources:employee_list' %}"><i class="bi bi-person-badge" aria-hidden="true"></i> Сотрудники</a>{% endif %}
+        {% if request.user|may:'personnel:timesheets' %}<a class="nav-link" href="{% url 'personnel:timesheets' %}" data-paths="/personnel/timesheets/"><i class="bi bi-calendar3" aria-hidden="true"></i> Табели</a>{% endif %}
         {% if request.user|may:'resources:brigade_list' %}<a class="nav-link" href="{% url 'resources:brigade_list' %}"><i class="bi bi-people" aria-hidden="true"></i> Должности</a>{% endif %}
         {% if request.user|has_role:'ADMIN' or request.user.is_superuser %}<a class="nav-link" href="{% url 'personnel:admin_cleanup' %}" data-paths="/personnel/administration/"><i class="bi bi-shield-lock" aria-hidden="true"></i> Администрирование персонала</a>{% endif %}
         </details>{% endif %}

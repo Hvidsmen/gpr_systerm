@@ -2,8 +2,10 @@ from django.urls import path
 from . import views, housing_views, plan_assignments, employee_search
 from .admin_cleanup import cleanup as admin_cleanup
 from . import base_city_views
+from .timesheets import timesheets
 app_name='personnel'
 urlpatterns=[
+    path('timesheets/', timesheets, name='timesheets'),
     path('base-cities/',base_city_views.city_list,name='base_city_list'),
     path('base-cities/create/',base_city_views.city_create,name='base_city_create'),
     path('base-cities/<int:pk>/update/',base_city_views.city_update,name='base_city_update'),
