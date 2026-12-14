@@ -1,4 +1,5 @@
 <section class="candidate-inline-card{% if form.is_bound and not saved %} is-save-error{% endif %}" data-candidate-inline-card="{{ row.pk }}" data-save-state="{% if form.is_bound and not saved %}error{% elif saved %}saved{% else %}clean{% endif %}"{% if saved %} data-save-success="true"{% endif %}>
+{% include 'personnel/_pass_refusal.html' %}
 <form method="post" enctype="multipart/form-data" action="{% url 'personnel:recruitment_candidate_inline' row.pk %}{% if inline_source %}?source={{ inline_source|urlencode }}{% endif %}" data-candidate-inline-form data-candidate-id="{{ row.pk }}">
 {% csrf_token %}
 <div class="candidate-inline-toolbar">
