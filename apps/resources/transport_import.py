@@ -21,7 +21,7 @@ from apps.production.transport_details_models import EquipmentDayDetails
 from apps.production.transport_detail_values import SOURCE_DETAIL_FIELDS as DETAIL_FIELDS,from_source,lookup_context
 from .models import Equipment,EquipmentType
 from .transport_import_models import TransportImportBatch,TransportImportRow,TransportImportFile
-from .fleet_import import index,key
+from .fleet_import import identifying_inventory,index,key
 
 HEADERS=['№','Год выпуска','Марка/модель','Инвентарный номер','Гос.рег.знак','VIN№(заводской номер)','Участок','Категория',
     '1 смена','2 смена','В ГПР','Тех. состояние','Состояние','Краткое описание неисправностей, поломок','Дата постановки на ремонт',
@@ -29,6 +29,7 @@ HEADERS=['№','Год выпуска','Марка/модель','Инвента
     'Проведение ТО весна-лето 2026г. (да,нет), готовность ТС к эксплуатации..','Примечание']
 FIELDS=['number','year','model','inventory','plate','vin','site','planning_type','shift_one','shift_two','in_gpr','condition','repair_status',
     'defects','repair_date','request_details','request_status','parts_status','expected_parts_date','maintenance','comment']
+SCRAP_LABELS = {'под списание', 'на списании', 'на запчасти'}
 PLACEHOLDERS={'','-','—','б/н','нет','н/д','отсутствует'}
 
 
@@ -40,6 +41,11 @@ def text(value):
 
 def normalized(value):return re.sub(r'[\s\-]+','',unicodedata.normalize('NFKC',text(value))).upper().translate(str.maketrans('АВЕКМНОРСТУХ','ABEKMHOPCTYX'))
 def usable(value):return key(value) not in PLACEHOLDERS
+
+
+def reliable_number(field, value):
+    return usable(value) and (field != 'inventory' or identifying_inventory(value))
+
 
 def fingerprint(company):
     # A change in master data or the transport journal invalidates the preview.
@@ -105,12 +111,12 @@ def validate(data):
     for field,limit in [('plate',50),('inventory',50),('vin',100)]:
         if len(data.get(field,''))>limit:errors.append(f'{field}: слишком длинное значение.')
     if data.get('year') and (not data['year'].isdigit() or not 1900<=int(data['year'])<=2100):errors.append('Некорректный год выпуска.')
-    if not any(usable(data.get(k)) and (k!='inventory' or key(data[k])!='сск') for k in ['vin','inventory','plate']):errors.append('Нет надёжного номера машины.')
+    if not any(reliable_number(k, data.get(k)) for k in ['vin','inventory','plate']):errors.append('Нет надёжного номера машины.')
     if len(data.get('planning_type','')+' / '+data.get('model',''))>150:errors.append('Название техники и модели длиннее 150 символов.')
     condition=key(data.get('condition',''))
-    if condition not in {'испр','не испр','исправна','в ремонте','под списание','на запчасти'}:errors.append('Укажите техническое состояние: Испр., Не испр. или Под списание.')
+    if condition not in {'испр','не испр','исправна','в ремонте'} | SCRAP_LABELS:errors.append('Укажите техническое состояние: Испр., Не испр. или Под списание.')
     status=key(data.get('repair_status',''))
-    if status not in {'в работе','в простое','в ремонте','в ожидании р','в ожидании зч','под списание','на запчасти'}:errors.append('Неизвестная отметка работы / ремонта за день.')
+    if status not in {'в работе','в простое','в ремонте','в ожидании р','в ожидании зч'} | SCRAP_LABELS:errors.append('Неизвестная отметка работы / ремонта за день.')
     if condition in {'испр','исправна'} and status not in {'в работе','в простое'}:errors.append('Исправная машина имеет отметку ремонта. Уточните состояние.')
     if condition not in {'испр','исправна'} and status=='в работе':errors.append('Неисправная машина отмечена в работе. Уточните состояние.')
     if key(data.get('in_gpr','')) not in {'','да','нет'}:errors.append('В ГПР: укажите Да, Нет или оставьте пустым.')
@@ -127,13 +133,13 @@ def collisions(company,rows):
     for unit in units.values():
         for field,attr in attrs.items():
             value=getattr(unit,attr)
-            if usable(value) and not (field=='inventory' and key(value)=='сск'):masters[field][normalized(value)].append(unit.pk)
+            if reliable_number(field, value):masters[field][normalized(value)].append(unit.pk)
     for row in rows:
         data=row['data'];errors=validate(data);candidates=set();duplicate=None
         if row.get('error'):errors.insert(0,row['error'])
         for field in masters:
             value=data.get(field,'')
-            if not usable(value) or field=='inventory' and key(value)=='сск':continue
+            if not reliable_number(field, value):continue
             ids=masters[field].get(normalized(value),[]);candidates.update(ids)
             if len(ids)>1:errors.append(f'{value}: номер уже указан у нескольких машин справочника.')
             if normalized(value) in seen[field]:errors.append(f'{value}: повтор строки {seen[field][normalized(value)]}.')
@@ -142,13 +148,13 @@ def collisions(company,rows):
             duplicate=next(iter(candidates));unit=units[duplicate]
             for field,attr in attrs.items():
                 incoming=data.get(field,'');actual=getattr(unit,attr)
-                if usable(incoming) and usable(actual) and not (field=='inventory' and (key(incoming)=='сск' or key(actual)=='сск')) and normalized(incoming)!=normalized(actual):
+                if reliable_number(field, incoming) and reliable_number(field, actual) and normalized(incoming)!=normalized(actual):
                     errors.append(f'{incoming}: не совпадает с номером существующей машины {actual}.')
         result.append({**row,'error':' '.join(errors),'duplicate_of_id':duplicate,'equipment_id':duplicate if not errors else None})
         if not errors:
             for field in seen:
                 value=data.get(field,'')
-                if usable(value) and not (field=='inventory' and key(value)=='сск'):seen[field][normalized(value)]=f'{row["source_file"]}, строка {row["source_row"]}'
+                if reliable_number(field, value):seen[field][normalized(value)]=f'{row["source_file"]}, строка {row["source_row"]}'
     return result
 
 
@@ -204,7 +210,9 @@ def _apply_row(user,row,lookups=None):
         machine=Equipment(company=user.company,type=model,name=data['model'],brand_model=data['model'],manufacture_year=int(data['year']) if data['year'] else None,
             inventory_number=data['inventory'],plate_number=data['plate'] if usable(data['plate']) else '',vin=data['vin'] if usable(data['vin']) else '',site_name=camp.name)
         machine.full_clean();machine.save()
-    condition='READY' if key(data['condition']) in {'испр','исправна'} else 'SCRAP' if key(data['condition']) in {'под списание','на запчасти'} else 'REPAIR'
+    condition='READY' if key(data['condition']) in {'испр','исправна'} else 'SCRAP' if key(data['condition']) in SCRAP_LABELS else 'REPAIR'
+    worked = condition == 'READY' and key(data['repair_status']) == 'в работе'
+    waybill = transport.reserve_waybill_day(user, machine, camp, row.date, worked=worked)
     stay=transport.present(user.company,row.date).filter(equipment=machine).select_related('camp').first()
     if stay and stay.camp_id!=camp.pk:
         transport.move(user,stay.camp,row.date,[machine.pk],'TRANSFER',target=camp,signed=transport.snapshot(user,stay.camp,row.date),comment=f'Импорт: {row.source_file}, строка {row.source_row}')
@@ -213,14 +221,22 @@ def _apply_row(user,row,lookups=None):
     if transport.condition_on(machine,row.date)!=condition:
         if condition!='READY' and machine.transport_days.filter(company=user.company,date=row.date).exists():transport.save_day(user,camp,row.date,[machine.pk],'CLEAR',signed=transport.snapshot(user,camp,row.date))
         transport.set_condition(user,camp,row.date,[machine.pk],condition,signed=transport.snapshot(user,camp,row.date))
-    if condition=='READY':
+    if condition=='READY' and not waybill:
         previous=machine.transport_days.filter(company=user.company,date=row.date,camp=camp).first()
-        status='WORKED' if key(data['repair_status'])=='в работе' else 'IDLE'
+        status='WORKED' if worked else 'IDLE'
         target={'construction_object':previous.construction_object,'work':previous.work,'work_item':previous.work_item} if previous and status=='WORKED' else {}
         transport.save_day(user,camp,row.date,[machine.pk],status,signed=transport.snapshot(user,camp,row.date),comment=data.get('comment',''),**target)
     values=from_source(user.company,data,lookups)
     values.update({name:data.get(name,'') for name in ['shift_one','shift_two','repair_date','expected_parts_date','repair_status','request_status','parts_status','maintenance']})
     details=EquipmentDayDetails.objects.filter(company=user.company,equipment=machine,date=row.date).first() or EquipmentDayDetails(company=user.company,equipment=machine,camp=camp,date=row.date,recorded_by=user)
+    if waybill and details.pk:
+        if not details.recorded_by_id:
+            details.recorded_by = user
+        # Keep driver assignments and the provenance used by the next UAT sync.
+        values['source_details'] = {**details.source_details, **values['source_details']}
+        for slot in ('shift_one', 'shift_two'):
+            if getattr(details, slot + '_employee_id') or details.source_details.get('uat_' + slot):
+                values.pop(slot + '_employee')
     details.camp=camp
     for field,value in values.items():setattr(details,field,value)
     details.full_clean();details.save()
@@ -303,7 +319,12 @@ def retry_pending(user,*,existing_only=False):
         successful=list(batch.rows.filter(status='APPLIED').order_by('pk'))
         for row in batch.rows.select_for_update().filter(status='PENDING').order_by('pk'):
             data=_queued_values(row)
-            repeated=next((previous for previous in successful if any(usable(data.get(field)) and not (field=='inventory' and key(data[field])=='сск') and normalized(data[field])==normalized(previous.data.get(field,'')) for field in ['vin','plate','inventory'])),None)
+            repeated = next((previous for previous in successful if any(
+                reliable_number(field, data.get(field))
+                and reliable_number(field, previous.data.get(field))
+                and normalized(data[field]) == normalized(previous.data[field])
+                for field in ('vin', 'plate', 'inventory')
+            )), None)
             if repeated:
                 row.data=data;row.error='; '.join(['Эта машина уже загружена из другой строки этого импорта. Закройте повтор либо исправьте номера.',*validate(data)]);row.duplicate_of_id=repeated.equipment_id;row.save();continue
             check=collisions(user.company,[{'data':data,'source_file':row.source_file,'source_row':row.source_row,'error':''}])[0]

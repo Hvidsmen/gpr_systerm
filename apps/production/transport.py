@@ -126,6 +126,10 @@ def _lock(user, ids):
 def _check(user, machine, control, versions, session):
     if versions.get(str(machine.pk)) != control.revision:
         raise ValidationError(f'{machine}: данные уже изменил другой диспетчер. Обновите страницу.')
+    _check_lease(user, machine, control, session)
+
+
+def _check_lease(user, machine, control, session):
     if control.expires_at and control.expires_at > timezone.now() and (control.locked_by_id != user.pk or control.session_key != session):
         owner = control.locked_by.get_full_name() or control.locked_by.username if control.locked_by else 'другой диспетчер'
         raise ValidationError(f'{machine}: сейчас редактирует {owner}.')
@@ -230,6 +234,38 @@ def set_condition(user, camp, day, ids, condition, *, comment='', signed, sessio
         _bump(controls[machine.pk]); audit(user, event, 'CREATE', {'condition': condition, 'date': str(day)})
     require_fact_day(user,day)
     return len(machines)
+
+
+def reserve_waybill_day(user, machine, camp, day, *, worked):
+    """Inside the summary transaction, reuse only a fully linked UAT day."""
+    from .models import EquipmentActivity
+    record = EquipmentDayRecord.objects.select_for_update().filter(
+        company=user.company, equipment=machine, date=day).first()
+    if not record:
+        return False
+    allocations = list(record.allocations.select_for_update().filter(company=user.company)
+                       .values_list('source_kind', 'activity_id', 'project_id'))
+    if not any(kind == 'UAT' for kind, _, _ in allocations):
+        return False
+    if record.camp_id != camp.pk:
+        raise ValidationError('Местонахождение в сводке отличается от путевого листа УАТ. Сверьте участок и привязку подразделения УАТ.')
+    if not worked or record.status != 'WORKED':
+        raise ValidationError('По путевому листу УАТ машина работала. Сверьте состояние в сводке с путевым листом за эту дату.')
+    projects = {project for _, _, project in allocations}
+    allowed = scope_queryset(Project.objects.filter(company=user.company, pk__in=projects), user)
+    if projects != set(allowed.values_list('pk', flat=True)):
+        raise PermissionDenied('Проект путевого листа УАТ недоступен этому диспетчеру.')
+    linked = {activity for kind, activity, _ in allocations if kind == 'UAT' and activity}
+    activities = EquipmentActivity.objects.select_for_update().filter(
+        company=user.company, equipment=machine, date=day).values_list('pk', 'source_kind', 'state')
+    expected = {(pk, 'UAT', 'WORKING') for pk in linked}
+    if record.activity_id or len(linked) != len(allocations) or set(activities) != expected:
+        raise ValidationError('За день есть несогласованные записи техники. Сверьте ручной факт и путевые листы УАТ.')
+    _, controls = _lock(user, [machine.pk])
+    control = controls[machine.pk]
+    _check_lease(user, machine, control, None)
+    _bump(control)
+    return True
 
 
 def _project(user, record, previous_activity):

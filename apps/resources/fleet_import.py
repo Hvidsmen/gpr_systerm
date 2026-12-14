@@ -23,6 +23,12 @@ MODELS=[EquipmentCategory,EquipmentType,Equipment,Brigade,Position,PositionPlann
 
 def text(value):return re.sub(r'\s+',' ',str(value or '')).strip()
 def key(value):return text(value).rstrip('.').casefold()
+
+def identifying_inventory(value):
+    """Shared fleet labels are retained on cards but cannot identify a machine."""
+    return key(value) not in {'', '-', 'сск', 'сти'}
+
+
 def digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True,default=str,ensure_ascii=False).encode()).hexdigest()
 
 class UploadForm(forms.Form):
@@ -61,7 +67,7 @@ def read_rows(upload):
             for field,limit in [('model',150),('inventory',50),('plate',50),('vin',100),('site',150),('category',100),('position',150)]:
                 if len(row[field])>limit:raise ValidationError(f'Строка {number}: слишком длинное значение «{field}».')
             if len(category+' / '+model)>150:raise ValidationError(f'Строка {number}: название категории и модели длиннее 150 символов.')
-            usable_inventory=key(inventory) not in {'','-','сск'}
+            usable_inventory=identifying_inventory(inventory)
             identity=('inventory',key(inventory)) if usable_inventory else ('plate',key(plate)) if plate else None
             if identity is None:raise ValidationError(f'Строка {number}: нет надёжного инвентарного или государственного номера.')
             row['identity']=digest(identity)
@@ -99,7 +105,7 @@ def inspect(company,rows):
         if unit.plate_number:by_plate[key(unit.plate_number)].append(unit)
     by_inventory=defaultdict(list)
     for unit in units:
-        if key(unit.inventory_number) not in {'','-','сск'}:by_inventory[key(unit.inventory_number)].append(unit)
+        if identifying_inventory(unit.inventory_number):by_inventory[key(unit.inventory_number)].append(unit)
     warnings=[];new_units=0;new_roles=set();new_types=set();new_categories=set();result=[];positions=defaultdict(set)
     vins=Counter(key(row['vin']) for row in rows if row['vin'])
     for vin,count in vins.items():

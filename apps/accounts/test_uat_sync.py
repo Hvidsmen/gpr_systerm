@@ -353,3 +353,59 @@ class UatSynchronizationTests(TestCase):
         now = datetime(2026, 11, 20, 0, 30, tzinfo=dt_timezone.utc)
         self.assertEqual(scheduled_slot(self.connection, now).isoformat(), '2026-11-20T01:00:00+03:00')
         self.assertEqual(next_scheduled_slot(self.connection, now).isoformat(), '2026-11-21T01:00:00+03:00')
+
+    def _import_summary_after_waybill(self, *, queued=False, **overrides):
+        from apps.resources.test_transport_import import TransportImportTests, upload
+        from apps.resources import transport_import
+        apply_uat_report(self.run, self.report())
+        department = UatDepartment.objects.get(source_id='D1')
+        department.construction_object = self.obj
+        department.camp = self.camp
+        department.save()
+        rebuild_facts(self.company)
+        day = self.machine.transport_days.get().date
+        data = dict(vin=self.machine.vin, plate=self.machine.plate_number,
+                    inventory=self.machine.inventory_number, shift_one='', shift_two='')
+        data.update(overrides)
+        batch = transport_import.preview(self.admin, [upload([TransportImportTests.row(self, **data)])], day)
+        if queued:
+            batch.rows.update(status='PENDING', error='За этот день техника уже внесена в прежней форме факта.')
+        transport_import.apply(self.admin, batch)
+        return batch.rows.get()
+
+    def test_summary_after_waybill_preserves_hours_and_driver(self):
+        from apps.production.models import EquipmentActivity
+        row = self._import_summary_after_waybill()
+        self.assertEqual(row.status, 'APPLIED', row.error)
+        record = self.machine.transport_days.get()
+        self.assertEqual(record.allocations.get().source_kind, 'UAT')
+        self.assertEqual(EquipmentActivity.objects.get(equipment=self.machine).machine_hours, Decimal('7.125'))
+        self.assertEqual(EquipmentFact.objects.filter(equipment=self.machine).count(), 1)
+        details = self.machine.daily_details.get()
+        self.assertEqual(details.shift_one_employee, self.driver)
+        self.assertEqual(details.source_details['uat_shift_one'], self.driver.display_name)
+        self.assertEqual(details.defects, 'Неисправность')
+
+    def test_summary_conflicting_with_waybill_is_not_applied(self):
+        row = self._import_summary_after_waybill(repair_status='В простое')
+        self.assertEqual(row.status, 'PENDING')
+        self.assertIn('УАТ', row.error)
+        self.assertEqual(self.machine.transport_days.get().status, 'WORKED')
+        self.assertFalse(self.machine.daily_details.get().defects)
+
+    def test_summary_retry_after_waybill_does_not_duplicate_work(self):
+        from apps.resources.transport_import import retry_pending
+        row = self._import_summary_after_waybill(queued=True)
+        self.assertEqual(row.status, 'PENDING')
+        self.assertEqual(retry_pending(self.admin), 1)
+        self.assertEqual(retry_pending(self.admin), 0)
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'APPLIED')
+        self.assertEqual(self.machine.transport_days.get().allocations.count(), 1)
+
+    def test_summary_different_waybill_camp_requires_review(self):
+        row = self._import_summary_after_waybill(site='Другой участок')
+        self.assertEqual(row.status, 'PENDING')
+        self.assertIn('Местонахождение', row.error)
+        self.assertEqual(self.machine.transport_days.get().camp, self.camp)
+        self.assertFalse(self.machine.daily_details.get().defects)
