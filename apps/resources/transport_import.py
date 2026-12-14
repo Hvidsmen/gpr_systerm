@@ -211,6 +211,8 @@ def _apply_row(user,row,lookups=None):
             inventory_number=data['inventory'],plate_number=data['plate'] if usable(data['plate']) else '',vin=data['vin'] if usable(data['vin']) else '',site_name=camp.name)
         machine.full_clean();machine.save()
     condition='READY' if key(data['condition']) in {'испр','исправна'} else 'SCRAP' if key(data['condition']) in SCRAP_LABELS else 'REPAIR'
+    worked = condition == 'READY' and key(data['repair_status']) == 'в работе'
+    waybill = transport.reserve_waybill_day(user, machine, camp, row.date, worked=worked)
     stay=transport.present(user.company,row.date).filter(equipment=machine).select_related('camp').first()
     if stay and stay.camp_id!=camp.pk:
         transport.move(user,stay.camp,row.date,[machine.pk],'TRANSFER',target=camp,signed=transport.snapshot(user,stay.camp,row.date),comment=f'Импорт: {row.source_file}, строка {row.source_row}')
@@ -219,14 +221,22 @@ def _apply_row(user,row,lookups=None):
     if transport.condition_on(machine,row.date)!=condition:
         if condition!='READY' and machine.transport_days.filter(company=user.company,date=row.date).exists():transport.save_day(user,camp,row.date,[machine.pk],'CLEAR',signed=transport.snapshot(user,camp,row.date))
         transport.set_condition(user,camp,row.date,[machine.pk],condition,signed=transport.snapshot(user,camp,row.date))
-    if condition=='READY':
+    if condition=='READY' and not waybill:
         previous=machine.transport_days.filter(company=user.company,date=row.date,camp=camp).first()
-        status='WORKED' if key(data['repair_status'])=='в работе' else 'IDLE'
+        status='WORKED' if worked else 'IDLE'
         target={'construction_object':previous.construction_object,'work':previous.work,'work_item':previous.work_item} if previous and status=='WORKED' else {}
         transport.save_day(user,camp,row.date,[machine.pk],status,signed=transport.snapshot(user,camp,row.date),comment=data.get('comment',''),**target)
     values=from_source(user.company,data,lookups)
     values.update({name:data.get(name,'') for name in ['shift_one','shift_two','repair_date','expected_parts_date','repair_status','request_status','parts_status','maintenance']})
     details=EquipmentDayDetails.objects.filter(company=user.company,equipment=machine,date=row.date).first() or EquipmentDayDetails(company=user.company,equipment=machine,camp=camp,date=row.date,recorded_by=user)
+    if waybill and details.pk:
+        if not details.recorded_by_id:
+            details.recorded_by = user
+        # Keep driver assignments and the provenance used by the next UAT sync.
+        values['source_details'] = {**details.source_details, **values['source_details']}
+        for slot in ('shift_one', 'shift_two'):
+            if getattr(details, slot + '_employee_id') or details.source_details.get('uat_' + slot):
+                values.pop(slot + '_employee')
     details.camp=camp
     for field,value in values.items():setattr(details,field,value)
     details.full_clean();details.save()
