@@ -9,6 +9,7 @@
 {% for job in import_jobs %}<div class="col-12 col-xl-6"><section class="card p-3 h-100" data-import-job="{{ job.kind }}">
 <div class="d-flex justify-content-between flex-wrap gap-2"><h2 class="h5">{{ job.title }}</h2><form method="post">{% csrf_token %}<button class="btn btn-primary" name="action" value="{{ job.kind }}_run" {% if not job.ready or busy %}disabled{% endif %}>Запустить сейчас</button></form></div>
 <p class="mt-2">Источник: {{ connection.server }} / {{ connection.database }} · {{ job.source }}.</p><p class="text-muted">{{ job.description }}</p>
+{% if job.kind == "timesheets" %}<p><a href="{% url 'personnel:timesheets' %}">Открыть табели в разделе «Персонал»</a></p>{% endif %}
 {% if not job.ready %}<p class="alert alert-warning">Источник {{ job.label }} для текущего подключения пока не подтверждён. <a href="{% url 'accounts:one_c' %}">Выполните диагностику подключения</a>.</p>{% elif busy %}<p role="status">Уже выполняется или ожидает задание 1С. После его окончания ручной запуск станет доступен.</p>{% endif %}
 <form method="post" class="border-top pt-3" data-schedule-form>{% csrf_token %}<input type="hidden" name="action" value="{{ job.kind }}_schedule">
 {{ job.form.non_field_errors }}
