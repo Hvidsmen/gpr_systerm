@@ -403,7 +403,27 @@ ORDER BY p.[_Date_Time] DESC,x.[_LineNo1277]
                 $hoursExpression+' AS hours,'+$daysExpression+' AS days,'+$directionExpression+' AS direction '+
                 'FROM '+$table+' t'+$join+' WHERE '+$where+' ORDER BY t.'+$dateColumn
             $rows=@(Query $connection $sql $parameters 180)
-            Write-Json $reportPath @{timesheets_import=$true;timesheets_version=1;from_date=$TimesheetsFromDate;to_date=$today.ToString('yyyy-MM-dd');source_table=[string]$mapping.table;source_name=[string]$mapping.source_name;limited=($rows.Count -ge 500001);timesheets=@($rows)}
+            $report=@{
+                timesheets_import=$true;timesheets_version=1;from_date=$TimesheetsFromDate;to_date=$today.ToString('yyyy-MM-dd')
+                source_table=$mapping.table;source_name=$mapping.source_name;date_column=$mapping.date_column
+                date_offset=$dateOffset;limited=($rows.Count -ge 500001);timesheets=@($rows)
+            }
+            if($rows.Count -eq 0){
+                $activeWhere=''
+                if($mapping.active_column){
+                    $activeWhere=' WHERE t.'+(Timesheet-Identifier ([string]$mapping.active_column))+'=0x01'
+                    $probe='SELECT TOP (1) 1 AS found FROM '+$table+' t WHERE t.'+$dateColumn+'>=@storedFrom AND t.'+$dateColumn+'<@storedUntil'
+                    $report.inactive_only=(@(Query $connection $probe $parameters 30).Count -gt 0)
+                }
+                $latestSql='SELECT MAX(t.'+$dateColumn+') AS last_date FROM '+$table+' t'+$activeWhere
+                $latest=@(Query $connection $latestSql @{} 60)
+                $report.last_date=''
+                if($latest.Count -and $latest[0].last_date){
+                    $stamp=[DateTime]$latest[0].last_date
+                    if($stamp.Year -gt ($dateOffset+1)){$report.last_date=$stamp.AddYears(-$dateOffset).ToString('dd.MM.yyyy')}
+                }
+            }
+            Write-Json $reportPath $report
             Write-Json $statusPath @{ok=$true;report=$reportPath}
             return
         }
