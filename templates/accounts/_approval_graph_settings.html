@@ -40,7 +40,7 @@
               <text x="-96" y="-20" font-size="10" fill="#54677e">{{ node.get_node_type_display }}{% if node.stage_id %} · {% if not node.settings.stage.is_active %}Отключён{% elif node.stage.decision_rule == 'LEAD_ONE' %}Обяз. + 1{% elif node.stage.decision_rule == 'ALL' %}Все{% else %}Один{% endif %}{% endif %}</text>
               <text x="-96" y="1" font-size="12" font-weight="bold" fill="#122d4e">{{ node.caption|truncatechars:27 }}</text>
               {% if node.stage_id %}
-              <text x="-96" y="23" font-size="11" fill="{% if node.people %}#1558ac{% else %}#ae402b{% endif %}">{% if node.people %}{{ node.people.0|truncatechars:24 }}{% if node.people|length > 1 %} +{{ node.people|length|add:"-1" }}{% endif %}{% else %}Нет согласующих{% endif %}</text>
+              <text x="-96" y="23" font-size="11" fill="{% if node.people %}#1558ac{% else %}#ae402b{% endif %}">{% if node.people %}{{ node.people.0|truncatechars:24 }}{% if node.people|length > 1 %} +{{ node.people|length|add:"-1" }}{% endif %}{% elif node.stage.code == 'MECHANIZATION' %}Ждёт назначения{% else %}Нет согласующих{% endif %}</text>
               {% else %}
               <text x="-96" y="23" font-size="11" fill="#475e77">Входов {{ node.incoming|length }} · Выходов {{ node.outgoing|length }}</text>
               {% endif %}

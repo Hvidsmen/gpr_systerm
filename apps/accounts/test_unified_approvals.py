@@ -148,7 +148,7 @@ class UnifiedApprovalTests(TestCase):
         template = ensure_template(self.company, 'MOVEMENT', self.admin)
         self.assertFalse(template.stages.filter(code='SBO_RMM').exists())
         sbo_stage = template.stages.get(code='SBO')
-        rmm_stage = template.stages.get(code='RMM_MECHANIZATION')
+        rmm_stage = template.stages.get(code='RMM')
         self.assertEqual(set(sbo_stage.position_groups.values_list('name',flat=True)),{'СБО'})
         self.assertEqual(set(rmm_stage.position_groups.values_list('name',flat=True)),{'Водительский состав'})
         self.assertTrue(sbo_stage.include_ungrouped)
@@ -177,7 +177,9 @@ class UnifiedApprovalTests(TestCase):
         old_stage = template.stages.get(code='SBO')
         old_stage.code='SBO_RMM';old_stage.name='СБО и РММ';old_stage.is_required=False
         old_stage.save(update_fields=['code','name','is_required','updated_at'])
-        rmm_stage = template.stages.get(code='RMM_MECHANIZATION')
+        rmm_stage = template.stages.get(code='RMM')
+        rmm_stage.code = 'RMM_MECHANIZATION'
+        rmm_stage.save()
         rmm_stage.position_groups.set([sbo])
         assignment = ApprovalAssignment.objects.create(company=self.company, process='MOVEMENT',
             stage_code='SBO_RMM', user=self.manager, changed_by=self.admin)
@@ -355,7 +357,7 @@ class UnifiedApprovalTests(TestCase):
         BrigadeGroup.objects.create(company=self.company, name='СБО')
         template = ensure_template(self.company, 'MOVEMENT', self.admin)
         graph = published_revision(template, self.admin)
-        rmm = graph.nodes.get(stage__code='RMM_MECHANIZATION')
+        rmm = graph.nodes.get(stage__code='RMM')
         sbo = graph.nodes.get(stage__code='SBO')
         url = reverse('accounts:approval_center') + '?tab=settings&view=graph&process=MOVEMENT'
 
@@ -363,7 +365,7 @@ class UnifiedApprovalTests(TestCase):
             return page.content.decode().split(f'data-target="{node.pk}">')[1].split('</g>')[0]
 
         page = self.client.get(url)
-        self.assertIn('Параллельный запуск → РММ и механизация · Водительский состав или без группы',
+        self.assertIn('Параллельный запуск → РММ · Водительский состав или без группы',
                       line_to(page, rmm))
         self.assertNotIn('Водительский состав', line_to(page, sbo))
         self.assertIn('СБО или без группы', line_to(page, sbo))
@@ -468,3 +470,73 @@ class UnifiedApprovalTests(TestCase):
         row.refresh_from_db()
         self.assertEqual(departure_workflow.active_route_roles(row), {'MANAGER'})
         self.assertEqual(row.approval_route['MANAGER']['assignees'], [self.manager.pk])
+
+    def test_mechanization_waits_for_assignment_then_requires_its_own_vote(self):
+        from apps.accounts.approval_routes import start
+        from apps.personnel.models import Person, MovementReviewRequest
+        person = Person.objects.create(company=self.company, full_name='Водитель')
+        row = MovementReviewRequest.objects.create(company=self.company, person=person, kind='ARRIVAL',
+            to_camp=self.camp, requested_by=self.admin, movement_date=timezone.localdate(), status='PENDING_APPROVAL')
+        add(company=self.company, process='MOVEMENT', stage_code='RMM', user=self.manager, actor=self.admin)
+        template = ensure_template(self.company, 'MOVEMENT', self.admin)
+        graph = published_revision(template, self.admin)
+        graph.number = 2
+        graph.save()
+        template.stages.exclude(code__in=['RMM', 'MECHANIZATION']).update(is_required=False)
+        self.assertFalse(validate_revision(graph))
+        first = start(row, 'MOVEMENT', self.admin)
+        self.assertEqual(first.stages.get(code='MECHANIZATION').status, 'SKIPPED')
+        self.assertEqual(first.stages.get(code='RMM').status, 'PENDING')
+        add(company=self.company, process='MOVEMENT', stage_code='MECHANIZATION', user=self.manager_alt,
+            actor=self.admin, camp=self.camp)
+        decision(first, 'RMM', self.manager, True)
+        first.refresh_from_db()
+        self.assertEqual(first.status, 'APPROVED')
+        second = start(row, 'MOVEMENT', self.admin, round_number=2)
+        self.assertEqual(second.stages.get(code='MECHANIZATION').status, 'PENDING')
+        decision(second, 'RMM', self.manager, True)
+        second.refresh_from_db()
+        self.assertEqual(second.status, 'ACTIVE')
+        decision(second, 'MECHANIZATION', self.manager_alt, True)
+        second.refresh_from_db()
+        self.assertEqual(second.status, 'APPROVED')
+
+    def test_split_keeps_pool_in_rmm_and_copies_branches_and_conditions(self):
+        from django.apps import apps
+        from django.db import connection
+        from importlib import import_module
+        from types import SimpleNamespace
+        from apps.personnel.departure_workflow import COMBINED_ROUTE, initial_route, route_summary
+        drivers = BrigadeGroup.objects.create(company=self.company, name='Водительский состав')
+        template = ensure_template(self.company, 'MOVEMENT', self.admin)
+        template.stages.get(code='MECHANIZATION').delete()
+        old = template.stages.get(code='RMM')
+        old.code = 'RMM_MECHANIZATION'
+        old.name = 'РММ и механизация'
+        old.save()
+        member = ApprovalAssignment.objects.create(company=self.company, process='MOVEMENT', stage_code=old.code,
+            user=self.manager, camp=self.camp, is_default=True)
+        graph = published_revision(template, self.admin)
+        edge = graph.edges.get(target__stage=old)
+        edge.condition = {'field': 'MOVEMENT_KIND', 'value': 'ARRIVAL'}
+        edge.save()
+        draft = draft_revision(template, self.admin)
+        migration = import_module('apps.accounts.migrations.0075_split_movement_mechanization')
+        migration.split_mechanization(apps, SimpleNamespace(connection=connection))
+        member.refresh_from_db()
+        self.assertEqual((member.stage_code, member.camp, member.is_default), ('RMM', self.camp, True))
+        self.assertFalse(self.company.approval_assignments.filter(stage_code='MECHANIZATION').exists())
+        mech = template.stages.get(code='MECHANIZATION')
+        self.assertEqual(list(mech.position_groups.all()), [drivers])
+        for revision in (graph, draft):
+            rmm = revision.nodes.get(stage__code='RMM')
+            branch = revision.nodes.get(stage=mech)
+            self.assertEqual((rmm.name, branch.name), ('РММ', 'Механизация'))
+            self.assertEqual(branch.y, rmm.y + 105)
+            self.assertEqual(branch.incoming_edges.get().source_id, rmm.incoming_edges.get().source_id)
+            self.assertEqual(branch.incoming_edges.get().condition, edge.condition)
+            self.assertEqual(branch.outgoing_edges.get().target_id, rmm.outgoing_edges.get().target_id)
+        legacy = SimpleNamespace(approval_route=initial_route(COMBINED_ROUTE), status='PENDING_APPROVAL')
+        codes = [item['code'] for item in route_summary(legacy)]
+        self.assertIn('RMM_MECHANIZATION', codes)
+        self.assertNotIn('MECHANIZATION', codes)

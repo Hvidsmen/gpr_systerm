@@ -25,7 +25,7 @@ LEGACY_ROUTE=[
 ROUTE=[
     ('MANAGER','Руководитель подразделения / проекта'),('SITE_CHIEF','Начальник участка'),
     ('PEREVAKHTA_SPECIALIST','Специалист перевахты'),
-    ('SBO','СБО'),('RMM_MECHANIZATION','РММ и механизация'),
+    ('SBO','СБО'),('RMM','РММ'),('MECHANIZATION','Механизация'),
     ('DINING','Столовая'),('AHO','АХО'),
     ('DUDINKA_HEAD','Руководитель ОП Дудинка'),
     ('DUDINKA_SECURITY_DEPUTY','Заместитель руководителя ОП по безопасности'),
@@ -33,13 +33,18 @@ ROUTE=[
     ('PERSONNEL_SPECIALIST','Специалист по персоналу'),
     ('LABOR_ECONOMIST','Эксперт по экономике труда и заработной плате'),
 ]
+COMBINED_ROUTE = [*LEGACY_ROUTE[:3], ('SBO', 'СБО'), *LEGACY_ROUTE[4:]]
 FIRST_GATE=('MANAGER','SITE_CHIEF')
 ROLE_LABELS=dict([*LEGACY_ROUTE,*ROUTE])
 
 
 def route_definition(row=None):
     stored=getattr(row,'approval_route',None) or {}
-    return LEGACY_ROUTE if 'SBO_RMM' in stored and 'SBO' not in stored else ROUTE
+    if 'SBO_RMM' in stored and 'SBO' not in stored:
+        return LEGACY_ROUTE
+    if 'RMM_MECHANIZATION' in stored:
+        return COMBINED_ROUTE
+    return ROUTE
 
 
 def parallel_codes(row=None):
@@ -327,7 +332,9 @@ def create_approval(row,selections=None):
         snap_rows={stage['code']:stage for stage in instance.snapshot.get('stages',[])}
         for code,data in route.items():
             source=snapshot.get(code)
-            if not source:continue
+            if not source:
+                data['status']='SKIPPED'
+                continue
             data.update(status=source.status,assignees=[a.user_id for a in source.assignees.all() if a.is_active],
                 pool=snap_rows.get(code,{}).get('pool',[]),label=source.name,
                 decision_rule=source.decision_rule,position=source.position)
