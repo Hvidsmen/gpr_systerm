@@ -58,7 +58,7 @@ def resend(user, task):
         if notice is None:
             raise ValidationError('Для текущего согласующего письмо не найдено.')
         notice.intended_email = notice.intended_user.email if notice.intended_user_id else ''
-        from apps.accounts.approval_mail import send_notice as sender
+        from apps.accounts.approval_mail import dispatch_notice as sender
     else:
         if notice is None:
             notice = TaskEmailNotice(company=task.company, task=task)

@@ -56,9 +56,8 @@ def matrix(user,version):
     works,resources=allocations(version);buckets={};sections=[]
     from .resource_catalogue_links import catalogue_links
     catalogue=catalogue_links(version.company,resources)
-    from .table_resource_crew import recipe
-    crew_brigades={member['brigade_id'] for row in resources if row.kind=='equipment'
-        for member in recipe(version.company,row.equipment_type,row.crew_data)}
+    from .table_resource_crew import monthly_crew_brigades
+    crew_brigades = monthly_crew_brigades(version.company, resources)
     from .plan_finance import gpr_finances,total
     finance=gpr_finances(version,works)
     for row in works+resources:
@@ -248,7 +247,8 @@ def remove_resource(user,version,source_id,key,crew_mode=None):
     )}
     targets=list(version.resource_allocations.select_for_update().select_related('brigade','equipment_type').filter(**fields).order_by('month','pk'))
     if not targets:raise ValidationError('Строка ресурса уже удалена. Обновите таблицу.')
-    from .table_resource_crew import sync_monthly,recipe
+    from .table_resource_crew import sync_monthly,MonthlyCrews
+    crews = MonthlyCrews(user.company)
     from .crew_removal import monthly as remove_crew
     affected=[]
     for target in targets:
@@ -256,15 +256,15 @@ def remove_resource(user,version,source_id,key,crew_mode=None):
         if target.kind=='labor':
             rows=list(version.resource_allocations.select_for_update().filter(month=month).select_related('brigade','equipment_type'))
             machines=[row for row in rows if row.kind=='equipment' and any(
-                member['brigade_id']==target.brigade_id for member in recipe(user.company,row.equipment_type,row.crew_data)
+                member['brigade_id']==target.brigade_id for member in crews.members(row.equipment_type,row.crew_data)
             )]
             if machines:
                 if crew_mode not in {'detach','remove_equipment'}:
                     raise ValidationError('Должность входит в экипаж техники. Выберите, оставить технику или удалить её вместе с должностью.')
                 actions={str(target.brigade_id):{'mode':crew_mode,'equipment':{str(machine.pk):'' for machine in machines}}}
-                remove_crew(user,rows,{target.brigade_id},actions)
+                remove_crew(user,rows,{target.brigade_id},actions,crews=crews)
         target.delete();affected.append(month)
-        if target.kind in {'labor','equipment'}:sync_monthly(user,version,month)
+        if target.kind in {'labor','equipment'}:sync_monthly(user,version,month,crews=crews)
     version.snapshot={};version.save(update_fields=['snapshot'])
     from apps.audit.models import AuditLog
     AuditLog.objects.create(user=user,action='DELETE',entity_type='planning.gprresource',entity_id=f'{version.pk}:{key}',
@@ -328,9 +328,10 @@ def save(user,version,changes):
     for form in forms:
         row=form.save()
         if isinstance(row,ResourceMonthAllocation) and row.kind=='labor' and 'count' in form.changed_data:crew_edits[row.month][row.pk]=form.cleaned_data['count']
-    from .table_resource_crew import sync_monthly
+    from .table_resource_crew import sync_monthly,MonthlyCrews
+    crews = MonthlyCrews(user.company)
     warnings=[]
-    for month in {form.instance.month for form in forms if isinstance(form.instance,ResourceMonthAllocation)}:sync_monthly(user,version,month,edited_counts=crew_edits[month],warnings=warnings)
+    for month in {form.instance.month for form in forms if isinstance(form.instance,ResourceMonthAllocation)}:sync_monthly(user,version,month,crews=crews,edited_counts=crew_edits[month],warnings=warnings)
     if forms:version.snapshot={};version.save(update_fields=['snapshot'])
     if any(isinstance(form.instance,ResourceMonthAllocation) for form in forms):
         from .preparation import service_changed

@@ -97,7 +97,10 @@ class WorkspaceMonths(View):
             selected=request.POST.getlist('months')
             if not selected or any(m not in months for m in selected):raise ValidationError('Выберите доступные месяцы.')
             if form.cleaned_data['kind']=='work':raise ValidationError('Для работы используйте кнопку «Добавить работы».')
-            for month in sorted(set(selected)):add_month_resource(request.user,locked,months[month],form.cleaned_data)
+            from .table_resource_crew import MonthlyCrews
+            crews = MonthlyCrews(locked.company)
+            for month in sorted(set(selected)):
+                add_month_resource(request.user,locked,months[month],form.cleaned_data,crews=crews)
             kind,fields=month_resource_fields(form.cleaned_data)
             row=locked.resource_allocations.filter(month=months[sorted(set(selected))[0]],kind=kind,**fields).first()
             focus={'focus_key':monthly_grid.identity(row)} if row else {}
