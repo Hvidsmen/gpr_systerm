@@ -191,10 +191,15 @@ def process_queue(*,uat_only=False):
             run.status='DONE'
         except Exception as exc:
             if employees_import:run.report={'employees_import':True}
-            elif timesheets_import:run.report={'timesheets_import':True,'from_date':run.report.get('from_date','')}
+            elif timesheets_import:
+                run.report = {key: run.report[key] for key in (
+                    'from_date', 'to_date', 'source_table', 'source_name', 'last_date',
+                    'date_column', 'date_offset', 'inactive_only') if key in run.report}
+                run.report['timesheets_import'] = True
             elif uat_discovery:run.report={'uat_discovery':True}
             elif uat_import:run.report={'uat_import':True,'from_date':run.report.get('from_date','')}
-            run.status='ERROR';run.error=str(exc)[:4000]
+            run.status='ERROR'
+            run.error=(' '.join(exc.messages) if timesheets_import and isinstance(exc, ValidationError) else str(exc))[:4000]
         finally:
             run.finished_at=timezone.now();run.save(update_fields=['status','error','report','finished_at'])
             OneCConnection.objects.filter(pk=run.connection_id).update(active_until=None)

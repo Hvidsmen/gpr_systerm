@@ -53,15 +53,20 @@ def _report(connection, run=None):
 def source_mapping(connection, run=None):
     """Resolve one unambiguous timesheet register from decoded 1C metadata."""
     report, labels = _report(connection, run)
-    schema = defaultdict(set)
+    schema = defaultdict(dict)
     for field in report.get('schema') or []:
-        schema[f"{field.get('schema', 'dbo')}.{field.get('table', '')}"].add(field.get('column'))
+        table = f"{field.get('schema', 'dbo')}.{field.get('table', '')}"
+        schema[table][field.get('column')] = str(field.get('type') or '').lower()
     candidates = []
     for table, label in labels.items():
+        # 1C also labels service tables (DlK, BfK, totals and change logs)
+        # with the parent register's name and a subset of its columns.
+        if not re.fullmatch(r'_(?:AccumRg|InfoRg)[0-9]+', table.rsplit('.', 1)[-1], re.I):
+            continue
         logical = _normalized(label.get('name'))
         if 'табел' not in logical or not any(word in logical for word in ('времен', 'учет', 'учетн')):
             continue
-        physical = schema.get(table, set())
+        physical = schema.get(table, {})
         if not physical:
             continue
         columns = label.get('columns') or {}
@@ -70,7 +75,8 @@ def source_mapping(connection, run=None):
         def find(predicate, *, refs=False):
             result = []
             for column, title in columns.items():
-                if column not in physical or not predicate(_normalized(title)):
+                name = _normalized(title)
+                if column not in physical or name.startswith('удалить') or not predicate(name):
                     continue
                 if refs and not column.endswith(('RRef', 'RRRef', '_RRRef')):
                     continue
@@ -83,11 +89,18 @@ def source_mapping(connection, run=None):
             employees = linked_employees
         dates = find(lambda name: name in {'дата', 'день', 'дататабеля', 'датаучета', 'датапериода'} or
                      ('дата' in name and not any(word in name for word in ('начала', 'окончания', 'документа'))))
+        dates = [col for col in dates if physical[col] in ('', 'date', 'datetime', 'datetime2', 'smalldatetime')]
+        if len(dates) > 1 and '_Period' in dates:
+            dates.remove('_Period')
         if not dates and '_Period' in physical:
             dates = ['_Period']
         kinds = find(lambda name: ('вид' in name and 'врем' in name) or 'видиспользования' in name, refs=True)
         hours = find(lambda name: 'час' in name and not any(word in name for word in ('норм', 'ставк', 'тариф')))
         days = find(lambda name: name in {'дни', 'дней', 'количестводней'})
+        # Binary flags like ПереходящаяЧастьСмены also contain «час».
+        numeric = {'', 'numeric', 'decimal', 'float', 'real', 'int', 'smallint', 'tinyint', 'bigint'}
+        hours = [col for col in hours if physical[col] in numeric]
+        days = [col for col in days if physical[col] in numeric]
         if len(employees) != 1 or len(dates) != 1 or not (kinds or hours or days):
             continue
         if len(kinds) > 1 or len(hours) > 1 or len(days) > 1:
@@ -95,6 +108,11 @@ def source_mapping(connection, run=None):
         kind = kinds[0] if kinds else ''
         targets = references.get(kind, []) if kind else []
         kind_target = targets[0] if len(targets) == 1 and targets[0] in schema else ''
+        kind_fields = labels.get(kind_target, {}).get('columns') or {}
+        letters = [col for col, title in kind_fields.items()
+                   if _normalized(title) == 'буквенныйкод' and col in schema.get(kind_target, {})]
+        kind_code = letters[0] if len(letters) == 1 else (
+            '_Code' if kind_target and '_Code' in schema[kind_target] else '')
         score = 0
         if logical.startswith('регистрсведений'): score += 30
         if logical.startswith('регистрнакопления'): score += 25
@@ -110,7 +128,7 @@ def source_mapping(connection, run=None):
             'days_column': days[0] if days else '', 'kind_table': kind_target,
             'active_column': '_Active' if '_Active' in physical else '',
             'record_kind_column': '_RecordKind' if '_RecordKind' in physical else '',
-            'kind_code_column': '_Code' if kind_target and '_Code' in schema[kind_target] else '',
+            'kind_code_column': kind_code,
             'kind_name_column': '_Description' if kind_target and '_Description' in schema[kind_target] else '',
         }))
     if not candidates:
@@ -172,7 +190,19 @@ def apply_timesheets(run, report):
         raise ValidationError('Некорректный или слишком большой период табеля.')
     rows = report.get('timesheets')
     if not isinstance(rows, list) or not rows:
-        raise ValidationError('ЗУП не вернула строк табеля за выбранный период. Старые данные сохранены.')
+        source = str(report.get('source_table') or '')[:180]
+        column = str(report.get('date_column') or '')[:100]
+        details = [f'ЗУП не вернула строк табеля с {start:%d.%m.%Y} по {end:%d.%m.%Y}.']
+        if source:
+            details.append(f'Источник — {source}' + (f' ({column}).' if column else '.'))
+        if report.get('inactive_only'):
+            details.append('За период есть только неактивные записи.')
+        elif report.get('last_date'):
+            details.append(f"Последняя активная запись — {report['last_date']}.")
+        elif 'last_date' in report:
+            details.append('В регистре нет активных записей с датой.')
+        details.append('Старые данные сохранены.')
+        raise ValidationError(' '.join(details))
     if len(rows) > 500000:
         raise ValidationError('Табель превысил лимит 500 000 строк. Изменения не внесены.')
     source = str(report.get('source_table') or '')[:180]
@@ -237,6 +267,7 @@ def apply_timesheets(run, report):
         'employees': len({row.employee_id for row in entries}),
         'present_entries': sum(row.is_present for row in entries),
         'unmatched_employees': len(unmatched), 'source_table': source,
+        'date_column': report.get('date_column', ''), 'date_offset': report.get('date_offset'),
     }
     from apps.audit.models import AuditLog
     AuditLog.objects.create(
