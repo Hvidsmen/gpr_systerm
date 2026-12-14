@@ -5,7 +5,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import FileSystemStorage
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.utils.functional import cached_property
 from .models import PersonnelModel
@@ -121,6 +121,9 @@ class TalentPoolCandidate(PersonnelModel):
     pass_documents_sent=models.BooleanField('Документы направлены на пропуск',default=False)
     pass_documents_sent_on=models.DateField('Дата направления документов на пропуск',null=True,blank=True)
     pass_ready=models.BooleanField('Пропуск сделан',default=False)
+    pass_ready_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,
+        related_name='+',verbose_name='Подтвердил выдачу пропуска')
+    pass_confirmed_at=models.DateTimeField('Время подтверждения выдачи',null=True,blank=True)
     pass_ready_on=models.DateField('Дата готовности пропуска',null=True,blank=True)
     responsible_hr=models.ForeignKey(RecruitmentSpecialist,on_delete=models.SET_NULL,null=True,blank=True,
         related_name='candidates',verbose_name='Ответственный HR')
@@ -143,6 +146,7 @@ class TalentPoolCandidate(PersonnelModel):
         instance=super().from_db(db,field_names,values)
         instance._loaded_stage=instance.stage
         return instance
+    @transaction.atomic
     def save(self,*args,**kwargs):
         loaded_stage=getattr(self,'_loaded_stage',None)
         if self._state.adding:
@@ -151,7 +155,16 @@ class TalentPoolCandidate(PersonnelModel):
             self.stage_started_at=timezone.now()
             if kwargs.get('update_fields') is not None:
                 kwargs['update_fields']=set(kwargs['update_fields'])|{'stage_started_at'}
+        fields=kwargs.get('update_fields')
+        if not self.pass_ready and (fields is None or 'pass_ready' in fields):
+            self.pass_ready_by=None
+            self.pass_confirmed_at=None
+            if fields is not None:
+                kwargs['update_fields']=set(fields)|{'pass_ready_by','pass_confirmed_at'}
         result=super().save(*args,**kwargs)
+        if 'PASS_PROCESSING' in (loaded_stage,self.stage):
+            from .pass_tasks import sync_pass_task
+            sync_pass_task(self)
         self._loaded_stage=self.stage
         return result
     def clean(self):

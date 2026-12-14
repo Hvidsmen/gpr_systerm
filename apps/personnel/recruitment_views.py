@@ -264,7 +264,7 @@ def request_list(request,recruitment_page='bank'):
     for row in page:row.progress=service.progress(row)
     applications=RecruitmentCandidate.objects.select_related('request__construction_object','arrival__movement_request').order_by('-created_at','-pk')
     candidates=TalentPoolCandidate.objects.filter(company=request.user.company).select_related(
-        'position','construction_object','camp','base_city','responsible_hr','employed_employee').prefetch_related(
+        'position','construction_object','camp','base_city','responsible_hr','employed_employee','pass_ready_by').prefetch_related(
         Prefetch('vacancy_candidates',queryset=applications))
     if query:candidates=candidates.filter(Q(full_name__icontains=query)|Q(phone__icontains=query)|
         Q(vacancy_candidates__request__position__icontains=query)|Q(vacancy_candidates__request__construction_object__name__icontains=query)).distinct()
@@ -374,7 +374,7 @@ def pool_list(request):
     require_roles(request.user,service.READ)
     applications=RecruitmentCandidate.objects.select_related('request__construction_object','arrival__movement_request').order_by('-created_at','-pk')
     rows=TalentPoolCandidate.objects.filter(company=request.user.company,archived_at__isnull=True).select_related(
-        'position','construction_object','camp','base_city','responsible_hr','employed_employee').prefetch_related(
+        'position','construction_object','camp','base_city','responsible_hr','employed_employee','pass_ready_by').prefetch_related(
             Prefetch('vacancy_candidates',queryset=applications))
     query=request.GET.get('q','').strip()
     if query:rows=rows.filter(Q(full_name__icontains=query)|Q(phone__icontains=query))
@@ -406,7 +406,7 @@ def candidate_card(request,pk):
     applications=RecruitmentCandidate.objects.select_related(
         'request__construction_object','request__assigned_to','arrival__movement_request','arrival__actual_stay').prefetch_related('documents').order_by('-created_at','-pk')
     row=get_object_or_404(TalentPoolCandidate.objects.filter(company=request.user.company).select_related(
-        'position','construction_object','camp','base_city','responsible_hr','employed_employee').prefetch_related(
+        'position','construction_object','camp','base_city','responsible_hr','employed_employee','pass_ready_by').prefetch_related(
         'documents',Prefetch('vacancy_candidates',queryset=applications)),pk=pk)
     from .models import RecruitmentEvent
     events=RecruitmentEvent.objects.filter(company=request.user.company,candidate__pool_candidate=row).select_related(
@@ -431,9 +431,12 @@ def candidate_card(request,pk):
 
 @login_required
 @require_http_methods(['GET','POST'])
+@transaction.atomic
 def candidate_inline(request,pk):
     require_roles(request.user,service.READ)
-    row=get_object_or_404(TalentPoolCandidate.objects.select_related('employed_employee'),company=request.user.company,pk=pk)
+    rows=(TalentPoolCandidate.objects.select_for_update() if request.method=='POST'
+          else TalentPoolCandidate.objects.select_related('employed_employee'))
+    row=get_object_or_404(rows,company=request.user.company,pk=pk)
     inline_source=request.GET.get('source','')
     can_edit=role_code(request.user) in service.RECRUIT
     if request.method=='POST':require_roles(request.user,service.RECRUIT)
@@ -563,9 +566,11 @@ def candidate_stage_return(request,pk):
 
 @login_required
 @require_http_methods(['GET','POST'])
+@transaction.atomic
 def pool_edit(request,pk=None):
     require_roles(request.user,service.RECRUIT)
-    row=get_object_or_404(TalentPoolCandidate,company=request.user.company,pk=pk) if pk else None
+    rows=TalentPoolCandidate.objects.select_for_update() if request.method=='POST' else TalentPoolCandidate.objects.all()
+    row=get_object_or_404(rows,company=request.user.company,pk=pk) if pk else None
     previous_stage=row.stage if row else None
     create_anyway=row is None and request.POST.get('duplicate_action')=='create_anyway'
     form=TalentPoolForm(request.POST if request.method=='POST' else None,request.FILES if request.method=='POST' else None,
@@ -851,6 +856,10 @@ def pool_bulk_action(request):
                 now=timezone.now()
                 TalentPoolCandidate.objects.filter(company=request.user.company,pk__in=ids).update(
                     archived_at=now,archived_by=request.user,is_active=False)
+                from apps.planning.models import WorkTask
+                from apps.planning.task_services import state
+                for task in WorkTask.objects.filter(company=request.user.company,kind='PASS',pass_candidate_id__in=ids,status='OPEN'):
+                    state(task,'SUPERSEDED',request.user,'Карточка перенесена в архив.')
                 messages.success(request,f'В архив перенесено карточек: {len(rows)}.')
             elif action=='restore':
                 for row in rows:
@@ -933,6 +942,10 @@ def bulk_arrival_edit(request,batch):
 def document_download(request,pk):
     require_roles(request.user,service.READ)
     doc=get_object_or_404(CandidateDocument,company=request.user.company,candidate__company=request.user.company,pk=pk)
+    return document_response(doc)
+
+
+def document_response(doc):
     try:stream=doc.file.open('rb')
     except FileNotFoundError:raise Http404('Файл не найден в хранилище.')
     response=FileResponse(stream,as_attachment=True,filename=doc.original_name,content_type='application/octet-stream')
@@ -945,11 +958,7 @@ def document_download(request,pk):
 def pool_document_download(request,pk):
     require_roles(request.user,service.READ)
     doc=get_object_or_404(TalentPoolDocument,company=request.user.company,candidate__company=request.user.company,pk=pk)
-    try:stream=doc.file.open('rb')
-    except FileNotFoundError:raise Http404('Файл не найден в хранилище.')
-    response=FileResponse(stream,as_attachment=True,filename=doc.original_name,content_type='application/octet-stream')
-    response['X-Content-Type-Options']='nosniff';response['Cache-Control']='private, no-store'
-    return response
+    return document_response(doc)
 
 
 @login_required
