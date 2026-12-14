@@ -59,7 +59,8 @@ def _describe_graph(nodes, edges, objects, camps):
                 groups.append('без группы' if groups else 'Без группы')
             if groups:
                 node.conditions.append(' или '.join(groups))
-            node.people = list({a.user_id: a.user.full_name for a in node.settings['pool']}.values())
+            people = {a.user_id: a.user.full_name for a in node.settings['pool']}
+            node.people = [people[pk] for pk in sorted(people, key=lambda pk: pk != stage.lead_user_id)]
     for edge in edges:
         source, target = by_id[edge.source_id], by_id[edge.target_id]
         source.outgoing.append(edge)
@@ -163,6 +164,7 @@ def _settings_context(user, view='table', selected_process=None):
             selected_groups = {group.pk for group in stage.position_groups.all()}
             choices = choices.select_related('role')
             stages.append({'stage': stage, 'pool': pool, 'choices': choices,
+                'lead_choices': list({a.user_id: a.user for a in pool}.values()),
                 'group_choices': [{'group': group, 'selected': group.pk in selected_groups}
                     for group in BrigadeGroup.objects.filter(company=user.company)]})
         graph_nodes = list(graph.nodes.select_related('stage').order_by('x', 'y', 'pk'))
@@ -204,6 +206,18 @@ def _save_stage(request):
     stage.launch_mode = launch
     stage.parallel_group = request.POST.get('parallel_group', '').strip() if launch == 'PARALLEL' else ''
     stage.decision_rule = decision
+    stage.lead_user = None
+    if decision == 'LEAD_ONE':
+        lead = request.POST.get('lead_user', '')
+        members = ApprovalAssignment.objects.filter(company=request.user.company, process=stage.route.process,
+            stage_code=stage.code, is_active=True, user__company=request.user.company,
+            user__is_active=True, user__archived_at__isnull=True)
+        ids = set(members.values_list('user_id', flat=True))
+        if lead not in {str(pk) for pk in ids}:
+            raise ValidationError('Выберите обязательного согласующего из пула этапа.')
+        if len(ids) < 2:
+            raise ValidationError('Добавьте в пул ещё одного согласующего.')
+        stage.lead_user_id = int(lead)
     stage.is_required = bool(request.POST.get('is_required'))
     stage.is_active = bool(request.POST.get('is_active'))
     stage.include_ungrouped = bool(request.POST.get('include_ungrouped'))

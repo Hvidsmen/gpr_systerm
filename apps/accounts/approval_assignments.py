@@ -273,6 +273,10 @@ def disable(*, company, assignment_id, actor, reason):
     reason=reason.strip()
     if not reason:raise ValidationError('Укажите причину удаления условия.')
     processes=PLAN_PROCESSES if current.process in PLAN_PROCESSES else (current.process,)
+    from .models import ApprovalStageTemplate
+    if ApprovalStageTemplate.objects.filter(route__company=company, route__process__in=processes,
+            route__is_active=True, code=current.stage_code, decision_rule='LEAD_ONE', lead_user=current.user).exists():
+        raise ValidationError('Сначала замените обязательного согласующего в настройках этапа.')
     rows=ApprovalAssignment.objects.select_for_update().filter(company=company,process__in=processes,
         stage_code=current.stage_code,construction_object=current.construction_object,camp=current.camp,
         user=current.user,is_active=True)

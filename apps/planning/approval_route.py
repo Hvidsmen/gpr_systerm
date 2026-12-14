@@ -121,20 +121,24 @@ def authorized(user, owner, stage_code, expected_role=None):
 
 def preview(owner, user=None):
     editable = bool(user and can_edit(user, owner) and owner.status in {'DRAFT', 'REJECTED'})
-    from apps.accounts.approval_routes import ensure_template
+    from apps.accounts.approval_routes import ensure_template, stage_pool
     templates = {stage.code: stage for stage in ensure_template(owner.company, process(owner)).stages.filter(is_active=True)}
     rows = []
     for code, (label, role) in configured_stages(owner):
         template = templates[code]
-        owners = assignees(owner, code, role)
+        automatic = template.decision_rule == 'LEAD_ONE' and owner.status in {'DRAFT', 'REJECTED'}
+        owners = stage_pool(template, owner)[0] if automatic else assignees(owner, code, role)
         owner_ids = {person.pk for person in owners}
         choices = [
             {'user': person, 'selected': person.pk in owner_ids}
             for person in pool(owner,code,role)
-        ] if editable else []
+        ] if editable and not automatic else []
         rows.append({
             'code': code, 'label': label, 'role': role, 'owner': owners[0] if owners else None,
-            'owners': owners, 'missing': not owners, 'choices': choices, 'editable': editable,
+            'owners': owners, 'missing': not owners or (automatic and
+                (template.lead_user_id not in owner_ids or len(owner_ids) < 2)),
+            'choices': choices, 'editable': editable and not automatic,
+            'lead_id': template.lead_user_id if automatic else None,
             'launch_label': template.get_launch_mode_display(),
             'decision_label': template.get_decision_rule_display(),
         })
@@ -144,6 +148,9 @@ def preview(owner, user=None):
 def save_from_post(user, owner, data):
     if not can_edit(user, owner):
         raise PermissionDenied('Изменить маршрут согласования может планировщик или администратор.')
+    from apps.accounts.approval_routes import ensure_template, stage_pool
+    automatic = {stage.code: stage for stage in ensure_template(owner.company, process(owner)).stages.filter(
+        decision_rule='LEAD_ONE')}
     selected_route = {}
     for code, (label, role) in configured_stages(owner):
         values = data.getlist('approval_' + code) if hasattr(data, 'getlist') else data.get('approval_' + code, [])
@@ -153,6 +160,12 @@ def save_from_post(user, owner, data):
         for value in values:
             if str(value).isdigit() and int(value) not in ids:
                 ids.append(int(value))
+        if code in automatic:
+            ids = [person.pk for person in stage_pool(automatic[code], owner)[0]]
+            if automatic[code].lead_user_id not in ids or len(ids) < 2:
+                raise ValidationError(f'Этап «{label}». Нужны обязательный согласующий и ещё один участник.')
+            selected_route[code] = ids
+            continue
         allowed_ids = {person.pk for person in pool(owner,code,role)}
         if not ids:
             raise ValidationError(f'Выберите согласующего для этапа «{label}».')

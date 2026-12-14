@@ -162,6 +162,10 @@ def validate_revision(revision):
                 stage_code=node.stage.code, is_active=True)
             if not pool.exists():
                 errors.append(f'Для обязательного этапа «{node.name}» не заполнен пул согласующих.')
+            elif node.stage.decision_rule == 'LEAD_ONE':
+                ids = set(pool.filter(user__is_active=True, user__archived_at__isnull=True).values_list('user_id', flat=True))
+                if node.stage.lead_user_id not in ids or len(ids) < 2:
+                    errors.append(f'Для этапа «{node.name}» нужны обязательный согласующий и ещё один участник.')
             elif pool.count() > 1 and not pool.filter(is_default=True).exists():
                 errors.append(f'Для обязательного этапа «{node.name}» не выбран согласующий по умолчанию.')
         if node.node_type in {'AND', 'OR', 'XOR'} and len(outgoing[node.pk]) < 2:

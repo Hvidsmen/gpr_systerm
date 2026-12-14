@@ -3,7 +3,16 @@
       <div class="col-lg-1"><label class="form-label">Порядок</label><input class="form-control" type="number" min="1" name="position" value="{{ row.stage.position }}" required></div>
       <div class="col-lg-3"><label class="form-label">Запуск</label><select class="form-select" name="launch_mode"><option value="SEQUENTIAL" {% if row.stage.launch_mode == 'SEQUENTIAL' %}selected{% endif %}>Последовательно</option><option value="PARALLEL" {% if row.stage.launch_mode == 'PARALLEL' %}selected{% endif %}>Параллельно</option></select></div>
       <div class="col-lg-3"><label class="form-label">Группа параллельного запуска</label><input class="form-control" name="parallel_group" value="{{ row.stage.parallel_group }}"></div>
-      <div class="col-lg-4"><label class="form-label">Правило решения</label><select class="form-select" name="decision_rule"><option value="ANY" {% if row.stage.decision_rule == 'ANY' %}selected{% endif %}>Достаточно одного решения</option><option value="ALL" {% if row.stage.decision_rule == 'ALL' %}selected{% endif %}>Должны согласовать все</option></select></div>
+      <div class="col-lg-5"><label class="form-label">Правило решения</label>
+        <select class="form-select" name="decision_rule">{% for value, label in row.stage.DECISION_CHOICES %}<option value="{{ value }}" {% if row.stage.decision_rule == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      </div>
+      <div class="col-lg-7 approval-lead"><label class="form-label">Обязательный согласующий</label>
+        <select class="form-select" name="lead_user">
+          <option value="">Выберите сотрудника из пула</option>
+          {% for person in row.lead_choices %}<option value="{{ person.pk }}" {% if row.stage.lead_user_id == person.pk %}selected{% endif %}>{{ person.full_name }}</option>{% endfor %}
+        </select>
+        <div class="form-text">Для правила «Обязательный + один из остальных» нужны голос выбранного сотрудника и голос любого другого участника пула. Порядок не важен.</div>
+      </div>
       <div class="col-lg-4"><label class="form-label">Строительный объект</label><select class="form-select" name="construction_object"><option value="">Все объекты</option>{% for object in approval_objects %}<option value="{{ object.pk }}" {% if row.stage.construction_object_id == object.pk %}selected{% endif %}>{{ object.project.name }} → {{ object.name }}</option>{% endfor %}</select></div>
       {% if item.route.process == 'MOVEMENT' or item.route.process == 'RECRUITMENT' %}<div class="col-lg-4"><label class="form-label">Местонахождение</label><select class="form-select" name="camp"><option value="">Все местонахождения</option>{% for camp in approval_camps %}<option value="{{ camp.pk }}" {% if row.stage.camp_id == camp.pk %}selected{% endif %}>{{ camp.name }}</option>{% endfor %}</select></div>{% else %}<input type="hidden" name="camp" value="">{% endif %}
       <div class="col-lg-5"><label class="form-label">Условия по группам должностей</label><select class="form-select" name="position_groups" multiple size="3">{% for option in row.group_choices %}<option value="{{ option.group.pk }}" {% if option.selected %}selected{% endif %}>{{ option.group.name }}</option>{% endfor %}</select></div>

@@ -107,6 +107,28 @@ class ApprovalWorkflowTests(TestCase):
         self.assertTrue(review.decisions.filter(section='HR',actor=second).exists())
         self.assertFalse(WorkTask.objects.filter(review=review,target_role='HR_HEAD',status='OPEN').exists())
 
+    def test_lead_and_one_keeps_hr_open_until_mandatory_vote(self):
+        from apps.accounts.approval_assignments import add
+        from apps.accounts.approval_routes import ensure_template, current_instance
+        lead = self.approvers['HR_HEAD']
+        peers = [User.objects.create_user(username=f'hr-peer-{n}', company=self.company, role=lead.role)
+                 for n in range(2)]
+        version = self.create().baseline_version
+        for person in (lead, *peers):
+            add(company=self.company, process='GPR', stage_code='HR', user=person, actor=self.admin,
+                construction_object=version.construction_object)
+        stage = ensure_template(self.company, 'GPR', self.admin).stages.get(code='HR')
+        stage.decision_rule = 'LEAD_ONE'
+        stage.lead_user = lead
+        stage.save()
+        estimator_check(version, self.planner)
+        version = GlobalPlanService.transition(version, self.planner, 'submit')
+        version = GlobalPlanService.transition(version, peers[0], 'approve_hr')
+        self.assertFalse(current_review(version).decisions.filter(section='HR').exists())
+        self.assertEqual(current_instance(version, 'GPR').stages.get(code='HR').status, 'PENDING')
+        version = GlobalPlanService.transition(version, lead, 'approve_hr')
+        self.assertTrue(current_review(version).decisions.filter(section='HR').exists())
+
     def test_signed_email_link_records_decision_without_portal_login(self):
         from apps.accounts.approval_assignments import replace
         from apps.accounts.approval_mail import token

@@ -112,3 +112,7 @@
 .graph-editor-body, .graph-editor h3 { overflow-wrap:anywhere; }
 body:has(.graph-editor[open]) { overflow:hidden; }
 .approval-graph-node:focus-visible { outline: 3px solid #1455a0; outline-offset: 3px; }
+
+form:has(select[name="decision_rule"] option:checked:not([value="LEAD_ONE"])) .approval-lead {
+    display: none;
+}
