@@ -244,13 +244,16 @@ class ApprovalRouteTemplate(BaseTimestampedModel):
 
 class ApprovalStageTemplate(BaseTimestampedModel):
     LAUNCH_CHOICES = [('SEQUENTIAL', 'Последовательно'), ('PARALLEL', 'Параллельно')]
-    DECISION_CHOICES = [('ANY', 'Достаточно одного решения'), ('ALL', 'Должны согласовать все')]
+    DECISION_CHOICES = [('ANY', 'Достаточно одного решения'), ('ALL', 'Должны согласовать все'),
+                        ('LEAD_ONE', 'Обязательный + один из остальных')]
     route = models.ForeignKey(ApprovalRouteTemplate, on_delete=models.CASCADE, related_name='stages')
     code = models.CharField('Код', max_length=50)
     name = models.CharField('Название', max_length=200)
     position = models.PositiveIntegerField('Порядок', default=100)
     launch_mode = models.CharField('Запуск', max_length=12, choices=LAUNCH_CHOICES, default='SEQUENTIAL')
     parallel_group = models.CharField('Группа параллельного запуска', max_length=50, blank=True)
+    lead_user = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT,
+                                  related_name='+', verbose_name='Обязательный согласующий')
     decision_rule = models.CharField('Правило решения', max_length=8, choices=DECISION_CHOICES, default='ANY')
     is_required = models.BooleanField('Обязательный этап', default=True)
     is_active = models.BooleanField('Действует', default=True)
@@ -369,6 +372,8 @@ class ApprovalRouteInstanceStage(BaseTimestampedModel):
     position = models.PositiveIntegerField(default=100)
     launch_mode = models.CharField(max_length=12, choices=ApprovalStageTemplate.LAUNCH_CHOICES, default='SEQUENTIAL')
     parallel_group = models.CharField(max_length=50, blank=True)
+    lead_user = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT,
+                                  related_name='+', verbose_name='Обязательный согласующий')
     decision_rule = models.CharField(max_length=8, choices=ApprovalStageTemplate.DECISION_CHOICES, default='ANY')
     is_required = models.BooleanField(default=True)
     node_key = models.CharField(max_length=64, blank=True)

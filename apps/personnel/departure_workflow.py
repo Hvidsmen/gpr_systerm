@@ -387,6 +387,7 @@ def decide(user,row,approved,comment='',sync_task=True,step=None):
             unified_decision(instance,step,user,approved,comment)
             instance_stage=instance.stages.get(code=step)
             if approved and instance_stage.status=='PENDING':
+                route[step].update(status='PENDING', actor='', at='', comment='')
                 route[step]['assignees']=list(instance_stage.assignees.filter(
                     is_active=True,status='PENDING').values_list('user_id',flat=True))
                 row.approval_route=route;row.save(update_fields=['approval_route','updated_at'])

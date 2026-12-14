@@ -10,7 +10,7 @@
         </select>
         <div class="form-text">Можно выбрать одного или нескольких согласующих.</div>
       {% else %}
-        <div class="form-control bg-light{% if row.missing %} text-danger{% endif %}">{% if row.owners %}{% for owner in row.owners %}{{ owner.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}Не назначен{% endif %}</div>
+        <div class="form-control bg-light{% if row.missing %} text-danger{% endif %}">{% if row.owners %}{% for owner in row.owners %}{{ owner.full_name }}{% if owner.pk == row.lead_id %} (обязательный){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}Не назначен{% endif %}</div>
       {% endif %}
     </div>
   {% endfor %}

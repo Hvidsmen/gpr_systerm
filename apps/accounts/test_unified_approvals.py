@@ -376,3 +376,95 @@ class UnifiedApprovalTests(TestCase):
         updated = line_to(self.client.get(url), rmm)
         self.assertIn('Заезд и Водительский состав', updated)
         self.assertNotIn('без группы', updated)
+
+    def configure_lead(self):
+        third = User.objects.create_user(username='manager-third', company=self.company, role=self.manager.role)
+        add(company=self.company, process='RECRUITMENT', stage_code='PROJECT', user=third, actor=self.admin)
+        stage = ensure_template(self.company, 'RECRUITMENT', self.admin).stages.get(code='PROJECT')
+        stage.decision_rule = 'LEAD_ONE'
+        stage.lead_user = self.manager
+        stage.save()
+        return stage, third
+
+    def test_lead_and_one_in_either_order(self):
+        from django.core.exceptions import PermissionDenied
+        template, third = self.configure_lead()
+        for first, last in [(self.manager_alt, self.manager), (self.manager, self.manager_alt)]:
+            row = self.request()
+            recruitment_request_workflow.submit(row, self.admin, self.selections(third.pk))
+            instance = self.company.approval_route_instances.get(document_id=str(row.pk))
+            stage = instance.stages.get(code='PROJECT')
+            self.assertEqual(stage.assignees.count(), 3)
+            decision(instance, 'PROJECT', first, True)
+            stage.refresh_from_db()
+            self.assertEqual(stage.status, 'PENDING')
+            with self.assertRaises(PermissionDenied):
+                decision(instance, 'PROJECT', self.admin, True)
+            if first == self.manager_alt:
+                with self.assertRaises(PermissionDenied):
+                    decision(instance, 'PROJECT', third, True)
+            decision(instance, 'PROJECT', last, True)
+            stage.refresh_from_db()
+            self.assertEqual(stage.status, 'APPROVED')
+            self.assertEqual(stage.assignees.get(user=third).status, 'CANCELLED')
+            self.assertEqual(instance.stages.get(code='LABOR').status, 'PENDING')
+
+    def test_lead_reassignment_keeps_two_distinct_votes_and_snapshot(self):
+        template, third = self.configure_lead()
+        row = self.request()
+        recruitment_request_workflow.submit(row, self.admin)
+        instance = self.company.approval_route_instances.get(document_id=str(row.pk))
+        reassign(instance, 'PROJECT', self.manager, self.manager_alt, self.admin, 'Замещение')
+        self.assertEqual(instance.snapshot['stages'][0]['lead_user_id'], self.manager.pk)
+        self.assertEqual(instance.stages.get(code='PROJECT').lead_user_id, self.manager_alt.pk)
+        with self.assertRaises(ValidationError):
+            reassign(instance, 'PROJECT', self.manager_alt, third, self.admin, 'Нет второго')
+        recruitment_request_workflow.decide(third, row, True)
+        row.refresh_from_db()
+        self.assertEqual(row.approval_status, 'PROJECT_APPROVAL')
+        recruitment_request_workflow.decide(self.manager_alt, row, True)
+        row.refresh_from_db()
+        self.assertEqual(row.approval_status, 'LABOR_APPROVAL')
+
+    def test_lead_must_be_available_and_have_another_voter(self):
+        template, third = self.configure_lead()
+        self.company.approval_assignments.filter(user__in=[third, self.manager_alt]).update(is_active=False)
+        with self.assertRaisesMessage(ValidationError, 'ещё один'):
+            require_route(self.request(), 'RECRUITMENT')
+        self.company.approval_assignments.filter(user=self.manager).update(is_active=False)
+        with self.assertRaisesMessage(ValidationError, 'Обязательный согласующий недоступен'):
+            require_route(self.request(), 'RECRUITMENT')
+
+    def test_lead_setting_rejects_nonmember_and_marks_chosen_user(self):
+        self.client.force_login(self.admin)
+        stage = ensure_template(self.company, 'RECRUITMENT', self.admin).stages.get(code='PROJECT')
+        url = reverse('accounts:approval_center') + '?tab=settings&view=graph&process=RECRUITMENT'
+        data = dict(action='save_stage', stage_id=stage.pk, name=stage.name, position=stage.position,
+                    launch_mode=stage.launch_mode, decision_rule='LEAD_ONE', is_required='on', is_active='on',
+                    return_view='graph', lead_user=self.labor.pk)
+        self.client.post(url, data)
+        stage.refresh_from_db()
+        self.assertIsNone(stage.lead_user_id)
+        data['lead_user'] = self.manager_alt.pk
+        self.client.post(url, data)
+        stage.refresh_from_db()
+        self.assertEqual(stage.lead_user_id, self.manager_alt.pk)
+        self.assertContains(self.client.get(url), 'Обязательный + один из остальных')
+
+    def test_movement_partial_vote_does_not_open_next_gate(self):
+        from apps.personnel import departure_workflow
+        from apps.personnel.models import Person, MovementReviewRequest
+        stage = ensure_template(self.company, 'MOVEMENT', self.admin).stages.get(code='MANAGER')
+        stage.lead_user = self.manager
+        stage.decision_rule = 'LEAD_ONE'
+        stage.save()
+        for user in (self.manager, self.manager_alt):
+            add(company=self.company, process='MOVEMENT', stage_code='MANAGER', user=user, actor=self.admin)
+        person = Person.objects.create(company=self.company, full_name='Сотрудник')
+        row = MovementReviewRequest.objects.create(company=self.company, person=person, kind='ARRIVAL',
+            to_camp=self.camp, requested_by=self.admin, movement_date=timezone.localdate(), status='PENDING_APPROVAL')
+        departure_workflow.create_approval(row)
+        departure_workflow.decide(self.manager_alt, row, True, step='MANAGER')
+        row.refresh_from_db()
+        self.assertEqual(departure_workflow.active_route_roles(row), {'MANAGER'})
+        self.assertEqual(row.approval_route['MANAGER']['assignees'], [self.manager.pk])

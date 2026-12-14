@@ -130,6 +130,12 @@ def stage_pool(stage, document):
             from apps.accounts.approval_assignments import stage as stage_definition
             from apps.planning.approval_route import pool as planning_pool
             expected = stage_definition(stage.route.process, stage.code)[1]
+            if stage.decision_rule == 'LEAD_ONE':
+                # Never expand a missing scoped pool to everyone with the same role.
+                rows = assignments(document.company, stage.route.process, stage.code,
+                                   construction_object=document.construction_object)
+                allowed = {row.user_id for row in rows}
+                return [u for u in planning_pool(document, stage.code, expected) if u.pk in allowed], rows
             return available_approvers(
                 planning_pool(document, stage.code, expected), document.company), []
         except (ValidationError, AttributeError):
@@ -170,7 +176,8 @@ def route_preview(document, process, selections=None):
         applies = stage_applies(stage, document)
         pool, _ = stage_pool(stage, document) if applies else ([], [])
         legacy_extra = []
-        if legacy_initial and process == 'MOVEMENT' and stage.code == 'MANAGER' and applies:
+        if (legacy_initial and process == 'MOVEMENT' and stage.code == 'MANAGER' and applies
+                and stage.decision_rule != 'LEAD_ONE'):
             construction_object, camp = document_scope(document)
             legacy_extra = [row.user for row in assignments(document.company, process, 'SITE_CHIEF',
                 construction_object=construction_object, camp=camp)
@@ -183,7 +190,15 @@ def route_preview(document, process, selections=None):
             not ApprovalAssignment.objects.filter(company=document.company, process=process,
                 stage_code=stage.code).exists())
         requested = selections.get(stage.code)
-        if requested is None:
+        if applies and stage.decision_rule == 'LEAD_ONE':
+            # The initiator cannot remove the mandatory voter or narrow the second group.
+            selected = list({person.pk: person for person in pool}.values())
+            if stage.lead_user_id not in {person.pk for person in selected}:
+                raise ValidationError(f'Этап «{stage.name}». Обязательный согласующий недоступен. '
+                                      'Выберите замену в настройках этапа.')
+            if len(selected) < 2:
+                raise ValidationError(f'Этап «{stage.name}». Нужен ещё один доступный согласующий.')
+        elif requested is None:
             selected = stage_defaults(stage, document) if applies else []
             if legacy_extra:
                 selected = list(OrderedDict((user.pk, user) for user in [*selected, *legacy_extra]).values())
@@ -284,13 +299,13 @@ def start(document, process, initiator, selections=None, round_number=1):
         source = row['stage']
         stage = ApprovalRouteInstanceStage.objects.create(instance=instance, template_stage=source,
             code=source.code, name=source.name, position=row['position'], launch_mode=row['launch_mode'],
-            parallel_group=row['parallel_group'], decision_rule=source.decision_rule,
+            parallel_group=row['parallel_group'], decision_rule=source.decision_rule, lead_user_id=source.lead_user_id,
             is_required=source.is_required, node_key=row['node_key'], status=row['status'])
         for user in row['selected']:
             ApprovalRouteAssignee.objects.create(stage=stage, user=user)
         snapshot['stages'].append({'code': source.code, 'name': source.name, 'position': row['position'],
             'node_key': row['node_key'], 'launch_mode': row['launch_mode'], 'parallel_group': row['parallel_group'],
-            'decision_rule': source.decision_rule, 'required': source.is_required,
+            'decision_rule': source.decision_rule, 'lead_user_id': source.lead_user_id, 'required': source.is_required,
             'pool': [user.pk for user in row['pool']], 'assignees': [user.pk for user in row['selected']],
             'applies': row['applies']})
     instance.snapshot = snapshot
@@ -325,7 +340,7 @@ def decision(instance, stage_code, user, approved, comment=''):
     if instance.status != 'ACTIVE' or stage.status != 'PENDING':
         raise ValidationError('Этот этап уже завершён или ещё не начался.')
     assignee = stage.assignees.select_for_update().filter(user=user, is_active=True, status='PENDING').first()
-    if not assignee and 'ADMIN' not in role_codes(user):
+    if not assignee and (stage.decision_rule == 'LEAD_ONE' or 'ADMIN' not in role_codes(user)):
         raise PermissionDenied('Вы не назначены согласующим этого этапа.')
     comment = ' '.join((comment or '').split())
     if not approved and not comment:
@@ -350,16 +365,34 @@ def decision(instance, stage_code, user, approved, comment=''):
             ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='RETURN', actor=user, comment=comment)
             return instance
         remaining = stage.assignees.filter(is_active=True, status='PENDING').exists()
-        if stage.decision_rule == 'ANY' or not remaining:
+        if stage.decision_rule in {'ANY', 'LEAD_ONE'} or not remaining:
             stage.status = 'RETURNED'
             stage.save(update_fields=['status', 'updated_at'])
-            if stage.decision_rule == 'ANY':
+            if stage.decision_rule in {'ANY', 'LEAD_ONE'}:
                 stage.assignees.filter(is_active=True, status='PENDING').update(status='CANCELLED', is_active=False)
         ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='RETURN', actor=user, comment=comment)
         _finish_or_advance(instance, user)
         return instance
-    remaining = stage.assignees.filter(is_active=True, status='PENDING').exists()
-    if stage.decision_rule == 'ANY' or not remaining:
+    pending = stage.assignees.filter(is_active=True, status='PENDING')
+    if stage.decision_rule == 'LEAD_ONE':
+        if user.pk != stage.lead_user_id:
+            # One independent vote satisfies the whole second group.
+            redundant = pending.exclude(user_id=stage.lead_user_id)
+            for other in redundant.filter(task_id__isnull=False):
+                ApprovalNotice.objects.filter(task_id=other.task_id, stage_code=stage.code, intended_user_id=other.user_id,
+                    invalidated_at__isnull=True).update(invalidated_at=timezone.now())
+                if instance.process in {'GPR', 'SMG'}:
+                    from apps.planning.models import WorkTask
+                    from apps.planning.task_services import state
+                    task = WorkTask.objects.filter(company=instance.company, pk=other.task_id, status='OPEN').first()
+                    if task:
+                        state(task, 'SUPERSEDED', user, 'Получено решение другого согласующего.')
+            redundant.update(status='CANCELLED', is_active=False)
+        votes = set(stage.assignees.filter(is_active=True, status='APPROVED').values_list('user_id', flat=True))
+        complete = stage.lead_user_id in votes and len(votes) >= 2
+    else:
+        complete = stage.decision_rule == 'ANY' or not pending.exists()
+    if complete:
         stage.status = ('RETURNED' if stage.assignees.filter(is_active=True, status='RETURNED').exists()
             else 'APPROVED')
         stage.save(update_fields=['status', 'updated_at'])
@@ -436,8 +469,16 @@ def reassign(instance, stage_code, old_user, new_user, actor, reason):
     pool_ids = set(next((row['pool'] for row in instance.snapshot.get('stages', []) if row['code'] == stage_code), []))
     if new_user.pk not in pool_ids or new_user.company_id != instance.company_id or not new_user.is_active or new_user.archived_at:
         raise ValidationError('Нового согласующего можно выбрать только из зафиксированного пула этапа.')
-    if stage.assignees.filter(user=new_user, is_active=True).exists():
-        raise ValidationError('Этот сотрудник уже назначен на этап.')
+    replacing_lead = stage.decision_rule == 'LEAD_ONE' and stage.lead_user_id == old_user.pk
+    replacement = stage.assignees.filter(user=new_user, is_active=True).first()
+    if replacement:
+        if not replacing_lead or replacement.status != 'PENDING' or old_user.pk == new_user.pk:
+            raise ValidationError('Этот сотрудник уже назначен на этап.')
+        if not stage.assignees.filter(is_active=True).exclude(user_id__in=[old_user.pk, new_user.pk]).exists():
+            raise ValidationError('После замены нужен ещё один согласующий.')
+    if replacing_lead:
+        stage.lead_user = new_user
+        stage.save(update_fields=['lead_user', 'updated_at'])
     current.status = 'CANCELLED'; current.is_active = False
     current.save(update_fields=['status', 'is_active', 'updated_at'])
     if current.task_id:
@@ -448,7 +489,8 @@ def reassign(instance, stage_code, old_user, new_user, actor, reason):
             state(old_task, 'SUPERSEDED', actor, reason)
         ApprovalNotice.objects.filter(task_id=current.task_id, intended_user=old_user,
             invalidated_at__isnull=True).update(invalidated_at=timezone.now())
-    replacement = ApprovalRouteAssignee.objects.create(stage=stage, user=new_user)
+    if not replacement:
+        replacement = ApprovalRouteAssignee.objects.create(stage=stage, user=new_user)
     ApprovalRouteEvent.objects.create(instance=instance, stage=stage, event='REASSIGN', actor=actor,
         previous_user=old_user, new_user=new_user, comment=reason)
     _sync_reassignment(instance, stage, replacement)
