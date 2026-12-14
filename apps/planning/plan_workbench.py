@@ -57,12 +57,12 @@ def catalogue_options(works,choices,included=None):
     return result
 
 
-def locate_work(entry,work):
+def locate_work(entry,work,*,items=None,prices=None):
     """Present every historical plan/fact with current catalogue metadata."""
     metadata=entry.metadata
     if work:
         from apps.works.progress import work_specification
-        live=work_specification(work)
+        live=work_specification(work,items=items,prices=prices)
         for field in ('name','unit','unit_price','kind','allow_fractional','items','complex_object_id','complex_object_name'):
             if field in live:metadata[field]=live[field]
         entry.label=work.name
@@ -301,7 +301,7 @@ def month_matrix(version,month,work_forms,resource_forms):
 
 
 @transaction.atomic
-def add_month_resource(user,version,month,data):
+def add_month_resource(user,version,month,data,*,crews=None):
     from .preparation import require_resource_input
     version=GlobalPlanVersion.objects.select_for_update().get(pk=version.pk,company=user.company)
     from .formation_access import can_edit_resource
@@ -321,7 +321,7 @@ def add_month_resource(user,version,month,data):
         AuditLog.objects.create(user=user,action='CREATE',entity_type='planning.resourcemonthallocation',entity_id=str(row.pk),new_value={'kind':kind,'month':month.isoformat()},comment='Добавлена строка ресурса через общий интерфейс планирования')
     if kind=='equipment':
         from .table_resource_crew import add_monthly_crew
-        created=bool(add_monthly_crew(user,version,month,data['equipment'])) or created
+        created=bool(add_monthly_crew(user,version,month,data['equipment'],crews=crews)) or created
     if created:
         from .preparation import service_changed
         service_changed(user,version)

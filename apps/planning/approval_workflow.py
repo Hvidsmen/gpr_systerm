@@ -220,8 +220,8 @@ def panel(version, user):
         if review and section not in applicable_sections:continue
         if section in {'SECURITY','SBO'} and version.status in {'APPROVED','COMPLETED'} and section not in approved:continue
         decision = review.decisions.filter(section=section, action__in=['APPROVE', 'REJECT']).first() if review else None
-        allowed=authorized(user,version,section,assigned)
-        if section=='PROJECT':
+        allowed=submitted and authorized(user,version,section,assigned)
+        if submitted and section=='PROJECT':
             from .approval_route import is_frozen
             if not is_frozen(version):
                 from .preparation import project_approver_allowed

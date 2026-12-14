@@ -119,6 +119,7 @@ def _remap(members, old_id, new_id):
 
 
 def _monthly(user,owner,selected,target,add_crew):
+    crews = crew.MonthlyCrews(user.company)
     for source in selected:
         field='brigade_id' if source.kind=='labor' else 'equipment_type_id'
         duplicate=owner.resource_allocations.filter(company=owner.company,month=source.month,kind=source.kind,**{field:target.pk}).exclude(pk=source.pk)
@@ -127,17 +128,17 @@ def _monthly(user,owner,selected,target,add_crew):
     for source in selected:
         if source.kind=='equipment':
             source.equipment_type=target
-            source.crew_data={**source.crew_data,'members':crew.recipe(user.company,target,{}) if add_crew else []}
+            source.crew_data={**source.crew_data,'members':crews.members(target,{}) if add_crew else []}
         else:
             old_id=source.brigade_id
             for machine in owner.resource_allocations.select_for_update().filter(company=owner.company,month=source.month,kind='equipment').select_related('equipment_type'):
-                members=crew.recipe(user.company,machine.equipment_type,machine.crew_data)
+                members=crews.members(machine.equipment_type,machine.crew_data)
                 mapped=_remap(members,old_id,target.pk)
                 if mapped!=members:
                     machine.crew_data={**machine.crew_data,'members':mapped};machine.save(update_fields=['crew_data','updated_at'])
             source.brigade=target
         source.full_clean();source.save()
-        crew.sync_monthly(user,owner,source.month)
+        crew.sync_monthly(user,owner,source.month,crews=crews)
     owner.snapshot={};owner.save(update_fields=['snapshot','updated_at'])
 
 

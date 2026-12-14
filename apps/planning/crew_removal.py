@@ -49,8 +49,9 @@ def audit(user, machine, mode, daily):
     )
 
 
-def monthly(user, rows, removed_brigades, raw):
-    from .table_resource_crew import recipe
+def monthly(user, rows, removed_brigades, raw, *, crews=None):
+    from .table_resource_crew import MonthlyCrews
+    crews = crews or MonthlyCrews(user.company)
     actions = removal_actions(raw)
     removed = set(removed_brigades)
     # Preserve the order of the user's decisions when two positions share machines.
@@ -58,7 +59,7 @@ def monthly(user, rows, removed_brigades, raw):
     order += sorted(removed - set(order))
     sources = {row.pk: row for row in rows if row.kind == 'equipment'}
     for brigade in order:
-        recipes = {pk: recipe(user.company, row.equipment_type, row.crew_data) for pk, row in sources.items()}
+        recipes = {pk: crews.members(row.equipment_type, row.crew_data) for pk, row in sources.items()}
         machines = [row for pk, row in sources.items() if any(m['brigade_id'] == brigade for m in recipes[pk])]
         mode = reviewed_action(brigade, machines, actions)
         for machine in machines:

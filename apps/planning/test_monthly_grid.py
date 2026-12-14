@@ -202,6 +202,28 @@ class MonthlyGridTests(TestCase):
         self.assertEqual(response.status_code,302,response.content)
         row=self.version.work_allocations.get(work=self.composite,month=FEB)
         self.assertEqual(row.selected_item_ids,[self.b.pk])
+    def test_yearly_equipment_reads_crew_once_and_keeps_month_overrides(self):
+        self.version.end_date = date(2026, 12, 31)
+        self.version.save(update_fields=["end_date"])
+        from .table_resource_crew import monthly_crew_brigades, MonthlyCrews
+        EquipmentCrewPosition.objects.create(company=self.company, equipment_type=self.equipment,
+            position=self.position, count=2)
+        for month in range(1, 13):
+            data = {} if month <= 6 else {'members': [{'brigade_id': self.brigade.pk, 'count': month}]}
+            ResourceMonthAllocation.objects.create(company=self.company, version=self.version,
+                kind='equipment', equipment_type=self.equipment, month=date(2026, month, 1), crew_data=data)
+        rows = list(self.version.resource_allocations.filter(kind='equipment').order_by('month'))
+        with self.assertNumQueries(2):
+            self.assertEqual(monthly_crew_brigades(self.company, rows), {self.brigade.pk})
+        crews = MonthlyCrews(self.company)
+        first = crews.members(self.equipment, rows[0].crew_data)
+        first[0]['count'] = 99
+        with self.assertNumQueries(1):
+            counts = [crews.members(self.equipment, row.crew_data)[0]['count'] for row in rows]
+        self.assertEqual(counts, [2] * 6 + list(range(7, 13)))
+        with self.assertNumQueries(0):
+            self.assertEqual(crews.members(self.equipment, {'members': []}), [])
+
     def test_equipment_count_recalculates_monthly_crew(self):
         EquipmentCrewPosition.objects.create(company=self.company,equipment_type=self.equipment,position=self.position,count=2)
         machine=ResourceMonthAllocation.objects.create(company=self.company,version=self.version,month=JAN,kind='equipment',equipment_type=self.equipment,count=0)

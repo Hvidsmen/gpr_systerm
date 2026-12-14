@@ -450,7 +450,39 @@ class ApprovalAssignmentTests(TestCase):
         self.assertNotIn('Согласовать</button>',observer_html)
         self.assertNotIn('/approval/action/',observer_html)
 
-    @override_settings(APPROVAL_EMAIL_FORCE_SMTP=True)
+    @override_settings(APPROVAL_EMAIL_FORCE_SMTP=True, APPROVAL_EMAIL_ASYNC_ENABLED=True)
+    @patch('apps.accounts.approval_mail._mailer.submit')
+    def test_smtp_is_scheduled_only_after_commit(self, submit):
+        from .approval_mail import _deliver
+        task = WorkTask.objects.create(company=self.company, key='approval:async:HR', kind='APPROVAL',
+            title='Согласовать документ', target_role='HR_HEAD', assigned_to=self.first, created_by=self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            notice = queue_task(task, 'GPR', 'HR', self.first)
+            queue_task(task, 'GPR', 'HR', self.first)
+            submit.assert_not_called()
+        submit.assert_called_once_with(_deliver, notice.pk)
+        self.assertEqual(notice.status, 'PENDING')
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+                       APPROVAL_EMAIL_ASYNC_ENABLED=True)
+    def test_smtp_delivery_runs_outside_request_thread(self):
+        from threading import Event, get_ident
+        from .approval_mail import dispatch_notice
+        finished = Event()
+        worker_ids = []
+
+        def record_worker(pk):
+            worker_ids.append((pk, get_ident()))
+            finished.set()
+
+        with patch('apps.accounts.approval_mail.send_notice', side_effect=record_worker):
+            dispatch_notice(123)
+            self.assertTrue(finished.wait(5))
+        self.assertEqual(len(worker_ids), 1)
+        self.assertEqual(worker_ids[0][0], 123)
+        self.assertNotEqual(worker_ids[0][1], get_ident())
+
+    @override_settings(APPROVAL_EMAIL_FORCE_SMTP=True, APPROVAL_EMAIL_ASYNC_ENABLED=False)
     @patch('apps.accounts.approval_mail.send_notice')
     def test_legacy_dummy_success_is_requeued_once_for_live_staging_smtp(self,send):
         task=WorkTask.objects.create(company=self.company,key='approval:legacy-dummy:HR',kind='APPROVAL',

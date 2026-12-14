@@ -160,6 +160,7 @@ EMAIL_TIMEOUT=10
 TRAINING_ROOT=Path(os.getenv('GPR_TRAINING_ROOT',str(CONFIG_DIR / '.runtime' / 'training')))
 TRAINING_MODE=False
 
+APPROVAL_EMAIL_ASYNC_ENABLED=env_bool('APPROVAL_EMAIL_ASYNC_ENABLED',True)
 INVITATION_ASYNC_ENABLED=env_bool('INVITATION_ASYNC_ENABLED',True)
 
 # Serve versioned vendor assets locally; precompress them during collectstatic.

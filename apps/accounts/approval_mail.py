@@ -1,10 +1,12 @@
 """Approval email outbox and signed, login-free decision links."""
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin
 
 from django.conf import settings
 from django.core import signing
 from django.core.mail import EmailMultiAlternatives
-from django.db import transaction
+from django.db import connections, transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -40,6 +42,31 @@ def observer_users(notice,action_recipients):
         archived_at__isnull=True).exclude(email='').exclude(pk__in=action_ids).select_related('role').distinct().order_by('pk'))
 
 
+_mailer = ThreadPoolExecutor(max_workers=2, thread_name_prefix='approval-mail')
+_logger = logging.getLogger(__name__)
+
+
+def _deliver(pk):
+    try:
+        send_notice(pk)
+    except Exception:
+        _logger.exception('Approval notice %s delivery failed', pk)
+    finally:
+        connections.close_all()
+
+
+def dispatch_notice(pk):
+    """Run only after commit so the worker can see the complete approval."""
+    smtp = settings.EMAIL_BACKEND == 'django.core.mail.backends.smtp.EmailBackend'
+    if settings.APPROVAL_EMAIL_ASYNC_ENABLED and (smtp or getattr(settings, 'APPROVAL_EMAIL_FORCE_SMTP', False)):
+        try:
+            _mailer.submit(_deliver, pk)
+            return
+        except RuntimeError:
+            _logger.warning('Approval mail worker unavailable, sending inline')
+    send_notice(pk)
+
+
 def queue_task(task,process,stage_code,intended_user):
     if not intended_user or task.status!='OPEN':return None
     notice,created=ApprovalNotice.objects.get_or_create(company=task.company,process=process,stage_code=stage_code,
@@ -60,7 +87,7 @@ def queue_task(task,process,stage_code,intended_user):
     if not created and getattr(settings,'APPROVAL_EMAIL_FORCE_SMTP',False) and notice.status=='SENT' and notice.delivery_backend!='SMTP':
         created=bool(ApprovalNotice.objects.filter(pk=notice.pk,status='SENT').exclude(delivery_backend='SMTP').update(
             status='PENDING',delivered_to=[],sent_at=None,error=''))
-    if created:transaction.on_commit(lambda pk=notice.pk:send_notice(pk))
+    if created:transaction.on_commit(lambda pk=notice.pk:dispatch_notice(pk))
     return notice
 
 
@@ -68,7 +95,7 @@ def retry_failed(company):
     ids=list(ApprovalNotice.objects.filter(company=company,status='FAILED',invalidated_at__isnull=True).values_list('pk',flat=True)[:500])
     if not ids:return 0
     ApprovalNotice.objects.filter(pk__in=ids,status='FAILED').update(status='PENDING',error='')
-    transaction.on_commit(lambda:[send_notice(pk) for pk in ids])
+    transaction.on_commit(lambda:[dispatch_notice(pk) for pk in ids])
     return len(ids)
 
 

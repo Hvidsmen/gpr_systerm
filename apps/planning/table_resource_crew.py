@@ -30,16 +30,72 @@ def crew_positions(company, equipment):
         yield Brigade.objects.get(company=company,pk=brigade_for(row.position)),row.position.default_hourly_rate,row.count
 
 
-def canonical_members(company,members):
+def canonical_members(company,members,*,aliases=None):
     if not members:return []
     from apps.resources.brigade_merge import brigade_aliases
-    aliases=brigade_aliases(company)
+    if aliases is None:aliases=brigade_aliases(company)
     return [{**m,'brigade_id':aliases.get(m['brigade_id'],m['brigade_id'])} for m in members]
 
 
 def recipe(company,equipment,captured):
     if 'members' in captured:return canonical_members(company,deepcopy(captured['members']))
     return [{'brigade_id':b.pk,'count':count,'rate':str(rate)} for b,rate,count in crew_positions(company,equipment)]
+
+
+def monthly_crew_brigades(company, resources):
+    """Resolve the grid's linked labour IDs without building a recipe per month."""
+    from apps.resources.brigade_merge import brigade_aliases
+    from apps.resources.models import EquipmentCrewPosition
+
+    ids, equipment_ids = set(), set()
+    for row in resources:
+        if row.kind != 'equipment':
+            continue
+        if 'members' in row.crew_data:
+            ids.update(member['brigade_id'] for member in row.crew_data['members'])
+        else:
+            equipment_ids.add(row.equipment_type_id)
+
+    positions = EquipmentCrewPosition.objects.filter(
+        company=company, position__company=company, equipment_type_id__in=equipment_ids,
+    ).order_by().values_list('position_id', 'position__planning_mapping__company_id',
+                  'position__planning_mapping__brigade__company_id',
+                  'position__planning_mapping__brigade_id').distinct()
+    missing = set()
+    for position_id, mapping_company, brigade_company, brigade_id in positions:
+        if mapping_company == brigade_company == company.pk:
+            ids.add(brigade_id)
+        else:
+            missing.add(position_id)
+    aliases = brigade_aliases(company) if ids else {}
+    linked = {aliases.get(pk, pk) for pk in ids}
+    if missing:
+        # Legacy positions may still need a catalogue bridge.
+        from apps.resources.models import Position
+        for position in Position.objects.filter(company=company, pk__in=missing):
+            brigade_id = brigade_for(position)
+            linked.add(Brigade.objects.get(company=company, pk=brigade_id).pk)
+    return linked
+
+
+class MonthlyCrews:
+    """Share catalogue reads within one operation, never across transactions."""
+    def __init__(self, company):
+        self.company = company
+        self.defaults = {}
+        self.aliases = None
+
+    def members(self, equipment, captured):
+        if 'members' in captured:
+            if not captured['members']:
+                return []
+            if self.aliases is None:
+                from apps.resources.brigade_merge import brigade_aliases
+                self.aliases = brigade_aliases(self.company)
+            return canonical_members(self.company, captured['members'], aliases=self.aliases)
+        if equipment.pk not in self.defaults:
+            self.defaults[equipment.pk] = recipe(self.company, equipment, {})
+        return deepcopy(self.defaults[equipment.pk])
 
 
 def daily_recipe(entry):
@@ -63,19 +119,20 @@ def daily_crew_input(entry):
 
 
 @transaction.atomic
-def sync_monthly(user,version,month,*,edited_counts=None,removed_brigades=(),removal_actions=None,warnings=None):
+def sync_monthly(user,version,month,*,crews=None,edited_counts=None,removed_brigades=(),removal_actions=None,warnings=None):
     if version.company_id!=user.company_id:raise PermissionDenied
     edited_counts=edited_counts or {}
+    crews = crews or MonthlyCrews(user.company)
     rows=list(version.resource_allocations.select_for_update().filter(company=user.company,month=month).select_related('equipment_type','brigade'))
     if removed_brigades:
         from .crew_removal import monthly
-        monthly(user,rows,removed_brigades,removal_actions)
+        monthly(user,rows,removed_brigades,removal_actions,crews=crews)
         rows=list(version.resource_allocations.filter(company=user.company,month=month).select_related('equipment_type','brigade'))
     labor={r.brigade_id:r for r in rows if r.kind=='labor'}
     wanted=defaultdict(int);members={};created=0
     for source in rows:
         if source.kind!='equipment':continue
-        captured=recipe(user.company,source.equipment_type,source.crew_data)
+        captured=crews.members(source.equipment_type,source.crew_data)
         if source.crew_data.get('members')!=captured:
             source.crew_data={**source.crew_data,'members':captured};source.save(update_fields=['crew_data','updated_at'])
         for member in captured:
@@ -100,8 +157,8 @@ def sync_monthly(user,version,month,*,edited_counts=None,removed_brigades=(),rem
     return created
 
 
-def add_monthly_crew(user,version,month,equipment):
-    return sync_monthly(user,version,month)
+def add_monthly_crew(user,version,month,equipment,*,crews=None):
+    return sync_monthly(user,version,month,crews=crews)
 
 
 def new_daily_labor(schedule,brigade,rate):
