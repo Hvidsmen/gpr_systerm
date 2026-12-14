@@ -601,6 +601,11 @@ class CollaborativeFormationTests(TestCase):
         self.assertContains(page, 'data-approval-route-dialog')
         self.assertContains(page, 'class="approval-route-form"')
         self.assertContains(page, 'class="approval-route-actions d-flex flex-wrap gap-2"')
+        self.assertContains(page, 'planning/plan_actions.js')
+        self.assertNotContains(
+            page,
+            "document.addEventListener('DOMContentLoaded',()=>{const dialog=",
+        )
         self.assertContains(page, 'Подтвердить маршрут и запустить')
         route = page.context['approval_route']
         data = {

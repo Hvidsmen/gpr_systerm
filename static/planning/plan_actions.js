@@ -1,4 +1,27 @@
 (() => {
+ if(!window.__approvalRouteDialogsBound){
+  window.__approvalRouteDialogsBound=true;
+  document.addEventListener('click',event=>{
+   if(!(event.target instanceof Element))return;
+   const open=event.target.closest('[data-open-approval-route]');
+   if(open){
+    event.preventDefault();
+    const scope=open.closest('[data-plan-action-header],[data-smg-action-header]')||document;
+    const dialog=scope.querySelector('[data-approval-route-dialog]');
+    if(!dialog||dialog.open)return;
+    if(typeof dialog.showModal==='function')dialog.showModal();
+    else dialog.setAttribute('open','');
+    return;
+   }
+   const close=event.target.closest('[data-close-approval-route]');
+   if(!close)return;
+   event.preventDefault();
+   const dialog=close.closest('[data-approval-route-dialog]');
+   if(!dialog)return;
+   if(typeof dialog.close==='function')dialog.close();
+   else dialog.removeAttribute('open');
+  });
+ }
  document.querySelectorAll('[popovertarget]').forEach(button=>button.addEventListener('click',()=>{
    const menu=document.getElementById(button.getAttribute('popovertarget'));if(!menu)return;
    const rect=button.getBoundingClientRect();menu.style.position='fixed';menu.style.inset='auto';menu.style.top=Math.min(rect.bottom+6,window.innerHeight-180)+'px';menu.style.right=Math.max(12,window.innerWidth-rect.right)+'px';
