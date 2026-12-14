@@ -211,7 +211,7 @@
         if (drag?.id !== event.pointerId) return;
         if (moved) {
           const form = document.getElementById(node.dataset.openEditor).querySelector('[data-node-position]');
-          form.elements.x.value = drag.left;
+          form.elements.x.value = Number(form.elements.x.value) + drag.left - drag.x;
           form.elements.y.value = drag.top;
           form.elements.return_anchor.value = '';
           form.requestSubmit();
