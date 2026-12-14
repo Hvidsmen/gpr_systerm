@@ -147,51 +147,79 @@
     viewport.addEventListener('pointerup', finishPan);
     viewport.addEventListener('pointercancel', finishPan);
 
-    if (svg.dataset.graphEditable === '1') {
-      svg.querySelectorAll('.approval-graph-node').forEach((node) => {
-        let drag = null;
-        const point = (event) => {
-          const value = svg.createSVGPoint();
-          value.x = event.clientX;
-          value.y = event.clientY;
-          return value.matrixTransform(svg.getScreenCTM().inverse());
-        };
-        node.addEventListener('pointerdown', (event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.stopPropagation();
-          const origin = point(event);
-          const match = node.getAttribute('transform').match(/[-\d.]+/g);
-          drag = {origin, x: Number(match?.[0] || 0), y: Number(match?.[1] || 0), moved: false};
-          node.setPointerCapture(event.pointerId);
-        });
-        node.addEventListener('pointermove', (event) => {
-          if (!drag) return;
-          const current = point(event);
-          const x = Math.round(drag.x + current.x - drag.origin.x);
-          const y = Math.round(drag.y + current.y - drag.origin.y);
-          drag.moved = drag.moved || Math.abs(current.x - drag.origin.x) + Math.abs(current.y - drag.origin.y) > 4;
-          node.setAttribute('transform', `translate(${x} ${y})`);
-          drag.current = {x, y};
-        });
-        node.addEventListener('pointerup', () => {
-          const href = node.closest('a')?.getAttribute('href');
-          const editor = href ? document.querySelector(href) : null;
-          const moved = drag?.moved;
-          if (moved && editor) {
-            const form = editor.querySelector('input[value="save_graph_node"]')?.form;
-            if (form) {
-              form.elements.x.value = drag.current.x;
-              form.elements.y.value = drag.current.y;
-              form.requestSubmit();
-            }
-          } else if (editor) {
-            editor.scrollIntoView({behavior: 'smooth', block: 'center'});
-          }
-          drag = null;
-        });
+    const editors = shell.querySelectorAll('dialog.graph-editor');
+    const openEditor = (id) => {
+      const dialog = document.getElementById(id);
+      if (!dialog || !shell.contains(dialog) || !dialog.matches('dialog.graph-editor') || dialog.open) return;
+      if (location.hash === '#' + id) {
+        const body = dialog.querySelector('.graph-editor-body');
+        document.querySelectorAll('.portal-messages .alert').forEach(alert => body.prepend(alert));
+      }
+      dialog.showModal();
+      dialog.scrollTop = 0;
+    };
+    editors.forEach(dialog => {
+      dialog.querySelector('[data-close-editor]').addEventListener('click', () => dialog.close());
+      dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return;
+        const r = dialog.getBoundingClientRect();
+        if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close();
       });
-    }
+      dialog.addEventListener('close', () => {
+        if (location.hash === '#' + dialog.id) history.replaceState(history.state, '', location.pathname + location.search);
+        shell.querySelector('[data-open-editor="' + dialog.id + '"]')?.focus({preventScroll:true});
+      });
+    });
+    shell.querySelectorAll('[data-open-editor]').forEach(node => {
+      let moved = false;
+      node.addEventListener('click', event => {
+        if (!moved || event.detail === 0) openEditor(node.dataset.openEditor);
+        moved = false;
+      });
+      if (!node.matches('.approval-graph-node')) return;
+      node.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openEditor(node.dataset.openEditor);
+        }
+      });
+      if (svg.dataset.graphEditable !== '1') return;
+      let drag = null;
+      node.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        event.preventDefault();
+        moved = false;
+        const {e: x, f: y} = node.transform.baseVal.consolidate().matrix;
+        drag = {x, y, startX: event.clientX, startY: event.clientY, id: event.pointerId};
+        node.setPointerCapture(event.pointerId);
+      });
+      node.addEventListener('pointermove', event => {
+        if (drag?.id !== event.pointerId) return;
+        const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+        if (!moved && Math.hypot(dx, dy) < 5) return;
+        moved = true;
+        const matrix = svg.getScreenCTM();
+        drag.left = Math.round(drag.x + dx / matrix.a);
+        drag.top = Math.round(drag.y + dy / matrix.d);
+        node.setAttribute('transform', `translate(${drag.left} ${drag.top})`);
+      });
+      node.addEventListener('pointercancel', () => {
+        if (drag) node.setAttribute('transform', `translate(${drag.x} ${drag.y})`);
+        drag = null;
+      });
+      node.addEventListener('pointerup', event => {
+        if (drag?.id !== event.pointerId) return;
+        if (moved) {
+          const form = document.getElementById(node.dataset.openEditor).querySelector('[data-node-position]');
+          form.elements.x.value = drag.left;
+          form.elements.y.value = drag.top;
+          form.elements.return_anchor.value = '';
+          form.requestSubmit();
+        }
+        drag = null;
+      });
+    });
+    if (editors.length && /^#graph-node-\d+$/.test(location.hash)) openEditor(location.hash.slice(1));
 
     requestAnimationFrame(() => {
       let restored = null;
