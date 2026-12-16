@@ -75,7 +75,7 @@ def enqueue(connection, actor=None, metadata_only=False, positions=False, employ
         claimed=OneCConnection.objects.filter(pk=connection.pk).filter(active_until__isnull=True).update(active_until=now+timedelta(minutes=20))
         if not claimed:return None
         report=({'employees_import':True} if employees else {'positions_import':True} if positions else
-            {'timesheets_import':True,'from_date':(timezone.localdate()-timedelta(days=45)).isoformat()} if timesheets else
+            {'timesheets_import':True,'from_date':(timezone.localdate()-timedelta(days=60)).isoformat()} if timesheets else
             {'uat_import':True,'from_date':uat_import_from.isoformat()} if uat_import_from else
             {'uat_discovery':True} if uat_discovery else {'metadata_only':True} if metadata_only else {})
         return OneCDiagnosticRun.objects.create(connection=connection,created_by=actor,server=connection.server,

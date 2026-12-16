@@ -129,13 +129,13 @@ class OneCTimesheetTests(TestCase):
             apply_timesheets(run, {**base, 'limited': True, 'timesheets': [{}]})
         self.assertTrue(ZupTimesheetEntry.objects.filter(pk=saved.pk).exists())
 
-    def test_approval_filter_fails_open_until_day_is_covered(self):
+    def test_linked_users_require_a_work_mark_for_auto_selection(self):
         role = Role.objects.get(code='MANAGER')
         first = User.objects.create_user(username='first-timesheet', company=self.company, role=role,
             timesheet_employee=self.employee)
         second = User.objects.create_user(username='second-timesheet', company=self.company, role=role,
             timesheet_employee=self.absent)
-        self.assertEqual(available_approvers([first, second], self.company, day=self.day), [first, second])
+        self.assertEqual(available_approvers([first, second], self.company, day=self.day), [])
         run = OneCDiagnosticRun.objects.create(
             connection=self.connection, server='sql', database='zup', status='DONE',
             report={'timesheets_import': True, 'from_date': self.day.isoformat(), 'to_date': self.day.isoformat()},
@@ -143,6 +143,35 @@ class OneCTimesheetTests(TestCase):
         ZupTimesheetEntry.objects.create(company=self.company, employee=self.employee, date=self.day,
             source_key='work', time_code='Я', hours=8, is_present=True, import_run=run)
         self.assertEqual(available_approvers([first, second], self.company, day=self.day), [first])
+
+    def test_last_three_distinct_dates_ignore_weekends_and_respect_absence(self):
+        from .approval_availability import recent_attendance
+        def add(offset, code, present=False, name=''):
+            return ZupTimesheetEntry.objects.create(company=self.company, employee=self.employee,
+                date=self.day-timedelta(days=offset), source_key=code, time_code=code,
+                time_name=name, is_present=present)
+        def status():
+            return recent_attendance(self.company, [self.employee.pk], self.day)[self.employee.pk]
+        add(-1, 'Я', True)
+        add(60, 'Я', True)
+        self.assertFalse(status()[0])
+        add(59, 'Я', True)
+        self.assertTrue(status()[0])
+        add(17, 'Я', True)
+        add(17, 'Н', True)
+        add(16, 'В')
+        add(15, 'В')
+        self.assertTrue(status()[0])
+        self.assertIn((self.day-timedelta(days=17)).strftime('%d.%m.%Y'), status()[1])
+        add(14, 'В')
+        self.assertFalse(status()[0])
+        add(13, 'Я', True)
+        for offset, code, text in [(12, 'ОТ', 'отпуск'), (11, 'Б', 'больничный'), (10, 'МВ', 'межвахта')]:
+            add(offset, code, code == 'МВ')
+            self.assertFalse(status()[0])
+            self.assertIn(text, status()[1])
+        add(9, 'Я', True)
+        self.assertTrue(status()[0])
 
     def test_real_register_wins_over_service_tables_and_obsolete_time_kind(self):
         report = self.diagnostic.report

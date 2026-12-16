@@ -132,7 +132,7 @@ def sync(schedule):
 
 
 @transaction.atomic
-def transition(user,schedule,action,comment=''):
+def transition(user,schedule,action,comment='',*,approval_data=None):
     from apps.projects.models import ConstructionObject
     scope=DailySchedule.objects.filter(pk=schedule.pk,company=user.company).values_list('construction_object_id',flat=True).get()
     ConstructionObject.objects.select_for_update().get(pk=scope,company=user.company)
@@ -144,14 +144,12 @@ def transition(user,schedule,action,comment=''):
         from .preparation import require_submission
         require_submission(user,schedule)
         from .approval_route import freeze
-        freeze(schedule)
+        saved_route = freeze(schedule, user, approval_data)
         if schedule.status!='DRAFT':raise ValidationError('На согласование отправляется только черновик СМГ.')
         if not requires_approval(schedule):raise ValidationError('Месячные итоги совпадают с ГПР: сохраните СМГ как оперативный план без нового согласования.')
         schedule.approval_round+=1
         review=DailyScheduleReview.objects.create(company=user.company,schedule=schedule,number=schedule.approval_round,fingerprint=estimate_review.signature(schedule),snapshot=list(schedule.entries.values('id','key','kind','label','metadata','original','rows','revision')),submitted_by=user)
         from apps.accounts.approval_routes import start as start_unified_route
-        from .preparation import record as preparation_record
-        saved_route=(preparation_record(schedule).approval_route or {})
         start_unified_route(schedule,'SMG',user,{code:(value if isinstance(value,list) else [value])
             for code,value in saved_route.items()},schedule.approval_round)
         schedule.status='SUBMITTED'

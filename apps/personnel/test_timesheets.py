@@ -93,24 +93,24 @@ class PersonnelTimesheetTests(TestCase):
         self.assertContains(self.client.get(self.url, {'month': '2026-12'}), 'портала (7)')
         self.assertNotContains(self.client.get(self.url, {'month': '2026-10'}), 'портала (7)')
 
-    def test_search_distinguishes_unloaded_day_no_row_and_work_for_approvers(self):
+    def test_search_uses_recent_dates_for_approvers(self):
         from apps.accounts.models import OneCConnection, OneCDiagnosticRun
         from apps.accounts.approval_availability import timesheet_day
 
         day = timesheet_day()
         person = Employee.objects.create(company=self.company, last_name='Фролова', zup_ref='3' * 32)
         params = {'q': 'Фролова'}
-        self.assertContains(self.client.get(self.url, params), 'загрузка за день не подтверждена')
+        self.assertContains(self.client.get(self.url, params), 'нет записей за 60 дней')
         connection = OneCConnection.objects.create(company=self.company, server='sql', database='zup')
         OneCDiagnosticRun.objects.create(connection=connection, server='sql', database='zup',
             status='DONE', report={'timesheets_import': True, 'from_date': day.isoformat(),
                                    'to_date': day.isoformat()})
         page = self.client.get(self.url, params)
-        self.assertContains(page, '— нет записи.')
+        self.assertContains(page, 'Автоматически не выбирается')
         self.assertContains(page, 'Нет связи с учётной записью портала')
         User.objects.filter(company=self.company, username='ADMIN').update(timesheet_employee=person)
         ZupTimesheetEntry.objects.create(company=self.company, employee=person, date=day,
                                          source_key='Я', is_present=True)
         page = self.client.get(self.url, params)
-        self.assertContains(page, 'есть отметка о работе')
+        self.assertContains(page, 'работал ' + day.strftime('%d.%m.%Y'))
         self.assertNotContains(page, 'Нет связи с учётной записью портала')

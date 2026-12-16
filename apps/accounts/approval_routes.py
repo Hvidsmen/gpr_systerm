@@ -128,7 +128,7 @@ def stage_applies(stage, document):
     return stage.include_ungrouped if group_id is None else group_id in group_ids
 
 
-def stage_pool(stage, document):
+def stage_pool(stage, document, *, include_all=False):
     from .approval_availability import available_approvers
     if stage.route.process in {'GPR', 'SMG'}:
         try:
@@ -140,9 +140,8 @@ def stage_pool(stage, document):
                 rows = assignments(document.company, stage.route.process, stage.code,
                                    construction_object=document.construction_object)
                 allowed = {row.user_id for row in rows}
-                return [u for u in planning_pool(document, stage.code, expected) if u.pk in allowed], rows
-            return available_approvers(
-                planning_pool(document, stage.code, expected), document.company), []
+                return [u for u in planning_pool(document, stage.code, expected, include_all=include_all) if u.pk in allowed], rows
+            return planning_pool(document, stage.code, expected, include_all=include_all), []
         except (ValidationError, AttributeError):
             pass
     construction_object, camp = document_scope(document)
@@ -152,7 +151,7 @@ def stage_pool(stage, document):
     for row in rows:
         if row.user.is_active and not row.user.archived_at and row.user.company_id == document.company_id:
             people[row.user_id] = row.user
-    return available_approvers(people.values(), document.company), rows
+    return available_approvers(people.values(), document.company, include_all=include_all), rows
 
 
 def stage_defaults(stage, document):
@@ -162,7 +161,9 @@ def stage_defaults(stage, document):
     return selected or (pool if len(pool) == 1 else [])
 
 
-def route_preview(document, process, selections=None):
+def route_preview(document, process, selections=None, *, actor=None):
+    from .approval_availability import can_override
+    manual = can_override(actor, document.company)
     route = ensure_template(document.company, process)
     selections = selections or {}
     result = []
@@ -179,11 +180,12 @@ def route_preview(document, process, selections=None):
         if not stage.is_active:
             continue
         applies = stage_applies(stage, document)
-        pool, members = stage_pool(stage, document) if applies else ([], [])
+        pool, members = stage_pool(stage, document, include_all=True) if applies else ([], [])
         # An empty mechanization branch is dormant. Attendance filtering must
         # never bypass a configured approval when everyone is absent.
         if process == 'MOVEMENT' and stage.code == 'MECHANIZATION' and not members:
             applies = False
+        primary_ids = {user.pk for user in pool}
         legacy_extra = []
         if (legacy_initial and process == 'MOVEMENT' and stage.code == 'MANAGER' and applies
                 and stage.decision_rule != 'LEAD_ONE'):
@@ -193,13 +195,16 @@ def route_preview(document, process, selections=None):
                 if row.user.is_active and not row.user.archived_at]
             pool = list(OrderedDict((user.pk, user) for user in [*pool, *legacy_extra]).values())
             from .approval_availability import available_approvers
-            pool = available_approvers(pool, document.company)
-            legacy_extra = [user for user in legacy_extra if user in pool]
-        legacy_unconfigured = (legacy_initial and applies and not pool and
+            pool = available_approvers(pool, document.company, include_all=True)
+        requested = selections.get(stage.code)
+        override_ids = {int(v) for v in (requested or []) if str(v).isdecimal()} if manual else set()
+        configured_pool = pool
+        pool = [person for person in pool if person.approval_available or person.pk in override_ids]
+        legacy_extra = [user for user in legacy_extra if user in pool]
+        legacy_unconfigured = (legacy_initial and applies and not configured_pool and
             not ApprovalAssignment.objects.filter(company=document.company, process=process,
                 stage_code=stage.code).exists())
-        requested = selections.get(stage.code)
-        if not applies and process == 'MOVEMENT':
+        if not applies:
             selected = []
         elif applies and stage.decision_rule == 'LEAD_ONE':
             # The initiator cannot remove the mandatory voter or narrow the second group.
@@ -210,7 +215,9 @@ def route_preview(document, process, selections=None):
             if len(selected) < 2:
                 raise ValidationError(f'Этап «{stage.name}». Нужен ещё один доступный согласующий.')
         elif requested is None:
-            selected = stage_defaults(stage, document) if applies else []
+            defaults = {row.user_id for row in members if row.is_default}
+            primary = [u for u in pool if u.pk in primary_ids]
+            selected = [u for u in primary if u.pk in defaults] or (primary if len(primary) == 1 else [])
             if legacy_extra:
                 selected = list(OrderedDict((user.pk, user) for user in [*selected, *legacy_extra]).values())
         else:
@@ -230,8 +237,8 @@ def route_preview(document, process, selections=None):
     return result
 
 
-def require_route(document, process, selections=None):
-    rows = route_preview(document, process, selections)
+def require_route(document, process, selections=None, *, actor=None):
+    rows = route_preview(document, process, selections, actor=actor)
     missing = [row['label'] for row in rows if row['missing']]
     if missing:
         raise ValidationError('Перед запуском выберите согласующих: ' + ', '.join(missing) + '.')
@@ -282,7 +289,7 @@ def _finish_or_advance(instance, actor):
 
 @transaction.atomic
 def start(document, process, initiator, selections=None, round_number=1):
-    rows = require_route(document, process, selections)
+    rows = require_route(document, process, selections, actor=initiator)
     template = ensure_template(document.company, process, initiator)
     document_type, document_id, label, url = document_identity(document, process)
     previous = list(ApprovalRouteInstance.objects.select_for_update().filter(company=document.company, process=process,
@@ -318,6 +325,8 @@ def start(document, process, initiator, selections=None, round_number=1):
             'node_key': row['node_key'], 'launch_mode': row['launch_mode'], 'parallel_group': row['parallel_group'],
             'decision_rule': source.decision_rule, 'lead_user_id': source.lead_user_id, 'required': source.is_required,
             'pool': [user.pk for user in row['pool']], 'assignees': [user.pk for user in row['selected']],
+            'attendance': [{'user_id': u.pk, 'note': u.approval_note, 'manual': not u.approval_available}
+                           for u in row['selected']],
             'applies': row['applies']})
     instance.snapshot = snapshot
     instance.save(update_fields=['snapshot', 'updated_at'])
