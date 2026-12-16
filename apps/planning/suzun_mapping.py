@@ -63,6 +63,12 @@ def auto_choice(row, options):
             continue
         if matches_name(item, row['name']) or (row.get('original') and matches_name(item, row['original'])):
             found.append(label)
+    # A facility row identifies the individual work inside its matching package.
+    if row.get('facility') and row['kind'] == 'work' and len(found) == 2:
+        items = [label for label in found if options[label][0] == 'item']
+        packages = [options[label][1] for label in found if options[label][0] == 'work']
+        if items and packages and options[items[0]][1].project_work_id == packages[0].pk:
+            return items
     if len(found) > 1 and row['kind'] != 'work':
         found = [label for label in found if name_key(options[label][2]) == name_key(row['section'])] or found
     return found
