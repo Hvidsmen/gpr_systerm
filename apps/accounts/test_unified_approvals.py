@@ -276,12 +276,74 @@ class UnifiedApprovalTests(TestCase):
         self.assertEqual(response.context['settings_process'], 'GPR')
         self.assertEqual(len(response.context['routes']), 1)
         self.assertEqual(response.context['routes'][0]['route'].process, 'GPR')
+        self.assertNotContains(response, 'href="?tab=settings&amp;view=table&amp;process=SMG"')
+        self.assertContains(response, 'ГПР / СМГ')
         for code, label in ApprovalAssignment.PROCESS_CHOICES:
+            if code == 'SMG':
+                continue
             self.assertContains(response,
                 f'href="?tab=settings&amp;view=table&amp;process={code}"')
             self.assertContains(response, label)
         self.assertContains(response,
             'href="?tab=settings&amp;view=graph&amp;process=GPR"')
+
+    def test_plan_settings_share_table_graph_and_separate_document_snapshots(self):
+        from apps.planning.models import DailySchedule, GlobalPlanVersion
+        from .approval_routes import start
+
+        self.client.force_login(self.admin)
+        url = reverse('accounts:approval_center') + '?tab=settings&process=SMG'
+        route = ensure_template(self.company, 'SMG', self.admin)
+        self.assertEqual(route, ensure_template(self.company, 'GPR'))
+        page = self.client.get(url + '&view=graph')
+        self.assertEqual(page.context['settings_process'], 'GPR')
+        self.assertContains(page, 'Граф маршрута ГПР / СМГ')
+        self.assertEqual(page.context['routes'][0]['graph'], published_revision(route))
+
+        plan = GlobalPlanVersion(pk=123, company=self.company, construction_object=self.object, title='План')
+        schedule = DailySchedule(pk=123, company=self.company, construction_object=self.object, name='График')
+        selections = {stage.code: [self.admin.pk] for stage in route.stages.all()}
+        first = start(plan, 'GPR', self.admin, selections)
+        stage = route.stages.get(code='RMM')
+        response = self.client.post(url, {
+            'action': 'save_stage', 'stage_id': stage.pk, 'name': 'Проверка РММ',
+            'position': '10', 'launch_mode': 'PARALLEL', 'parallel_group': 'PLAN_SERVICES',
+            'decision_rule': 'ALL', 'is_active': 'on', 'is_required': 'on',
+            'construction_object': self.object.pk,
+        })
+        self.assertIn('process=GPR', response.url)
+        stage.refresh_from_db()
+        self.assertEqual(stage.construction_object_id, self.object.pk)
+        from apps.planning.approval_route import configured_stages
+        for document in (plan, schedule):
+            self.assertEqual(dict(configured_stages(document))['RMM'][0], 'Проверка РММ')
+        second = start(schedule, 'SMG', self.admin, selections)
+        first.refresh_from_db()
+        self.assertEqual(first.status, 'ACTIVE')
+        self.assertEqual(first.template_id, second.template_id)
+        self.assertEqual(first.snapshot['process'], 'GPR')
+        self.assertEqual(second.snapshot['process'], 'SMG')
+        self.assertEqual(first.stages.get(code='RMM').decision_rule, 'ANY')
+        self.assertEqual(second.stages.get(code='RMM').decision_rule, 'ALL')
+        self.assertEqual(second.stages.get(code='RMM').name, 'Проверка РММ')
+
+    def test_legacy_plan_templates_prefer_gpr_and_preserve_smg_history(self):
+        from .models import ApprovalRouteTemplate
+        from apps.planning.task_templates import catalogue
+
+        route = ensure_template(self.company, 'GPR', self.admin)
+        legacy = ApprovalRouteTemplate.objects.create(company=self.company, process='SMG', name='Старый СМГ')
+        self.assertEqual(ensure_template(self.company, 'SMG'), route)
+        self.client.force_login(self.admin)
+        page = self.client.post(reverse('accounts:approval_center') + '?tab=settings&process=SMG',
+                                {'action': 'create_graph_draft', 'route_id': legacy.pk})
+        self.assertEqual(page.status_code, 404)
+        self.assertFalse(legacy.graph_revisions.exists())
+        items = catalogue(self.company)['approval_task_templates']
+        self.assertEqual(sum(row['source'] == 'ГПР / СМГ' for row in items), 8)
+        route.is_active = False
+        route.save()
+        self.assertEqual(ensure_template(self.company, 'GPR'), legacy)
 
     def test_graph_pool_add_returns_to_the_same_graph_node(self):
         self.client.force_login(self.admin)

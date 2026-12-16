@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.permissions import role_codes
-from .approval_assignments import assignments
+from .approval_assignments import PLAN_PROCESSES, assignments
 from .models import (
     ApprovalAssignment, ApprovalNotice, ApprovalRouteAssignee, ApprovalRouteEvent,
     ApprovalRouteInstance, ApprovalRouteInstanceStage, ApprovalRouteTemplate,
@@ -17,16 +17,6 @@ from .models import (
 
 DEFAULT_STAGES = {
     'GPR': [
-        ('PROJECT', 'Руководитель проекта / начальник участка', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
-        ('PRODUCTION', 'Работы', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
-        ('HR', 'Должности', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
-        ('TECH', 'Техника и ГСМ', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
-        ('RMM', 'Служба РММ', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
-        ('SECURITY', 'Служба безопасности', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
-        ('SBO', 'Служба СБО', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
-        ('CEO', 'Финальное утверждение', 20, 'SEQUENTIAL', '', 'ANY', True),
-    ],
-    'SMG': [
         ('PROJECT', 'Руководитель проекта / начальник участка', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
         ('PRODUCTION', 'Работы', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
         ('HR', 'Должности', 10, 'PARALLEL', 'PLAN_SERVICES', 'ANY', True),
@@ -58,9 +48,23 @@ DEFAULT_STAGES = {
 }
 
 
+def settings_process(process):
+    return 'GPR' if process in PLAN_PROCESSES else process
+
+
+def active_templates(company):
+    """Prefer GPR for new launches, retaining an SMG-only company's existing graph."""
+    routes = ApprovalRouteTemplate.objects.filter(company=company, is_active=True)
+    return routes.exclude(process='SMG', company_id__in=routes.filter(process='GPR').values('company_id'))
+
+
 def ensure_template(company, process, actor=None):
     labels = dict(ApprovalAssignment.PROCESS_CHOICES)
-    route = ApprovalRouteTemplate.objects.filter(company=company, process=process, is_active=True).first()
+    process = settings_process(process)
+    if process == 'GPR':
+        route = active_templates(company).filter(process__in=PLAN_PROCESSES).first()
+    else:
+        route = ApprovalRouteTemplate.objects.filter(company=company, process=process, is_active=True).first()
     if route:
         return route
     route = ApprovalRouteTemplate.objects.create(company=company, process=process,

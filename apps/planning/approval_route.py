@@ -34,7 +34,7 @@ def configured_stages(owner):
     from apps.accounts.approval_routes import ensure_template, stage_applies
     route = ensure_template(owner.company, process(owner))
     definitions = PROCESS_STAGES[process(owner)][1]
-    return [(stage.code, definitions[stage.code]) for stage in route.stages.filter(is_active=True)
+    return [(stage.code, (stage.name, definitions[stage.code][1])) for stage in route.stages.filter(is_active=True)
         if stage.code in definitions and stage_applies(stage, owner)]
 
 
