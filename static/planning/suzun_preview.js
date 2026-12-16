@@ -41,6 +41,37 @@
     checkbox.value = select.value;
   });
 
+  for (const table of document.querySelectorAll('.suzun-grid')) {
+    if (!table.querySelector('[data-resource-total]')) continue;
+    const updateTotals = () => {
+      const groups = new Map();
+      for (const row of table.tBodies[0].rows) {
+        const target = row.querySelector('select').value;
+        const skip = row.querySelector('[name^="skip_"]').checked;
+        for (const output of row.querySelectorAll('[data-resource-total]')) {
+          output.textContent = '';
+          if (skip || !target) continue;
+          const cell = output.closest('td');
+          const value = Number(cell.querySelector('input').value.replace(/\s/g, '').replace(',', '.'));
+          if (!Number.isInteger(value) || value <= 0) continue;
+          const key = cell.cellIndex + ':' + target;
+          if (!groups.has(key)) groups.set(key, {sum: 0, outputs: []});
+          const group = groups.get(key);
+          group.sum += value;
+          group.outputs.push(output);
+        }
+      }
+      for (const {sum, outputs} of groups.values()) {
+        if (outputs.length > 1) {
+          for (const output of outputs) output.textContent = 'Итого ' + sum;
+        }
+      }
+    };
+    table.addEventListener('input', updateTotals);
+    table.addEventListener('change', updateTotals);
+    updateTotals();
+  }
+
   for (const header of document.querySelectorAll('[data-month-field]')) {
     const field = document.getElementById('id_' + header.dataset.monthField);
     if (!field) continue;

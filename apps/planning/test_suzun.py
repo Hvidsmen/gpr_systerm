@@ -45,14 +45,14 @@ class SuzunTests(TestCase):
         cls.master = Brigade.objects.create(company=cls.company, name='Мастер')
         cls.url = reverse('planning:gpr_excel_import')
 
-    def upload(self, user=None, sheets=None):
+    def upload(self, user=None, sheets=None, resource_count=1):
         self.client.force_login(user or self.admin)
         with patch('apps.planning.gpr_excel.workbook_sheets', return_value=sheets or sample()):
             page = self.client.post(self.url, {'construction_object': self.obj.pk,
                                     'file': SimpleUploadedFile('plan.xlsx', b'example')})
         self.assertContains(page, 'Сумма по дням')
         self.assertContains(page, 'Округлено вверх')
-        self.assertEqual(page.context['counts'], dict(work=2, labor=1, equipment=1))
+        self.assertEqual(page.context['counts'], dict(work=2, labor=resource_count, equipment=resource_count))
         data = dict(action='apply', preview_token=page.context['token'], month_0='2027-01-01', month_1='2027-02-01')
         for line in page.context['lines']:
             data[f"map_{line['row']}"] = line['selected']
@@ -99,6 +99,28 @@ class SuzunTests(TestCase):
         self.assertEqual(page.context['issues'], 1)
         self.assertNotContains(page, variant.name)
         self.assertFalse(PlanningWorkspace.objects.exists())
+
+    def test_sum_mapped_resources_per_month_after_edits_and_skips(self):
+        sheets = sample()
+        rows = sheets[1][1]
+        for source in (8, 11):
+            extra = rows[source].copy()
+            extra[2], extra[14], extra[-1] = 'Другая строка', 3, 6
+            rows.insert(-1, extra)
+        data = self.upload(sheets=sheets, resource_count=2)
+        data.update(map_13=data['map_9'], map_14=data['map_12'], amount_12_0='5')
+        overflow = self.client.post(self.url, dict(data, amount_13_0='2147483647'))
+        self.assertContains(overflow, 'превышает допустимую численность')
+        self.assertFalse(PlanningWorkspace.objects.exists())
+        checked = self.client.post(self.url, dict(data, action='check', skip_13='on'))
+        self.assertEqual(checked.context['issues'], 0)
+        equipment = [r for r in checked.context['resolved'] if r['kind'] == 'equipment']
+        self.assertEqual([r['quantity'] for r in equipment], ['2'])
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        allocations = ResourceMonthAllocation.objects.order_by('month')
+        self.assertEqual(list(allocations.filter(brigade=self.master).values_list('count', flat=True)), [8, 6])
+        self.assertEqual(list(allocations.filter(equipment_type=self.crane).values_list('count', flat=True)), [5, 6])
 
     def test_unknown_and_wrong_catalog_can_be_fixed_before_commit(self):
         self.crane.name = 'Автокран'
