@@ -148,6 +148,8 @@ def apply_gpr(user, obj, payload, dates, nonce, target_version=None, decisions=N
         target = cached.get(cache_key)
         if target is None:
             target = model.objects.select_for_update().get(pk=row['target_id'],company=user.company,merge_source__isnull=True,is_active=True)
+            if suzun and row['kind'] == 'equipment' and target.parent_id:
+                raise ValidationError('Выберите технику для планирования вместо конкретной модели.')
             cached[cache_key] = target
         identity = {'brigade':target} if row['kind']=='labor' else {'equipment_type':target,'equipment_number':row.get('equipment_number','')}
         allocation = ResourceMonthAllocation(company=user.company,version=version,month=month,kind=row['kind'],count=int(number(row['quantity'],count=True)),**identity)
