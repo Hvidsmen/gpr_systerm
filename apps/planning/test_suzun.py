@@ -137,3 +137,29 @@ class SuzunTests(TestCase):
         self.assertEqual(self.client.post(confirm, data).status_code, 302)
         self.assertEqual(version.work_allocations.get().quantity, 764)
         self.assertEqual(PlanningWorkspace.objects.count(), 1)
+
+    def test_facility_path_and_running_metre_alias(self):
+        package = self.works[1]
+        package.name = 'Кабельная сеть'
+        package.unit = 'комплекс'
+        package.save()
+        ProjectWorkItem.objects.create(company=self.company, project_work=package, name='Монтаж', unit='м.п.')
+        data = self.upload()
+        self.assertIn('УЗА 33 / Кабельная сеть / Монтаж · м.п.', data['map_5'])
+        self.assertNotIn(self.section.name, data['map_5'])
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+
+    def test_incompatible_units_visible_but_cannot_be_applied(self):
+        for package in self.works:
+            package.unit = 'км'
+            package.save()
+        data = self.upload()
+        self.assertEqual(data['map_5'], '')
+        page = self.client.post(self.url, data)
+        self.assertContains(page, 'Нет доступных работ с единицей «м»')
+        option = next(x for x in page.context['directory'] if x['place'] == 'УЗА 33')
+        self.assertEqual(option['unit'], 'км')
+        data['map_5'] = option['label']
+        data['skip_6'] = 'on'
+        self.assertEqual(self.client.post(self.url, data).context['issues'], 1)
+        self.assertFalse(PlanningWorkspace.objects.exists())
