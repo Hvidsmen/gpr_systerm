@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}?v=tree-2"></script>{% endblock %}
+{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}?v=tree-3"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">Сузун · Проверка сопоставлений ГПР</h1>
 {% if target_version %}<p><strong>{{ target_version.workspace.name }} · v{{ target_version.version_number }}</strong> · {{ target_version.start_date }} — {{ target_version.end_date }}</p>{% endif %}
@@ -20,7 +20,7 @@
 <input type="hidden" name="preview_token" value="{{ token }}">
 <h2 class="h5">Месяцы</h2>
 {% include 'forms/fields.html' with form=month_form %}
-<p>Выберите запись справочника по названию. Работы показаны по пути «Комплексный объект / Комплексная работа / Работа». Сначала идут подходящие позиции для указанного УЗА. Серым отмечены несовместимые единицы и позиции без привязки к объекту УЗА. Если позиция не нужна, отметьте «Пропустить». Нулевой объём пропускается. Справочники и факт сохраняются без изменений. Предпросмотр действует один час.</p>
+<p>Выберите запись справочника по названию. Работы показаны по пути «Комплексный объект / Комплексная работа / Работа». Сначала идут подходящие позиции для указанного УЗА. Для строк в штуках можно вручную выбрать комплекты и подтвердить объёмы без автоматического пересчёта. Серым отмечены несовместимые единицы и позиции без привязки к объекту УЗА. Если позиция не нужна, отметьте «Пропустить». Нулевой объём пропускается. Справочники и факт сохраняются без изменений. Предпросмотр действует один час.</p>
 <template id="work-directory">
   <option value="">Выберите из справочника</option>
   {% for option in directory %}<option value="{{ option.label }}" data-unit="{{ option.unit }}" data-place="{{ option.place }}" data-item="{{ option.item|yesno:'1,0' }}" data-search-aliases="{{ option.place }}">{{ option.label }}</option>{% empty %}<option disabled>Нет доступных работ в выбранном объекте</option>{% endfor %}
@@ -63,6 +63,12 @@
       <option value="">Выберите из справочника</option>
       {% if line.selected %}<option selected value="{{ line.selected }}">{{ line.selected }}</option>{% endif %}
     </select>
+    {% if line.unit_key == 'шт' %}
+      <label data-set-confirm {% if not line.manual_set %}hidden{% endif %}>
+        <input type="checkbox" name="confirm_set_{{ line.row }}" value="{{ line.selected }}" {% if line.confirmed %}checked{% endif %}>
+        Подтверждаю объёмы по месяцам в комплектах. В Excel указаны штуки. Проверьте числа, пересчёта нет.
+      </label>
+    {% endif %}
     {% for error in line.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
     <label class="mt-1"><input type="checkbox" name="skip_{{ line.row }}" {% if line.skip %}checked{% endif %}> Пропустить</label>
   </td>
