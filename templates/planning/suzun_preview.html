@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}?v=tree-4"></script>{% endblock %}
+{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}?v=tree-5"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">Сузун · Проверка сопоставлений ГПР</h1>
 {% if target_version %}<p><strong>{{ target_version.workspace.name }} · v{{ target_version.version_number }}</strong> · {{ target_version.start_date }} — {{ target_version.end_date }}</p>{% endif %}
@@ -9,7 +9,7 @@
 <p>Работы и объекты — {{ counts.work|default:0 }} · Техника — {{ counts.equipment|default:0 }} · Должности — {{ counts.labor|default:0 }}</p>
 <div class="alert alert-info">
   Объёмы УЗА заменяют общий итог работы. При пустой месячной ячейке суммируются дни.
-  Персонал и техника взяты из итогового блока на первое число месяца.
+  Персонал и техника взяты из итогового блока на первое число месяца. Строки с одной должностью или видом техники суммируются по месяцам.
   {% if planner %}<strong>Ваша роль позволяет загрузить только работы. Ресурсы проходят проверку без записи.</strong>{% endif %}
 </div>
 {% if calculated or rounded %}
@@ -76,6 +76,7 @@
   <td>
     {% if cell %}
       <input class="form-control form-control-sm text-end" name="{{ cell.field }}" inputmode="decimal" value="{{ cell.raw }}" aria-label="Объём строки {{ line.row }}, {{ line.unit }}">
+      {% if line.kind != 'work' %}<small class="d-block text-primary" data-resource-total></small>{% endif %}
       {% if cell.note %}<small class="text-warning-emphasis d-block">{{ cell.note }}</small>{% endif %}
       {% if cell.original != cell.raw %}<small>Было {{ cell.original }}</small>{% endif %}
     {% else %}<span class="text-muted">—</span>{% endif %}

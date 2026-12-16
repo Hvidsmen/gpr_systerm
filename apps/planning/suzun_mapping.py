@@ -106,7 +106,8 @@ def review(user, obj, payload, data=None):
     lists = {}
     lines = {}
     resolved = []
-    seen = {}
+    seen_works = {}
+    resources = {}
     methods = {}
     for entry in payload['entries']:
         index, col, kind = entry['row'], entry['column'], entry['kind']
@@ -167,14 +168,27 @@ def review(user, obj, payload, data=None):
             continue
         target_type, target, _ = options[line['selected']]
         identity = target_type, target.pk, col
-        if identity in seen:
-            line['errors'].append(f"Совпадение со строкой {seen[identity]} за {entry['month'][:7]}")
-        seen[identity] = index
+        if kind in ('equipment', 'labor') and identity in resources:
+            resource = resources[identity]
+            total = Decimal(resource['quantity']) + quantity
+            try:
+                number(total, count=True)
+            except ValidationError:
+                line['errors'].append(f"Сумма со строкой {resource['row']} превышает допустимую численность.")
+            else:
+                resource['quantity'] = str(total)
+            continue
         if kind == 'work':
+            if identity in seen_works:
+                line['errors'].append(f"Совпадение со строкой {seen_works[identity]} за {entry['month'][:7]}")
+            seen_works[identity] = index
             work_id = target.project_work_id if target_type == 'item' else target.pk
             if methods.setdefault((work_id, col), target_type) != target_type:
                 line['errors'].append('В одном месяце выбраны комплекс целиком и его подработы.')
-        resolved.append(dict(entry, target_type=target_type, target_id=target.pk, quantity=str(quantity)))
+        result = dict(entry, target_type=target_type, target_id=target.pk, quantity=str(quantity))
+        if kind in ('equipment', 'labor'):
+            resources[identity] = result
+        resolved.append(result)
     first = next((line for line in lines.values() if line['errors']), None)
     if first:
         first['first_issue'] = True
