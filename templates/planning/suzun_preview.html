@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}"></script>{% endblock %}
+{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}?v=tree-1"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">Сузун · Проверка сопоставлений ГПР</h1>
 {% if target_version %}<p><strong>{{ target_version.workspace.name }} · v{{ target_version.version_number }}</strong> · {{ target_version.start_date }} — {{ target_version.end_date }}</p>{% endif %}
@@ -20,7 +20,11 @@
 <input type="hidden" name="preview_token" value="{{ token }}">
 <h2 class="h5">Месяцы</h2>
 {% include 'forms/fields.html' with form=month_form %}
-<p>Выберите запись справочника по названию. Для работ в списке указаны объект и раздел. Если позиция не нужна, отметьте «Пропустить». Нулевой объём пропускается. Справочники и факт сохраняются без изменений. Предпросмотр действует один час.</p>
+<p>Выберите запись справочника по названию. Работы показаны по пути «Комплексный объект / Комплексная работа / Работа». Сначала идут подходящие позиции для указанного УЗА. Серым отмечены несовместимые единицы и позиции без привязки к объекту УЗА. Если позиция не нужна, отметьте «Пропустить». Нулевой объём пропускается. Справочники и факт сохраняются без изменений. Предпросмотр действует один час.</p>
+<template id="work-directory">
+  <option value="">Выберите из справочника</option>
+  {% for option in directory %}<option value="{{ option.label }}" data-unit="{{ option.unit }}" data-place="{{ option.place }}" data-item="{{ option.item|yesno:'1,0' }}" data-search-aliases="{{ option.place }}">{{ option.label }}</option>{% empty %}<option disabled>Нет доступных работ в выбранном объекте</option>{% endfor %}
+</template>
 {% for code, labels in lists %}
 <template id="{{ code }}">
   <option value="">Выберите из справочника</option>
@@ -55,7 +59,7 @@
     {% if line.parent_row %}<small class="d-block text-muted">Работа из строки {{ line.parent_row }}</small>{% endif %}
   </td>
   <td>
-    <select class="form-select" aria-label="{{ line.label }}, строка {{ line.row }}" name="map_{{ line.row }}" data-options-template="{{ line.catalog }}">
+    <select class="form-select" aria-label="{{ line.label }}, строка {{ line.row }}" name="map_{{ line.row }}" data-options-template="{{ line.catalog }}"{% if line.kind == 'work' %} data-unit="{{ line.unit_key }}" data-place="{{ line.facility|default:'' }}"{% endif %}>
       <option value="">Выберите из справочника</option>
       {% if line.selected %}<option selected value="{{ line.selected }}">{{ line.selected }}</option>{% endif %}
     </select>

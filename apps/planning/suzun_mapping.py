@@ -23,8 +23,11 @@ def catalogs(user, obj):
     units = aliases(user.company)
 
     def unit_key(value):
-        value = value.rstrip(' .')
-        return name_key(units.get(value, value)).replace('комлекс', 'комплекс')
+        symbol = units.get(value, units.get(value.rstrip(' .'), value))
+        key = name_key(symbol).replace('комлекс', 'комплекс')
+        if key.replace('.', '').replace(' ', '') in {'м', 'мп', 'пм', 'погм', 'мпог', 'метр', 'метры', 'метров'}:
+            return 'м'
+        return key
 
     choices = defaultdict(dict)
     works = planning_works(ProjectWork.objects.filter(company=user.company,
@@ -33,13 +36,14 @@ def catalogs(user, obj):
         queryset=ProjectWorkItem.objects.filter(company=user.company)))
     for work in works:
         place = work.complex_object.name if work.complex_object_id else ''
-        path = ' / '.join(filter(None, (place, work.section.name, work.name)))
+        path = f'{place or work.section.name} / {work.name}'
+        category = 'комплекс' if work.kind == 'COMPOSITE' else 'работа'
         allowed = allowed_item_ids(work, user)
         if all(item.pk in allowed for item in work.items.all()):
-            choices['work', unit_key(work.unit)][f'{path} · работа #{work.pk}'] = ('work', work, place)
+            choices['work', unit_key(work.unit)][f'{path} · {work.unit or "без ед."} · {category} #{work.pk}'] = ('work', work, place)
         for item in work.items.all():
             if item.pk in allowed:
-                label = f'{path} / {item.name} · подработа #{item.pk}'
+                label = f'{path} / {item.name} · {item.unit} · подработа #{item.pk}'
                 choices['work', unit_key(item.unit)][label] = ('item', item, place)
     for kind, model, field in [('labor', Brigade, 'group'), ('equipment', EquipmentType, 'category')]:
         for item in model.objects.filter(company=user.company, is_active=True,
@@ -64,10 +68,16 @@ def auto_choice(row, options):
 
 def review(user, obj, payload, data=None):
     choices, unit_key = catalogs(user, obj)
-    # A facility row must resolve to an actual work package or item on a facility.
+    # Send the full work directory once. Only compatible choices may be posted.
+    directory = []
+    has_facilities = False
     for (kind, unit), options in list(choices.items()):
         if kind == 'work':
             choices['facility', unit] = {label: option for label, option in options.items() if option[2]}
+            has_facilities |= bool(choices['facility', unit])
+            for label, (target_type, target, place) in options.items():
+                directory.append(dict(label=label, unit=unit, place=facility(place), item=target_type == 'item'))
+    directory.sort(key=lambda option: option['label'].casefold())
     lists = {}
     lines = {}
     resolved = []
@@ -82,12 +92,24 @@ def review(user, obj, payload, data=None):
             suggested = matches[0] if len(matches) == 1 else ''
             selected = data.get(f'map_{index}', '') if data is not None else suggested
             skip = data is not None and data.get(f'skip_{index}') == 'on'
-            list_id = lists.setdefault(key, f'catalog-{len(lists)}')
-            line = lines[index] = dict(entry, selected=selected, skip=skip, catalog=list_id,
+            list_id = 'work-directory' if kind == 'work' else lists.setdefault(key, f'catalog-{len(lists)}')
+            line = lines[index] = dict(entry, selected=selected, skip=skip, catalog=list_id, unit_key=key[1],
                                       values=[], errors=[], suggested=suggested, label=KINDS[kind])
             if not skip and selected not in options:
-                line['errors'].append('Несколько вариантов' if not selected and len(matches) > 1
-                                      else 'Выберите соответствие из списка')
+                if not options and kind == 'work':
+                    if not directory:
+                        reason = 'В выбранном строительном объекте нет доступных работ.'
+                    elif entry.get('facility') and not has_facilities:
+                        reason = 'Нет работ, связанных с комплексными объектами. Проверьте раздел и привязку работ.'
+                    else:
+                        reason = f'Нет доступных работ с единицей «{entry["unit"]}». Проверьте единицы в справочнике.'
+                elif not options:
+                    reason = 'В справочнике нет доступных позиций.'
+                elif not selected and len(matches) > 1:
+                    reason = 'Несколько вариантов'
+                else:
+                    reason = 'Выберите соответствие из списка'
+                line['errors'].append(reason)
         line = lines[index]
         field = f'amount_{index}_{col}'
         raw = data.get(field, entry['quantity']) if data is not None else entry['quantity']
@@ -118,7 +140,7 @@ def review(user, obj, payload, data=None):
     if first:
         first['first_issue'] = True
     issues = sum(bool(line['errors']) for line in lines.values())
-    return dict(lines=lines.values(), lists=[(code, choices[key].keys()) for key, code in lists.items()],
+    return dict(lines=lines.values(), directory=directory, lists=[(code, choices[key].keys()) for key, code in lists.items()],
                 issues=issues, resolved=resolved)
 
 

@@ -156,7 +156,9 @@
         const template = document.getElementById(source);
         if (template instanceof HTMLTemplateElement) {
           const value = this.select.value;
-          this.select.replaceChildren(template.content.cloneNode(true));
+          const options = template.content.cloneNode(true);
+          this.select.dispatchEvent(new CustomEvent('prepare-select-options', {bubbles:true, detail:options}));
+          this.select.replaceChildren(options);
           this.select.value = value;
           if (this.select.selectedIndex < 0) this.select.selectedIndex = 0;
           delete this.select.dataset.optionsTemplate;
