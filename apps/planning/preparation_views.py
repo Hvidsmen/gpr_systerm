@@ -116,8 +116,11 @@ class PreparationView(View):
                 elif action=='delegate_services':
                     if not preparation.service_context(request.user,owner,record)['can_delegate_services']:raise PermissionDenied
                     if service_form.is_valid():
-                        preparation.delegate_services(request.user,owner,service_form.assignees())
-                        messages.success(request,'Задания переданы выбранным сотрудникам профильных служб.')
+                        saved=preparation.delegate_services(request.user,owner,service_form.assignees())
+                        if saved.services_dispatched_at==record.services_dispatched_at:
+                            messages.info(request,'Назначения не изменились. Для повторной отправки нажмите «Повторно отправить задания служб».')
+                        else:
+                            messages.success(request,'Задания переданы выбранным сотрудникам профильных служб.')
                         if self.kind=='smg' and request.POST.get('return_to_smg')=='1':return redirect('planning:daily_schedule_detail',pk=owner.pk)
                         return redirect(reverse('planning:workspace_edit' if owner.workspace_id else 'planning:global_detail',args=[owner.pk])+'#work-resources' if self.kind=='gpr' else request.path)
                 elif action=='repeat_services':

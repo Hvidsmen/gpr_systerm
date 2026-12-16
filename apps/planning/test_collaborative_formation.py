@@ -491,6 +491,53 @@ class CollaborativeFormationTests(TestCase):
         self.assertRedirects(response,page,fetch_redirect_response=False)
         self.assertTrue(preparation.services_current(schedule))
 
+    def test_first_dispatch_after_gpr_return_requires_fresh_service_decisions(self):
+        from .test_gpr_ui import SingleGPRTests
+        group=BrigadeGroup.objects.create(company=self.company,name='Службы после возврата')
+        users={}
+        for role in preparation.PROFILE_SERVICE_ROLES:
+            users[role]=self.approvers[role]
+            PlanFormationRule.objects.create(company=self.company,process='GPR',role_code=role,
+                resource_kind='equipment' if role=='TECH_HEAD' else 'labor',group=None if role=='TECH_HEAD' else group)
+        record=self.delegate(assignees=users)
+        for actor in users.values():
+            preparation.service_ready(actor,self.version)
+        self.check_estimate(self.version)
+        preparation.ready(self.manager,self.version)
+        version=GlobalPlanService.transition(self.version,self.manager,'submit')
+        version=GlobalPlanService.transition(version,self.approvers['PRODUCTION_HEAD'],'reject','Уточните объёмы')
+        version=SingleGPRTests.finish_parallel_after_production_return(self,version)
+        self.assertEqual(version.status,'REJECTED')
+        old_ids=list(preparation.service_tasks(version,record).values_list('pk',flat=True))
+        self.assertEqual(len(old_ids),3)
+        # A previous release updated this timestamp even when it kept every old decision.
+        from django.utils import timezone
+        record.services_dispatched_at=timezone.now()
+        record.save(update_fields=['services_dispatched_at'])
+        self.client.force_login(self.manager)
+        url=reverse('planning:preparation_gpr',args=[version.pk])
+        data={'action':'delegate_services',**{'service_'+role:user.pk for role,user in users.items()}}
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        record.refresh_from_db()
+        current=preparation.service_tasks(version,record)
+        self.assertEqual(current.filter(status='OPEN').count(),3)
+        self.assertEqual(preparation.service_tasks(version,record,all_rounds=True).filter(pk__in=old_ids,status='DONE').count(),3)
+        self.assertEqual(TaskEmailNotice.objects.filter(task__in=current,status='PENDING').count(),3)
+        self.assertFalse(record.services_fingerprint)
+        self.assertIsNone(record.resources_ready_at)
+        self.assertFalse(preparation.services_current(version,record))
+        preparation.service_ready(users['RMM_SERVICE'],version)
+        self.client.post(url,data)
+        record.refresh_from_db()
+        self.assertEqual(record.services_round,2)
+        self.assertEqual(current.get(target_role='RMM_SERVICE').status,'DONE')
+        for role in ['TECH_HEAD','SBO_HEAD']:
+            preparation.service_ready(users[role],version)
+        self.client.post(url,data)
+        record.refresh_from_db()
+        self.assertEqual(record.services_round,2)
+        self.assertTrue(preparation.services_current(version,record))
+
     def test_manager_can_repeat_completed_service_tasks_and_emails(self):
         group=BrigadeGroup.objects.create(company=self.company,name='Повторные задания служб')
         users={
