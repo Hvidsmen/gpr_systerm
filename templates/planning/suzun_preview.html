@@ -1,4 +1,7 @@
 {% extends 'base.html' %}
+{% load static %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
+{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">Сузун · Проверка сопоставлений ГПР</h1>
 {% if target_version %}<p><strong>{{ target_version.workspace.name }} · v{{ target_version.version_number }}</strong> · {{ target_version.start_date }} — {{ target_version.end_date }}</p>{% endif %}
@@ -13,12 +16,17 @@
 <div class="alert alert-warning">Проверьте расчёты по файлу. Сумм по дням — {{ calculated }}. Округлений численности вверх — {{ rounded }}. Значения можно изменить в таблице.</div>
 {% endif %}
 {% for warning in payload.warnings %}<div class="alert alert-warning py-2">{{ warning }}</div>{% endfor %}
-<form method="post"{% if payload.workspace_months %} action="{% url 'planning:workspace_gpr_import' target_version.pk %}"{% endif %}>{% csrf_token %}
+<form class="suzun-preview" method="post"{% if payload.workspace_months %} action="{% url 'planning:workspace_gpr_import' target_version.pk %}"{% endif %}>{% csrf_token %}
 <input type="hidden" name="preview_token" value="{{ token }}">
 <h2 class="h5">Месяцы</h2>
 {% include 'forms/fields.html' with form=month_form %}
 <p>Выберите запись справочника по названию. Для работ в списке указаны объект и раздел. Если позиция не нужна, отметьте «Пропустить». Нулевой объём пропускается. Справочники и факт сохраняются без изменений. Предпросмотр действует один час.</p>
-{% for code, labels in lists %}<datalist id="{{ code }}">{% for label in labels %}<option value="{{ label }}"></option>{% endfor %}</datalist>{% endfor %}
+{% for code, labels in lists %}
+<template id="{{ code }}">
+  <option value="">Выберите из справочника</option>
+  {% for label in labels %}<option value="{{ label }}">{{ label }}</option>{% endfor %}
+</template>
+{% endfor %}
 <div class="sticky-top bg-white py-2 border-bottom d-flex flex-wrap align-items-center gap-2">
   {% if issues %}<a class="text-danger" href="#first-issue">Требуют проверки — {{ issues }}</a>
   {% else %}<strong class="text-success">Сопоставления проверены · записей {{ resolved|length }}</strong>{% endif %}
@@ -29,31 +37,44 @@
 {% regroup lines by label as groups %}
 {% for group in groups %}
 <h2 class="h5 mt-4">{{ group.grouper }} · {{ group.list|length }}</h2>
-<table class="table align-middle">
-<thead><tr><th>Строка</th><th style="width:25%">В Excel</th><th style="width:35%">В справочнике</th><th>Месяц и объём</th></tr></thead>
+<div class="suzun-scroll" role="region" aria-label="{{ group.grouper }} по месяцам" tabindex="0">
+<table class="table align-middle suzun-grid">
+<colgroup>
+  <col class="suzun-number"><col class="suzun-source"><col class="suzun-match">
+  {% for header in headers %}<col class="suzun-month">{% endfor %}
+</colgroup>
+<thead><tr>
+  <th scope="col">Строка</th><th scope="col">В Excel</th><th scope="col">В справочнике</th>
+  {% for header in headers %}<th scope="col" data-month-field="{{ header.field }}">{{ header.label }}</th>{% endfor %}
+</tr></thead>
 <tbody>
 {% for line in group.list %}
-<tr {% if line.first_issue %}id="first-issue"{% endif %} {% if line.errors %}class="table-warning" style="scroll-margin-top:8rem"{% endif %}>
-  <td>{{ line.row }}</td>
+<tr {% if line.first_issue %}id="first-issue"{% endif %} {% if line.errors %}class="table-warning"{% endif %}>
+  <th scope="row">{{ line.row }}</th>
   <td><strong>{{ line.section }}</strong><br>{{ line.name }} · {{ line.unit }}
     {% if line.parent_row %}<small class="d-block text-muted">Работа из строки {{ line.parent_row }}</small>{% endif %}
   </td>
   <td>
-    <input class="form-control" aria-label="Сопоставление строки {{ line.row }}" type="search" name="map_{{ line.row }}" list="{{ line.catalog }}" value="{{ line.selected }}" placeholder="Найти в справочнике" autocomplete="off">
-    {% if line.selected and not line.errors and not line.skip %}<small class="d-block text-break">{{ line.selected }}</small>{% endif %}
+    <select class="form-select" aria-label="{{ line.label }}, строка {{ line.row }}" name="map_{{ line.row }}" data-options-template="{{ line.catalog }}">
+      <option value="">Выберите из справочника</option>
+      {% if line.selected %}<option selected value="{{ line.selected }}">{{ line.selected }}</option>{% endif %}
+    </select>
     {% for error in line.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
-    <label><input type="checkbox" name="skip_{{ line.row }}" {% if line.skip %}checked{% endif %}> Пропустить</label>
+    <label class="mt-1"><input type="checkbox" name="skip_{{ line.row }}" {% if line.skip %}checked{% endif %}> Пропустить</label>
   </td>
-  <td><div class="d-flex flex-wrap gap-2">
-    {% for cell in line.values %}<label style="width:8rem">{{ cell.month|slice:"5:7" }}.{{ cell.month|slice:":4" }}
-      <input class="form-control form-control-sm" name="{{ cell.field }}" inputmode="decimal" value="{{ cell.raw }}">
+  {% for cell in line.cells %}
+  <td>
+    {% if cell %}
+      <input class="form-control form-control-sm text-end" name="{{ cell.field }}" inputmode="decimal" value="{{ cell.raw }}" aria-label="Объём строки {{ line.row }}, {{ line.unit }}">
       {% if cell.note %}<small class="text-warning-emphasis d-block">{{ cell.note }}</small>{% endif %}
       {% if cell.original != cell.raw %}<small>Было {{ cell.original }}</small>{% endif %}
-    </label>{% endfor %}
-  </div></td>
+    {% else %}<span class="text-muted">—</span>{% endif %}
+  </td>
+  {% endfor %}
 </tr>
 {% endfor %}
 </tbody></table>
+</div>
 {% endfor %}
 </form>
 {% endblock %}

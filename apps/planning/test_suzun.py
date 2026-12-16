@@ -59,6 +59,20 @@ class SuzunTests(TestCase):
             data.update({cell['field']: cell['raw'] for cell in line['values']})
         return data
 
+    def test_month_grid_keeps_empty_cells_and_uses_searchable_selects(self):
+        data = self.upload()
+        data.update(action='check', month_1='2027-03-01')
+        page = self.client.post(self.url, data)
+        self.assertContains(page, 'data-month-field="month_1">03.2027', count=3)
+        self.assertContains(page, 'data-options-template=', count=4)
+        self.assertNotContains(page, '<datalist')
+        lines = {line['row']: line for line in page.context['lines']}
+        self.assertEqual(lines[5]['cells'][0]['field'], 'amount_5_0')
+        self.assertIsNone(lines[5]['cells'][1])
+        self.assertIsNone(lines[6]['cells'][0])
+        self.assertEqual(lines[6]['cells'][1]['field'], 'amount_6_1')
+        self.assertNotEqual(lines[9]['catalog'], lines[12]['catalog'])
+
     def test_distinct_complexes_edit_sum_and_first_day_headcount(self):
         data = self.upload()
         self.assertFalse(PlanningWorkspace.objects.exists())
@@ -112,6 +126,8 @@ class SuzunTests(TestCase):
                                           'file': SimpleUploadedFile('plan.xlsx', b'example')})
         self.assertContains(page, f'action="{confirm}"')
         self.assertEqual(page.context['counts'], {'work': 1})
+        self.assertContains(page, 'data-month-field="month_1">02.2027', count=1)
+        self.assertContains(page, 'name="amount_6_1"', count=1)
         self.assertFalse(version.work_allocations.exists())
         data = {'preview_token': page.context['token'], 'action': 'apply', 'month_1': '2027-01-01',
                 'map_6': next(iter(page.context['lines']))['selected']}

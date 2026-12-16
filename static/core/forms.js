@@ -150,6 +150,18 @@
       this.sync();
       if (this.button.disabled || this.shell.hidden) return;
       if (active && active !== this) active.close();
+      // Large import tables share a catalogue until a row is first opened.
+      const source = this.select.dataset.optionsTemplate;
+      if (source) {
+        const template = document.getElementById(source);
+        if (template instanceof HTMLTemplateElement) {
+          const value = this.select.value;
+          this.select.replaceChildren(template.content.cloneNode(true));
+          this.select.value = value;
+          if (this.select.selectedIndex < 0) this.select.selectedIndex = 0;
+          delete this.select.dataset.optionsTemplate;
+        }
+      }
       active = this;
       this.search.value = '';
       this.limit = 100;
