@@ -287,7 +287,7 @@ def automatic_future(version, kind, identity, month):
     return identity in version._excel_automatic_inputs[kind]
 
 
-def parse_workbook(upload, version, months):
+def open_plan_workbook(upload):
     if upload.size>MAX_SIZE or not upload.name.lower().endswith('.xlsx'):
         raise ValidationError('Нужен файл .xlsx размером до 8 МБ.')
     try:
@@ -295,9 +295,22 @@ def parse_workbook(upload, version, months):
             if len(archive.infolist())>3000 or sum(entry.file_size for entry in archive.infolist())>80*1024*1024:
                 raise ValidationError('Распакованный Excel слишком большой.')
         upload.seek(0)
-        workbook=load_workbook(upload,read_only=True,data_only=False)
+        return load_workbook(upload,read_only=True,data_only=False)
     except Exception:
         raise ValidationError('Не удалось прочитать файл Excel.')
+
+
+def is_suzun_workbook(upload):
+    workbook = open_plan_workbook(upload)
+    try:
+        return any(title.strip().casefold() == 'гпр_23км без моп' for title in workbook.sheetnames)
+    finally:
+        workbook.close()
+        upload.seek(0)
+
+
+def parse_workbook(upload, version, months):
+    workbook = open_plan_workbook(upload)
     errors=[];work_values=defaultdict(dict);resource_values=[];seen=set();total_cells=0
     works={w.pk:w for w in ProjectWork.objects.filter(merged_source__isnull=True,company=version.company,section__construction_object=version.construction_object).select_related('section').prefetch_related('items')}
     brigades={r.pk:r for r in Brigade.objects.filter(company=version.company)}
@@ -439,6 +452,11 @@ def import_workbook(user, version, upload, months):
 
 
 class ExcelImportForm(forms.Form):
+    template = forms.ChoiceField(label='Шаблон загрузки', required=False, initial='auto', choices=[
+        ('auto', 'Определить автоматически'),
+        ('suzun', 'Ресурсный ГПР · Сузун (работы и УЗА)'),
+        ('standard', 'Стандартный план · четыре листа'),
+    ])
     scope=forms.ChoiceField(label='Загрузить',choices=[('period','Весь период'),('year','Один год'),('month','Один месяц')])
     year=forms.ChoiceField(label='Год',required=False)
     month=forms.ChoiceField(label='Месяц',required=False)
@@ -491,7 +509,12 @@ class WorkspaceExcelImport(View):
                 months=editable_months(version) if form.cleaned_data['scope']=='period' else selected_months(version,form.cleaned_data['scope'],form.cleaned_data['month'],form.cleaned_data['year'])
                 if form.cleaned_data['scope']=='year':months=[m for m in months if m in editable_months(version)]
                 if not months:raise ValidationError('В выбранном году нет месяцев, доступных для редактирования.')
-                works,resources=import_workbook(request.user,version,form.cleaned_data['file'],months)
+                upload = form.cleaned_data['file']
+                template = form.cleaned_data['template'] or 'auto'
+                if template == 'suzun' or (template == 'auto' and is_suzun_workbook(upload)):
+                    from .gpr_excel_views import workspace_suzun_preview
+                    return workspace_suzun_preview(request, version, upload, months)
+                works,resources=import_workbook(request.user,version,upload,months)
                 messages.success(request,f'Excel загружен. Обновлено месячных строк работ: {works}, ресурсов: {resources}.')
                 return redirect(reverse('planning:workspace_edit',args=[version.pk])+'?month='+months[0].isoformat())
             except ValidationError as error:

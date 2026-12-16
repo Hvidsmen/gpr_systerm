@@ -3,7 +3,13 @@
 {% block content %}<p class="alert alert-info">По новому порядку планировщик загружает только работы и объёмы. Ресурсные строки файла проверяются по справочникам, но не записываются планировщиком. Ресурсы определяет руководитель проекта после передачи работ.</p>
 <h1>Импорт плана из Excel</h1>
 <p>{{ version.workspace.name }} · v{{ version.version_number }} · {{ version.start_date }} — {{ version.end_date }}</p>
-<div class="card mb-3"><div class="card-body">
+<div class="alert alert-info">
+  <strong>Ресурсный ГПР · Сузун</strong>
+  <p class="mb-0">Выберите файл с листом «ГПР_23км без МОП». Перед загрузкой в эту версию можно проверить работы, УЗА, технику и персонал, исправить соответствия и объёмы.</p>
+</div>
+<details class="card mb-3">
+<summary class="card-header">Стандартный план · четыре листа · Скачать шаблон или выгрузить текущий план</summary>
+<div class="card-body">
 <p>Файл содержит четыре листа: <strong>Работы, Должность, Техника, ГСМ</strong>. Каждому месяцу соответствует отдельный столбец; у ГСМ — два столбца: остаток и расход.</p>
 <p>Для комплексов работ заполняйте объёмы всех работ в составе комплекса, включая нули. План комплекса работ считается по минимуму выполнения нормативов; исходные объёмы работ в составе комплекса сохраняются. Учитывается настройка дробных единиц.</p>
 <p>Численность людей, количество техники и остаток ГСМ повторяются каждый день. Расход ГСМ распределяется равномерно по календарным дням.</p>
@@ -13,7 +19,7 @@
 <a class="btn btn-outline-primary" id="download-excel-template" href="{% url 'planning:workspace_excel_export' version.pk %}?template=1&scope=period">Скачать шаблон</a>
 <a class="btn btn-outline-secondary" href="{% url 'planning:workspace_excel_export' version.pk %}?scope=period">Выгрузить текущий план</a>
 </div>
-</div></div>
+</div></details>
 <form method="post" enctype="multipart/form-data" class="card"><div class="card-body">
 {% csrf_token %}{% include 'forms/fields.html' with form=form %}
 <button class="btn btn-primary">Импортировать</button>
