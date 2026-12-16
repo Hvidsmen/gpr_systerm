@@ -97,6 +97,28 @@ class UnifiedApprovalTests(TestCase):
         with self.assertRaisesMessage(ValidationError, 'вне допустимого пула'):
             route_preview(self.request(), 'RECRUITMENT', self.selections(self.manager_alt.pk))
 
+    def test_office_fallback_and_explicit_admin_override_stay_within_pool(self):
+        from .approval_routes import start
+        for person, code in ((self.manager, 'ОТ'), (self.manager_alt, 'Я')):
+            employee = Employee.objects.create(company=self.company, last_name=person.username)
+            person.timesheet_employee = employee
+            person.save(update_fields=['timesheet_employee'])
+            ZupTimesheetEntry.objects.create(company=self.company, employee=employee,
+                date=timezone.localdate()-timedelta(days=16), source_key=code,
+                time_code=code, is_present=code == 'Я')
+        row = self.request()
+        project = next(r for r in route_preview(row, 'RECRUITMENT', actor=self.admin) if r['code']=='PROJECT')
+        self.assertEqual(project['selected'], [self.manager_alt])
+        with self.assertRaises(ValidationError):
+            require_route(row, 'RECRUITMENT', self.selections(), actor=self.manager_alt)
+        with self.assertRaises(ValidationError):
+            require_route(row, 'RECRUITMENT', self.selections(self.admin.pk), actor=self.admin)
+        instance = start(row, 'RECRUITMENT', self.admin, self.selections())
+        project = next(r for r in instance.snapshot['stages'] if r['code']=='PROJECT')
+        self.assertEqual(project['assignees'], [self.manager.pk])
+        self.assertTrue(project['attendance'][0]['manual'])
+        self.assertIn('отпуск', project['attendance'][0]['note'])
+
     def test_route_snapshot_records_timesheet_date(self):
         row = self.request()
         recruitment_request_workflow.submit(row, self.admin, self.selections())

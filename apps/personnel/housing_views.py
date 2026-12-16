@@ -368,11 +368,9 @@ def workspace(request, movements=False, movement_page='new'):
             pool_rows=assignments(request.user.company,'MOVEMENT',stage.code,camp=scope_camp)
             if stage.code == 'MECHANIZATION' and not pool_rows:
                 continue
-            pool=[assignment.user for assignment in pool_rows]
-            selected_ids=set(request.POST.getlist('approval_'+stage.code)) if request.method=='POST' else {
-                str(assignment.user_id) for assignment in pool_rows
-                if assignment.is_default or len(pool)==1}
-            movement_route_fields.append({'stage':stage,'choices':[{'user':person,'selected':str(person.pk) in selected_ids} for person in pool]})
+            from apps.accounts.approval_availability import can_override, personnel_choices
+            movement_route_fields.append({'stage':stage, 'choices':personnel_choices(request, stage, pool_rows),
+                                 'manual':can_override(request.user, request.user.company)})
         return render(request,template,{**extra,'rotation_filter':selector,'day':day,'camp':camp,'camps':camps,'selected_camps':selected_camps,'form':form,'events':events,
             'movement_exclusions':movement_exclusions,
             'movement_approval_route_fields':movement_route_fields,

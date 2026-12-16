@@ -123,11 +123,8 @@ class GlobalAction(View):
             if action == "revision":
                 version = GlobalPlanService.revision(version, request.user)
             else:
-                if action == 'submit' and any(key.startswith('approval_') for key in request.POST):
-                    from .approval_route import save_from_post
-                    save_from_post(request.user, version, request.POST)
                 version = GlobalPlanService.transition(
-                    version, request.user, action, request.POST.get("comment", "")
+                    version, request.user, action, request.POST.get("comment", ""), approval_data=request.POST
                 )
         except ValidationError as exc:
             messages.error(request, "; ".join(exc.messages))

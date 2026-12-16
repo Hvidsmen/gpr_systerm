@@ -119,10 +119,11 @@ def _settings_context(user, view='table', selected_process=None):
     from apps.resources.models import BrigadeGroup
     from apps.projects.models import ConstructionObject
     from apps.personnel.models import Camp
-    from .approval_availability import timesheet_day
-    from .one_c_timesheets import attendance_state
+    from .approval_availability import timesheet_day, recent_attendance
     attendance_day = timesheet_day()
-    attendance = attendance_state(user.company, attendance_day)
+    linked = ApprovalAssignment.objects.filter(company=user.company, is_active=True,
+        user__company=user.company).values_list('user__timesheet_employee_id', flat=True)
+    attendance = recent_attendance(user.company, linked, attendance_day)
     selected_process = settings_process(selected_process)
     process_options = [(code, 'ГПР / СМГ' if code == 'GPR' else label)
                        for code, label in ApprovalAssignment.PROCESS_CHOICES if code != 'SMG']
@@ -153,8 +154,8 @@ def _settings_context(user, view='table', selected_process=None):
                 user.company, process, stage.code, construction_object=stage.construction_object, camp=stage.camp)
             for assignment in pool:
                 assignment.timesheet_linked = bool(assignment.user.timesheet_employee_id)
-                assignment.was_present = assignment.user.timesheet_employee_id in attendance['present']
-                assignment.was_recorded = assignment.user.timesheet_employee_id in attendance['recorded']
+                assignment.was_present, assignment.attendance_note = attendance.get(
+                    assignment.user.timesheet_employee_id, (False, 'нет связи с ЗУП'))
             if process == 'MOVEMENT':
                 choices = User.objects.filter(company=user.company, is_active=True, archived_at__isnull=True)
             else:
@@ -184,8 +185,6 @@ def _settings_context(user, view='table', selected_process=None):
         'approval_objects': objects,
         'approval_camps': camps,
         'approval_attendance_day': attendance_day,
-        'approval_attendance_loaded': attendance['loaded'],
-        'approval_attendance_run': attendance['run'],
         'settings_view': view, 'settings_process': selected_process,
         'settings_process_options': process_options,
         'graph_node_types': ApprovalGraphNode.TYPE_CHOICES}

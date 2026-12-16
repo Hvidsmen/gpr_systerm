@@ -52,7 +52,7 @@ class CatalogueJobTests(TestCase):
         self.assertRedirects(self.client.post(self.url, {'action': 'timesheets_run'}), self.url)
         run = self.connection.runs.get(report__timesheets_import=True)
         self.assertEqual(run.created_by, self.admin)
-        self.assertEqual(run.report['from_date'], (timezone.localdate()-timedelta(days=45)).isoformat())
+        self.assertEqual(run.report['from_date'], (timezone.localdate()-timedelta(days=60)).isoformat())
 
     def test_due_timesheet_schedule_enqueues_import(self):
         self.connection.timesheets_interval_minutes = 60
@@ -60,7 +60,7 @@ class CatalogueJobTests(TestCase):
         enqueue_due_imports(timezone.now())
         run = self.connection.runs.get(status='QUEUED')
         self.assertTrue(run.report['timesheets_import'])
-        self.assertEqual(run.report['from_date'], (timezone.localdate()-timedelta(days=45)).isoformat())
+        self.assertEqual(run.report['from_date'], (timezone.localdate()-timedelta(days=60)).isoformat())
 
     def test_employee_manual_run_uses_own_flag_actor_and_shared_claim(self):
         self.assertRedirects(self.client.post(self.url, {'action': 'employees_run'}), self.url)

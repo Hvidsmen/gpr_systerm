@@ -2,6 +2,7 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 
 from core.permissions import role_codes
+from apps.accounts.approval_availability import can_override
 from apps.accounts.approval_assignments import (
     PROCESS_STAGES, accepted_roles, assignments as assignment_pool,
     assignees as default_assignees, eligible_users,
@@ -49,7 +50,7 @@ def _saved_ids(owner, stage_code):
     return [int(pk) for pk in values if str(pk).isdigit()]
 
 
-def pool(owner, stage_code, expected_role):
+def pool(owner, stage_code, expected_role, *, include_all=False):
     route_process=process(owner)
     rows=assignment_pool(owner.company,route_process,stage_code,
         construction_object=owner.construction_object)
@@ -68,7 +69,7 @@ def pool(owner, stage_code, expected_role):
         people=list(eligible_users(owner.company,
             accepted_roles(route_process,stage_code,expected_role),include_admin=True))
     from apps.accounts.approval_availability import available_approvers
-    return available_approvers(people, owner.company)
+    return available_approvers(people, owner.company, include_all=include_all)
 
 
 def assignees(owner, stage_code, expected_role=None):
@@ -103,7 +104,7 @@ def _stage_owners(owner, stage_code, expected_role, instance):
                 return [record.manager]
         return default_assignees(owner.company, route_process, stage_code, expected_role,
             construction_object=owner.construction_object)
-    users = {user.pk:user for user in pool(owner,stage_code,expected_role)}
+    users = {user.pk:user for user in pool(owner,stage_code,expected_role,include_all=True)}
     result = [users[pk] for pk in selected if pk in users]
     if len(result) != len(set(selected)):
         raise ValidationError(f'В маршруте этапа «{label}» указан недоступный сотрудник.')
@@ -128,17 +129,31 @@ def preview(owner, user=None):
     for code, (label, role) in configured_stages(owner):
         template = templates[code]
         automatic = template.decision_rule == 'LEAD_ONE' and owner.status in {'DRAFT', 'REJECTED'}
-        owners = stage_pool(template, owner)[0] if automatic else _stage_owners(owner, code, role, instance)
-        owner_ids = {person.pk for person in owners}
-        choices = [
-            {'user': person, 'selected': person.pk in owner_ids}
-            for person in pool(owner,code,role)
-        ] if editable and not automatic else []
+        manual = editable and can_override(user, owner.company)
+        choices = []
+        if owner.status in {'DRAFT', 'REJECTED'}:
+            people = (stage_pool(template, owner, include_all=True)[0] if automatic
+                      else pool(owner,code,role,include_all=True))
+            available = [person for person in people if person.approval_available]
+            if automatic:
+                owners = available
+            else:
+                preferred = {person.pk for person in _stage_owners(owner,code,role,instance)}
+                owners = [person for person in available if person.pk in preferred]
+                if not owners and len(available) == 1:
+                    owners = available
+            owner_ids = {person.pk for person in owners}
+            if editable and (not automatic or manual):
+                choices = [{'user': person, 'selected': person.pk in owner_ids,
+                            'disabled': not manual and not person.approval_available} for person in people]
+        else:
+            owners = _stage_owners(owner, code, role, instance)
+            owner_ids = {person.pk for person in owners}
         rows.append({
             'code': code, 'label': label, 'role': role, 'owner': owners[0] if owners else None,
             'owners': owners, 'missing': not owners or (automatic and
                 (template.lead_user_id not in owner_ids or len(owner_ids) < 2)),
-            'choices': choices, 'editable': editable and not automatic,
+            'choices': choices, 'editable': editable and (not automatic or manual),
             'lead_id': template.lead_user_id if automatic else None,
             'launch_label': template.get_launch_mode_display(),
             'decision_label': template.get_decision_rule_display(),
@@ -162,12 +177,13 @@ def save_from_post(user, owner, data):
             if str(value).isdigit() and int(value) not in ids:
                 ids.append(int(value))
         if code in automatic:
-            ids = [person.pk for person in stage_pool(automatic[code], owner)[0]]
+            people = stage_pool(automatic[code], owner, include_all=True)[0]
+            ids = [p.pk for p in people if p.approval_available or (can_override(user, owner.company) and p.pk in ids)]
             if automatic[code].lead_user_id not in ids or len(ids) < 2:
                 raise ValidationError(f'Этап «{label}». Нужны обязательный согласующий и ещё один участник.')
             selected_route[code] = ids
             continue
-        allowed_ids = {person.pk for person in pool(owner,code,role)}
+        allowed_ids = {person.pk for person in pool(owner,code,role,include_all=can_override(user, owner.company))}
         if not ids:
             raise ValidationError(f'Выберите согласующего для этапа «{label}».')
         if not set(ids) <= allowed_ids:
@@ -179,17 +195,16 @@ def save_from_post(user, owner, data):
     return selected_route
 
 
-def freeze(owner):
+def freeze(owner, user=None, data=None):
+    # Only an explicit selection on this launch can override availability.
+    if data and any(key.startswith('approval_') for key in data):
+        return save_from_post(user, owner, data)
     record = _record(owner)
-    if not record.approval_route:
-        route = {}
-        for row in preview(owner):
-            if row['missing']:
-                raise ValidationError('Перед запуском назначьте согласующих: ' + row['label'] + '.')
-            route[row['code']] = [person.pk for person in row['owners']]
-        record.approval_route = route
-        record.save(update_fields=['approval_route', 'updated_at'])
-    missing = [row['label'] for row in preview(owner) if row['missing']]
-    if missing:
-        raise ValidationError('Перед запуском назначьте согласующих: ' + ', '.join(missing) + '.')
-    return record.approval_route
+    route = {}
+    for row in preview(owner):
+        if row['missing']:
+            raise ValidationError('Перед запуском назначьте согласующих: ' + row['label'] + '.')
+        route[row['code']] = [person.pk for person in row['owners']]
+    record.approval_route = route
+    record.save(update_fields=['approval_route', 'updated_at'])
+    return route

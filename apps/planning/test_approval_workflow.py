@@ -29,6 +29,38 @@ class ApprovalWorkflowTests(TestCase):
         estimator_check(version,self.planner)
         return GlobalPlanService.transition(version, self.planner, 'submit')
 
+    def test_admin_must_explicitly_choose_absent_person_on_new_launch(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.accounts.models import ZupTimesheetEntry
+        from apps.resources.models import Employee
+        from .approval_route import preview, freeze
+        from .preparation import record
+
+        version = self.create().baseline_version
+        estimator_check(version, self.planner)
+        saved = freeze(version)
+        hr = self.approvers['HR_HEAD']
+        self.assertIn(hr.pk, saved['HR'])
+        employee = Employee.objects.create(company=self.company, last_name='Фролова')
+        hr.timesheet_employee = employee
+        hr.save(update_fields=['timesheet_employee'])
+        ZupTimesheetEntry.objects.create(company=self.company, employee=employee,
+            date=timezone.localdate()-timedelta(days=16), source_key='ОТ', time_code='ОТ')
+        for user in (self.admin, self.planner):
+            row = next(r for r in preview(version, user) if r['code'] == 'HR')
+            option = next(c for c in row['choices'] if c['user'] == hr)
+            self.assertFalse(option['selected'])
+            self.assertEqual(option['disabled'], user == self.planner)
+        data = {'approval_' + key: ids for key, ids in saved.items()}
+        with self.assertRaises(ValidationError):
+            freeze(version, self.admin)
+        with self.assertRaises(ValidationError):
+            freeze(version, self.planner, data)
+        version = GlobalPlanService.transition(version, self.admin, 'submit', approval_data=data)
+        self.assertEqual(version.status, 'SUBMITTED')
+        self.assertIn(hr.pk, record(version).approval_route['HR'])
+
     def test_approval_list_shows_ceo_stage_before_and_after_decision(self):
         version = self.submit()
         self.client.force_login(self.admin)

@@ -1,14 +1,14 @@
 <div class="approval-route-fields">
   <p class="mb-1">Проверьте маршрут перед запуском. Выбранные сотрудники получат задания и письма по своим этапам.</p>
-  <p class="small text-muted mb-3">Для пользователей, связанных с сотрудниками по табелю, показаны только работавшие в предыдущий день.</p>
+  <p class="small text-muted mb-3">При подборе учитываются три последние даты табеля за 60 завершённых дней. Выходные после явки не исключают сотрудника.</p>
   {% for row in approval_route %}
     <div class="mb-3">
       <label class="form-label" for="approval-{{ row.code }}"><strong>{{ row.label }}</strong><span class="d-block small text-muted">{{ row.launch_label }} · {{ row.decision_label }}</span></label>
       {% if row.editable %}
         <select class="form-select" id="approval-{{ row.code }}" name="approval_{{ row.code }}" multiple required size="{% if row.choices|length > 3 %}4{% else %}{{ row.choices|length|default:1 }}{% endif %}">
-          {% for choice in row.choices %}<option value="{{ choice.user.pk }}"{% if choice.selected %} selected{% endif %}>{{ choice.user.full_name }} · {{ choice.user.role.name }}</option>{% endfor %}
+          {% for choice in row.choices %}<option value="{{ choice.user.pk }}"{% if choice.disabled %} disabled{% endif %}{% if choice.selected %} selected{% endif %}>{{ choice.user.full_name }} · {{ choice.user.role.name }} · {{ choice.user.approval_note }}{% if row.lead_id == choice.user.pk %} · обязательный{% endif %}</option>{% endfor %}
         </select>
-        <div class="form-text">Можно выбрать одного или нескольких согласующих.</div>
+        <div class="form-text">{% if row.lead_id %}Нужны обязательный согласующий и ещё один участник. Все доступные участники включаются автоматически.{% else %}Можно выбрать одного или нескольких согласующих.{% endif %}</div>
       {% else %}
         <div class="form-control bg-light{% if row.missing %} text-danger{% endif %}">{% if row.owners %}{% for owner in row.owners %}{{ owner.full_name }}{% if owner.pk == row.lead_id %} (обязательный){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}Не назначен{% endif %}</div>
       {% endif %}

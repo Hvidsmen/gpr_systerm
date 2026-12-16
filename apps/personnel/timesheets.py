@@ -8,9 +8,8 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 
-from apps.accounts.approval_availability import timesheet_day
+from apps.accounts.approval_availability import timesheet_day, recent_attendance
 from apps.accounts.models import OneCDiagnosticRun, User, ZupTimesheetEntry
-from apps.accounts.one_c_timesheets import attendance_state
 from apps.resources.employee_filters import EmployeeFilterForm, filtered_employees
 from apps.resources.models import Employee
 
@@ -58,19 +57,14 @@ def timesheets(request):
         cell.append(entry)
     if query and rows:
         day = timesheet_day()
-        state = attendance_state(company, day, rows.keys())
+        state = recent_attendance(company, rows.keys(), day)
         linked = set(User.objects.filter(company=company, timesheet_employee_id__in=rows.keys())
                      .values_list('timesheet_employee_id', flat=True))
         for pk, row in rows.items():
-            if not state['loaded']:
-                mark = 'загрузка за день не подтверждена'
-            elif pk in state['present']:
-                mark = 'есть отметка о работе'
-            elif pk in state['recorded']:
-                mark = 'есть запись без отметки о работе'
-            else:
-                mark = 'нет записи'
-            row['approval_note'] = f'Для подбора согласующих проверяется {day:%d.%m.%Y} — {mark}.'
+            available, mark = state[pk]
+            row['approval_note'] = f'Табель для согласования · {mark}.'
+            if not available:
+                row['approval_note'] += ' Автоматически не выбирается.'
             if pk not in linked:
                 row['approval_note'] += ' Нет связи с учётной записью портала.'
     # Report the actual import interval. Its unmatched count covers the whole run.

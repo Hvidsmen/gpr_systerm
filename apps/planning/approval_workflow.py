@@ -50,7 +50,7 @@ def baseline_snapshot(version):
 
 
 @transaction.atomic
-def transition(version, user, action, comment=''):
+def transition(version, user, action, comment='', *, approval_data=None):
     require_global_action(user, action)
     version = GlobalPlanVersion.objects.select_for_update().get(pk=version.pk)
     if version.company_id != user.company_id:
@@ -82,7 +82,7 @@ def transition(version, user, action, comment=''):
         from .preparation import require_submission
         require_submission(user,version)
         from .approval_route import freeze
-        freeze(version)
+        saved_route = freeze(version, user, approval_data)
         from .estimate_review import check_valid, signature
         submitted_fingerprint = signature(version)
         estimator_review = version.estimate_reviews.order_by('-pk').first()
@@ -93,8 +93,6 @@ def transition(version, user, action, comment=''):
         review = GlobalPlanReview.objects.create(company=version.company, version=version,
             number=version.approval_round, snapshot=version.snapshot, submitted_by=user, input_fingerprint=submitted_fingerprint)
         from apps.accounts.approval_routes import start as start_unified_route
-        from .preparation import record as preparation_record
-        saved_route=(preparation_record(version).approval_route or {})
         start_unified_route(version,'GPR',user,{code:(value if isinstance(value,list) else [value])
             for code,value in saved_route.items()},version.approval_round)
         if estimator_review:
