@@ -41,6 +41,33 @@ class SingleGPRTests(TestCase):
         self.assertEqual(response.context['gpr_path'][0]['state'],'done')
         self.assertEqual(response.context['gpr_path'][1]['state'],'current')
 
+    def test_handoff_dispatches_both_notices_after_commit_and_replaces_stale_recipient(self):
+        from unittest.mock import patch
+        from .models import TaskEmailNotice
+        from .task_mail import send_notice
+        self.client.force_login(self.planner)
+        endpoint = reverse('planning:preparation_gpr', args=[self.version.pk])
+        data = dict(action='handoff', manager=self.manager.pk, estimator=self.estimator.pk,
+                    return_to_gpr='1', month='2026-01-01')
+        with self.settings(APPROVAL_EMAIL_ASYNC_ENABLED=True, APPROVAL_EMAIL_FORCE_SMTP=True), \
+                patch('apps.accounts.approval_mail._mailer.submit') as submit:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(endpoint, data).status_code, 302)
+                submit.assert_not_called()
+            notices = TaskEmailNotice.objects.filter(task__version=self.version)
+            self.assertEqual({call.args[1] for call in submit.call_args_list},
+                             set(notices.values_list('pk', flat=True)))
+            self.assertEqual(submit.call_count, 2)
+            old = notices.get(task__kind='RESOURCES')
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(endpoint, dict(data, manager=self.other_manager.pk))
+            self.assertEqual(submit.call_count, 3)
+            current = notices.get(pk=old.pk)
+            self.assertEqual(current.intended_user_id, self.other_manager.pk)
+            send_notice(old.pk, old.updated_at)
+            current.refresh_from_db()
+            self.assertEqual(current.status, 'PENDING')
+
     def test_single_url_switches_from_editor_to_frozen_review_and_back(self):
         self.client.force_login(self.planner)
         url=reverse('planning:workspace_edit',args=[self.version.pk])

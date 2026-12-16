@@ -1,10 +1,11 @@
 """Email outbox for newly created planning tasks."""
+import logging
 from urllib.parse import urljoin
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import EmailMultiAlternatives
-from django.db import transaction
+from django.db import connections, transaction
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
@@ -80,6 +81,21 @@ def resend(user, task):
     return notice
 
 
+def _deliver_assignment(pk, revision):
+    try:
+        send_notice(pk, revision)
+    except Exception:
+        logging.getLogger(__name__).exception('Task notice %s delivery failed', pk)
+    finally:
+        connections.close_all()
+
+
+def _dispatch_assignment(pk, revision):
+    from apps.accounts.approval_mail import schedule_smtp
+    if not schedule_smtp(_deliver_assignment, pk, revision):
+        send_notice(pk, revision)
+
+
 def queue_task(task, *, repeat=False):
     """Queue an informational email, optionally repeating an existing notice."""
     if task.kind=='APPROVAL' or task.status!='OPEN':return None
@@ -92,7 +108,12 @@ def queue_task(task, *, repeat=False):
         },
     )
     should_send=created
+    assignment = task.kind in {'RESOURCES', 'ESTIMATE'} and task.assigned_to_id is not None
     if repeat:
+        if assignment and notice.status == 'PENDING' and not created:
+            if notice.intended_user_id == task.assigned_to_id:
+                return notice
+            should_send = True
         notice.intended_user=task.assigned_to
         notice.intended_email=task.assigned_to.email if task.assigned_to_id else ''
         notice.intended_role=task.role_label if task.target_role else ''
@@ -100,7 +121,11 @@ def queue_task(task, *, repeat=False):
             notice.status='PENDING';notice.delivered_to=[];notice.delivery_backend=''
             notice.error='';notice.sent_at=None;should_send=True
         notice.save()
-    if should_send:transaction.on_commit(lambda pk=notice.pk:send_notice(pk))
+    if should_send:
+        if assignment:
+            transaction.on_commit(lambda pk=notice.pk, rev=notice.updated_at: _dispatch_assignment(pk, rev))
+        else:
+            transaction.on_commit(lambda pk=notice.pk:send_notice(pk))
     return notice
 
 
@@ -137,23 +162,27 @@ def delivery_users(notice,task):
     return [user for user in users if task.target_role in role_codes(user)]
 
 
-def send_notice(pk):
+def send_notice(pk, revision=None):
+    # Reassignment can replace a pending notice while a worker is still running.
+    pending = TaskEmailNotice.objects.filter(pk=pk, status='PENDING')
+    if revision is not None:
+        pending = pending.filter(updated_at=revision)
     try:
-        notice=TaskEmailNotice.objects.select_related('company','task__assigned_to__role',
-            'task__created_by','task__construction_object','intended_user__role').get(pk=pk)
-        if notice.status!='PENDING':return
+        notice=pending.select_related('company','task__assigned_to__role',
+            'task__created_by','task__construction_object','intended_user__role').first()
+        if notice is None:return
         task=notice.task
         if task.status!='OPEN':
-            TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(
+            pending.update(
                 status='FAILED',error='Задание уже не активно.');return
         recipients=delivery_users(notice,task)
         if not recipients:
-            TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(
+            pending.update(
                 status='FAILED',error='У назначенного исполнителя не указан email или его учётная запись неактивна.'
                 if task.assigned_to_id else f'Для роли «{task.role_label}» не найдены активные пользователи с email.');return
         cfg,error=invitation_mail.ready(notice.company)
         if error:
-            TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(status='FAILED',error=error);return
+            pending.update(status='FAILED',error=error);return
         force_smtp=getattr(settings,'APPROVAL_EMAIL_FORCE_SMTP',False)
         conn=invitation_mail.connection(cfg,force_smtp=force_smtp);conn.open()
         backend='SMTP' if isinstance(conn,invitation_mail.SMTPBackend) else type(conn).__module__.rsplit('.',1)[-1][:12].upper()
@@ -178,9 +207,9 @@ def send_notice(pk):
         finally:
             try:conn.close()
             except Exception:pass
-        TaskEmailNotice.objects.filter(pk=pk,status='PENDING').update(status='SENT',
+        pending.update(status='SENT',
             delivered_to=delivered,delivery_backend=backend,sent_at=timezone.now(),error='')
     except Exception as exc:
-        TaskEmailNotice.objects.filter(pk=pk).update(status='FAILED',
+        pending.update(status='FAILED',
             delivery_backend='SMTP' if getattr(settings,'APPROVAL_EMAIL_FORCE_SMTP',False) else '',
             error=safe_mail_error(exc))

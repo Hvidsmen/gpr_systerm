@@ -203,7 +203,10 @@ def handoff(user,owner,manager,estimator):
     require_roles(user,{'ADMIN','PLANNER'})
     if owner.company_id!=user.company_id:raise PermissionDenied
     require_planning_object(user,owner.construction_object_id)
-    owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
+    owners=type(owner).objects.select_for_update()
+    if not isinstance(owner,DailySchedule):
+        owners=owners.defer('snapshot')
+    owner=owners.get(pk=owner.pk,company=user.company)
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Передать можно только черновик плана.')
     if manager.company_id!=owner.company_id or not manager.is_active or role_codes(manager).isdisjoint({'MANAGER','SITE_CHIEF'}):raise ValidationError('Выберите действующего руководителя проекта или начальника участка своей компании.')
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
@@ -235,10 +238,16 @@ def handoff(user,owner,manager,estimator):
         previous=candidates.order_by('-pk').first()
         task_key=(f'prepare-resources:{preparation.pk}:retry:{uuid4()}' if previous and previous.status=='CLOSED_ADMIN' else previous.key if previous else f'prepare-resources:{preparation.pk}')
         worktask=ensure(owner.company,task_key,kind='RESOURCES',title='Определить ресурсы для выполнения работ',description='Работы параллельно проверяет сметчик. Совместно подготовьте ресурсную часть; после подтверждения проверьте маршрут и запустите согласование сами либо передайте запуск планировщику.',assigned_to=manager,created_by=user,construction_object_id=owner.construction_object_id,**key)
-    worktask.assigned_to=manager;worktask.save(update_fields=['assigned_to'])
+    reassigned = worktask.assigned_to_id != manager.pk
+    if reassigned:
+        worktask.assigned_to=manager
+        worktask.save(update_fields=['assigned_to'])
     from .task_services import event
     event(worktask,user,'Передано на формирование',f'Ресурсная часть: {manager.full_name}. Работы параллельно переданы сметчику.')
     if worktask.status!='OPEN':state(worktask,'OPEN',user,'Работы переданы на подготовку ресурсов.')
+    if reassigned:
+        from .task_mail import queue_task
+        queue_task(worktask, repeat=True)
     return preparation
 
 
