@@ -18,18 +18,19 @@ class AddEntryForm(forms.Form):
     add_crew=forms.BooleanField(label='Добавить экипаж из справочника',required=False,initial=True,widget=forms.CheckboxInput(attrs={'class':'form-check-input'}))
     rate=forms.DecimalField(label='Ставка за час / цена за литр',max_digits=12,decimal_places=2,min_value=0,initial=0,required=False)
 
-    def __init__(self,*args,schedule,user=None,**kwargs):
+    def __init__(self,*args,schedule,user=None,resources_only=False,**kwargs):
         super().__init__(*args,**kwargs)
         self.allowed_resource_kinds=frozenset(('labor','equipment','fuel'))
-        from .estimate_catalog import alternatives
-        from apps.works.planning_access import planning_works
-        self.fields['work'].queryset=planning_works(alternatives(schedule),user,whole=True)
-        from .work_selection import choices
-        self.fields['selection'].choices=choices(alternatives(schedule),include_construction_object=True,user=user)
-        self.fields['branch_selections'].choices=self.fields['selection'].choices
-        from .subobject_smg import parent_reference
-        from .models import DailySchedule
-        if isinstance(schedule,DailySchedule) and parent_reference(schedule):self.fields['selection'].label='Работа · каталог субобъекта и общего ГПР'
+        if not resources_only:
+            from .estimate_catalog import alternatives
+            from apps.works.planning_access import planning_works
+            self.fields['work'].queryset=planning_works(alternatives(schedule),user,whole=True)
+            from .work_selection import choices
+            self.fields['selection'].choices=choices(alternatives(schedule),include_construction_object=True,user=user)
+            self.fields['branch_selections'].choices=self.fields['selection'].choices
+            from .subobject_smg import parent_reference
+            from .models import DailySchedule
+            if isinstance(schedule,DailySchedule) and parent_reference(schedule):self.fields['selection'].label='Работа · каталог субобъекта и общего ГПР'
         self.fields['work'].widget=forms.HiddenInput()
         self.fields['work'].label_from_instance=lambda work:f'{work.section.construction_object} · {work.section.name} · {work.name} · {work.unit} · ID {work.pk}'
         from apps.resources.position_catalog import planning_brigades

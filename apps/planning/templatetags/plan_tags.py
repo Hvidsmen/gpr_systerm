@@ -49,3 +49,27 @@ def matrix_number(value, kind):
     if kind in ("labor", "equipment", "money"):
         return f"{value:,.0f}".replace(",", " ")
     return f"{value:,.3f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",")
+
+
+@register.simple_tag
+def month_cells(label, measure):
+    """Render a row in one pass, escaping labels and values with format_html."""
+    from django.utils.html import format_html, format_html_join
+    from django.templatetags.l10n import unlocalize
+    from apps.analytics.templatetags.revenue_tags import compact_number
+
+    def cells():
+        for index, cell in enumerate(measure['cells']):
+            month = cell['month']
+            value = '' if cell['value'] is None else unlocalize(cell['value'])
+            if cell['editable']:
+                control = format_html(
+                    '<input type="number" class="form-control form-control-sm" min="0" step="{}" '
+                    'data-grid-input value="{}" data-initial="{}" aria-label="{} · {} · {}" placeholder="—">',
+                    measure['step'], value, value, label, measure['caption'], f'{month:%m.%Y}')
+            else:
+                control = format_html('<span data-grid-number>{}</span>', compact_number(cell['value']))
+            yield index, month.isoformat(), cell.get('id', ''), cell.get('revision', ''), value, control
+
+    return format_html_join('', '<td data-column="{}" data-month="{}" data-id="{}" '
+                            'data-revision="{}" data-value="{}">{}</td>', cells())

@@ -39,17 +39,17 @@ class WorkspaceMonths(View):
         from .resource_editor import context
         from .approval_workflow import panel
         from .gpr_ui import path_context
-        info={**context(request.user,version),**panel(version,request.user)}
+        info={**context(request.user,version,include_editor=False),**panel(version,request.user)}
         can_launch=preparation.submission_actor_allowed(request.user,version,info.get('resource_preparation')) and version.status in {'DRAFT','REJECTED'} and bool(info.get('resource_preparation')) and info.get('resources_ready',False)
         from .work_selection_views import BranchForm
         from .daily_schedule_table_forms import AddEntryForm
         months=data['months'];initial={'months':[m.isoformat() for m in months]}
         branch=BranchForm(version=version,user=request.user,initial=initial,auto_id='months-work-%s')
-        resource=AddEntryForm(schedule=version,user=request.user)
+        resource=None
         if data['can_resource']:
             from .formation_access import configure_add_form
-            configure_add_form(resource,request.user,version)
-        for field in resource.fields.values():field.widget.attrs.setdefault('class','form-select' if hasattr(field,'queryset') or hasattr(field,'choices') else 'form-control')
+            resource=configure_add_form(AddEntryForm(schedule=version,user=request.user,resources_only=True),request.user,version)
+            for field in resource.fields.values():field.widget.attrs.setdefault('class','form-select' if hasattr(field,'queryset') or hasattr(field,'choices') else 'form-control')
         return render(request,'planning/workspace_months.html',{
             **info,**path_context(version,info,request.user),**data,'version':version,'object':version,'workspace':version.workspace,
             'plan_sections':data['sections'],'plan_can_add_resources':data['can_resource'],

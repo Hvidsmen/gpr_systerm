@@ -144,7 +144,7 @@ def workflow_state(owner):
         'estimator_approved':estimate_review.check_valid(owner,latest)}
 
 
-def context(user,owner,month=None,snapshot=None):
+def context(user,owner,month=None,snapshot=None,*,include_editor=True):
     record=preparation.record(owner)
     allowed=True
     try:work_resources.editable(user,owner)
@@ -152,22 +152,28 @@ def context(user,owner,month=None,snapshot=None):
     confirm_allowed=True
     try:preparation.require_resource_editor(user,owner)
     except (PermissionDenied,ValidationError):confirm_allowed=False
-    start,end=estimate_review.review_period(owner)
-    if month:
-        start=max(start,month);end=min(end,month.replace(day=monthrange(month.year,month.month)[1]))
-    targets=work_plan_volumes(owner,planned_targets(owner),snapshot)
     latest=owner.estimate_reviews.order_by('-pk').first()
     from core.permissions import role_code
     from .preparation_views import HandoffForm
     handoff_form=HandoffForm(company=owner.company,initial={'manager':record.manager_id if record else None,'estimator':latest.assigned_to_id if latest else None}) if isinstance(owner,GlobalPlanVersion) and owner.workspace_id and owner.status in {'DRAFT','REJECTED'} and role_code(user) in {'ADMIN','PLANNER'} else None
     from django.urls import reverse
     from apps.resources.catalogue_review import context as catalogue_context
-    return {**catalogue_context(user,owner),**preparation.service_context(user,owner,record),'resource_assignment_url':reverse('planning:work_resources_save_smg' if isinstance(owner,DailySchedule) else 'planning:preparation_add_assignment',args=[owner.pk]),'gpr_handoff_form':handoff_form,'resources_ready':bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(owner)),
+    data={**catalogue_context(user,owner),**preparation.service_context(user,owner,record),'resource_assignment_url':reverse('planning:work_resources_save_smg' if isinstance(owner,DailySchedule) else 'planning:preparation_add_assignment',args=[owner.pk]),'gpr_handoff_form':handoff_form,'resources_ready':bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(owner)),
         'estimator_approved':estimate_review.check_valid(owner,latest),'can_prepare_resources':allowed,'can_confirm_resources':confirm_allowed,'resource_owner':owner,
+        'resource_preparation':record,**preparation.task_context(user,owner,record)}
+    if not include_editor:
+        return data
+    start,end=estimate_review.review_period(owner)
+    if month:
+        start=max(start,month);end=min(end,month.replace(day=monthrange(month.year,month.month)[1]))
+    targets=work_plan_volumes(owner,planned_targets(owner),snapshot)
+    data.update({
         'inline_resource_form':InlineAssignmentForm(owner=owner,initial={'start_date':start,'end_date':end,'count':1,'shifts_per_day':1,'hours_per_shift':8,'include_crew':True}),
         'resource_editor_data':{'table_mode':True,'targets':targets,'assignments':[serialize(a) for a in work_resources.owner_rows(owner)],
             'start_date':start.isoformat(),'end_date':end.isoformat(),'can_edit':allowed},
-        'resource_targets':targets,'resource_preparation':record,**preparation.task_context(user,owner,record)}
+        'resource_targets':targets,
+    })
+    return data
 
 
 @login_required
