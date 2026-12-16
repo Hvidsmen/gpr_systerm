@@ -198,19 +198,27 @@ def transition(version, user, action, comment=''):
 
 
 def panel(version, user):
-    review = current_review(version)
+    review = version.review_rounds.defer('snapshot').filter(number=version.approval_round).first()
     latest_rejection = GlobalPlanDecision.objects.filter(
         review__version=version, action='REJECT',
     ).select_related('actor').order_by('-created_at', '-pk').first()
-    approved = approved_sections(review)
-    decided = decided_sections(review)
+    decisions = {}
+    approved = set()
+    estimator_decision = None
+    if review:
+        for decision in review.decisions.filter(action__in=['APPROVE', 'REJECT']).select_related('actor'):
+            decisions.setdefault(decision.section, decision)
+            if decision.action == 'APPROVE':
+                approved.add(decision.section)
+                if decision.section == 'ESTIMATE':
+                    estimator_decision = decision
+    decided = set(decisions)
     role = approval_role(user)
     submitted = version.status == 'SUBMITTED'
     from .approval_route import authorized,preview
     route=preview(version,user)
     route_by_section={row['code']:row for row in route}
     sections = []
-    estimator_decision = review.decisions.filter(section='ESTIMATE', action='APPROVE').first() if review else None
     estimator_review=version.estimate_reviews.select_related('assigned_to').order_by('-pk').first()
     sections.append({'label':'Сметчик — цены работ','decision':estimator_decision,
                      'approved':bool(estimator_decision) and version.status not in {'DRAFT','REJECTED'},
@@ -219,7 +227,7 @@ def panel(version, user):
     for section, label, assigned, action in SECTIONS:
         if review and section not in applicable_sections:continue
         if section in {'SECURITY','SBO'} and version.status in {'APPROVED','COMPLETED'} and section not in approved:continue
-        decision = review.decisions.filter(section=section, action__in=['APPROVE', 'REJECT']).first() if review else None
+        decision = decisions.get(section)
         allowed=submitted and authorized(user,version,section,assigned)
         if submitted and section=='PROJECT':
             from .approval_route import is_frozen
@@ -230,19 +238,20 @@ def panel(version, user):
                          'approved': section in approved and version.status not in ['DRAFT', 'REJECTED'],
                          'action': action, 'can_approve': submitted and allowed and section not in decided,
                          'owners':route_by_section.get(section,{}).get('owners',[])})
-    profile_ready=departments_ready(review)
+    profile_ready=applicable_sections <= approved
+    approval_ready=profile_ready and 'ESTIMATE' in approved
     admin_price_override=submitted and role=='ADMIN' and profile_ready and not estimator_decision
     own_section=ROLE_SECTIONS.get(role)
     own_stage_open=bool(own_section and own_section not in decided)
     from apps.accounts.approval_routes import current_instance,route_block
     unified_instance=current_instance(version,'GPR')
-    return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': ready(review),'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),
+    return {'legacy_review': bool(review and review.legacy_approved and version.status not in ['DRAFT', 'REJECTED']), 'approval_sections': sections, 'approval_ready': approval_ready,'department_approval_ready':profile_ready,'estimator_ready':bool(estimator_decision),
             'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),
             'approval_route_editable':any(row['editable'] for row in route),
-            'can_final_approve': submitted and (authorized(user,version,'CEO','CEO') and ready(review) or admin_price_override),
+            'can_final_approve': submitted and (authorized(user,version,'CEO','CEO') and approval_ready or admin_price_override),
             'admin_price_override':admin_price_override,
-            'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES and own_stage_open or role=='CEO' and ready(review))) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
+            'can_return': (submitted and (role=='ADMIN' or role in DEPARTMENT_ROLES and own_stage_open or role=='CEO' and approval_ready)) or version.status=='APPROVED' and role in {'CEO','ADMIN'},
             'can_complete': version.status == 'APPROVED' and role in {'CEO', 'ADMIN'} and bool(estimator_decision),
-            'review_history': version.review_rounds.prefetch_related('decisions').order_by('-number'),
+            'review_history': version.review_rounds.defer('snapshot').prefetch_related('decisions').order_by('-number'),
             'latest_rejection': latest_rejection,'unified_approval_instance':unified_instance,
             'unified_approval':route_block(version,'GPR',user)}

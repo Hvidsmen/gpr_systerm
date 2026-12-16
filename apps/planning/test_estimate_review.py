@@ -37,6 +37,39 @@ class EstimateReviewTests(TestCase):
         for wid in service.work_ids(self.version):service.review_work(self.estimator,self.task,wid,True)
         return service.finish(self.estimator,self.task,True)
 
+    def test_unpriced_works_resolve_catalogue_revisions_in_two_queries(self):
+        from apps.works.models import ProjectWork
+        start = date(2026, 1, 1)
+        ids = []
+        for number in range(4):
+            for price in (0, 100 + number):
+                work = ProjectWork.objects.create(
+                    company=self.company, section=self.simple.section,
+                    name=f"Work {number}" if not price else f"WORK   {number}",
+                    unit="m", unit_price=price,
+                )
+                if not price:
+                    ids.append(work.pk)
+        works = list(ProjectWork.objects.filter(pk__in=ids).prefetch_related("price_history"))
+        expected = [service.price_for_review(work, start) for work in works]
+        with self.assertNumQueries(2):
+            revisions = service.review_revisions(works, start)
+            actual = [service.price_for_review(work, start, revisions=revisions) for work in works]
+        self.assertEqual(actual, expected)
+        self.assertEqual({row[0] for row in actual}, {100, 101, 102, 103})
+
+    def test_review_rows_match_saved_signature_until_month_changes(self):
+        from .estimate_review_views import review_rows
+
+        self.prepare()
+        service.review_work(self.estimator, self.task, self.simple.pk, True)
+        self.task.refresh_from_db()
+        works, _, _ = review_rows(self.task, self.version)
+        self.assertTrue(works[0].review_valid)
+        self.version.work_allocations.filter(month=date(2026, 2, 1)).update(quantity=201)
+        works, _, _ = review_rows(self.task, self.version)
+        self.assertFalse(works[0].review_valid)
+
     def test_parallel_approval_and_final_gate(self):
         self.prepare()
         self.version=GlobalPlanService.transition(self.version,self.planner,'submit')

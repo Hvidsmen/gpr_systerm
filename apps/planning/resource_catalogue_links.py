@@ -5,7 +5,7 @@ from django.urls import reverse
 from apps.resources.models import Brigade, EquipmentType
 
 
-def catalogue_links(company, resources=()):
+def catalogue_links(company, resources=(), *, resource_ids=None):
     prefetched={}
     resource_rows=list(resources)
     for kind,model,field in (
@@ -13,6 +13,7 @@ def catalogue_links(company, resources=()):
         ('equipment',EquipmentType,'equipment_type_id'),
     ):
         ids={getattr(resource,field,None) for resource in resource_rows}
+        ids.update((resource_ids or {}).get(kind, ()))
         ids.discard(None)
         if ids:
             rows=model.objects.filter(company=company,pk__in=ids).select_related('merge_source__target','catalogue_review')

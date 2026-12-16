@@ -113,9 +113,7 @@ def working_days(workspace, month):
 def captured_profile(profile):
     if not profile:
         return []
-    percentages = list(
-        profile.items.order_by("workday_number").values_list("percentage", flat=True)
-    )
+    percentages = [row.percentage for row in profile.items.all()]
     if not percentages or sum(percentages) <= 0 or any(p < 0 for p in percentages):
         raise ValidationError(
             f"Профиль «{profile}» должен содержать положительную сумму неотрицательных процентов."
@@ -181,12 +179,13 @@ def work_rows(workspace, spec, month, quantity, override_profile=None, item_quan
     return rows
 
 
-def specification(work, selected_item_ids=None):
+def specification(work, selected_item_ids=None, *, prices=None):
     from .work_selection import select_spec
-    spec = select_spec(work_specification(work),selected_item_ids)
+    items = list(work.items.all())
+    spec = select_spec(work_specification(work, items=items, prices=prices),selected_item_ids)
     quantity_from_totals(spec, {})
     spec["profiles"] = (
-        {str(item.pk): captured_profile(item.load_profile) for item in work.items.all() if not selected_item_ids or item.pk in selected_item_ids}
+        {str(item.pk): captured_profile(item.load_profile) for item in items if not selected_item_ids or item.pk in selected_item_ids}
         if work.kind == "COMPOSITE"
         else {"None": captured_profile(work.load_profile)}
     )
@@ -211,10 +210,17 @@ def work_fact_rows(version, spec, before):
     ]
 
 
-def work_opening_rows(version, spec, until):
+def work_openings_by_id(version, work_ids, until):
     from apps.production.work_opening import opening_rows
-    return [{"date": day.isoformat(), "item_id": item, "quantity": str(qty), "value": "0", "origin": "OPENING"}
-        for _, day, item, qty in opening_rows(version.company, [spec["id"]], until)]
+    result = defaultdict(list)
+    for work_id, day, item, qty in opening_rows(version.company, work_ids, until):
+        result[work_id].append({"date": day.isoformat(), "item_id": item, "quantity": str(qty),
+                                "value": "0", "origin": "OPENING"})
+    return result
+
+
+def work_opening_rows(version, spec, until):
+    return work_openings_by_id(version, [spec["id"]], until)[spec["id"]]
 
 
 def finalize_work(spec, rows, workspace, context=None):
@@ -403,8 +409,8 @@ def check_inputs(version):
     status = GlobalPlanVersion.objects.values_list("status", flat=True).get(pk=version.pk)
     for row in chain(
         version.work_allocations.select_related(
-            "company", "work__section", "load_profile"
-        ).iterator(chunk_size=1000),
+            "company", "work__section", "work__complex_object", "load_profile"
+        ).prefetch_related("work__items").iterator(chunk_size=1000),
         version.resource_allocations.select_related(
             "company", "brigade", "equipment_type", "load_profile"
         ).iterator(chunk_size=1000),
@@ -453,7 +459,14 @@ def _build_workspace_snapshot(version, *, validate_inputs=True):
     revision=WorkMergePlanRevision.objects.filter(company=version.company,target_version=version).first()
     if revision and revision.seed_snapshot and revision.seed_snapshot.get('_merge_input_fingerprint') == input_fingerprint(version):
         return deepcopy(revision.seed_snapshot)
-    inputs = list(version.work_allocations.select_related("work", "load_profile"))
+    inputs = version.work_allocations.select_related("work", "load_profile")
+    if version.version_kind == "BASELINE":
+        from apps.works.models import ProjectWorkItem
+        inputs = inputs.select_related("work__load_profile","work__complex_object").prefetch_related(
+            models.Prefetch("work__items", queryset=ProjectWorkItem.objects.select_related("load_profile")),
+            "work__items__load_profile__items", "work__load_profile__items", "load_profile__items"
+        )
+    inputs = list(inputs)
     resources = [
         resource_input(r)
         for r in version.resource_allocations.select_related(
@@ -468,10 +481,13 @@ def _build_workspace_snapshot(version, *, validate_inputs=True):
         allocations_by_work = defaultdict(list)
         for allocation in inputs:
             allocations_by_work[allocation.work_id].append(allocation)
+        from .plan_finance import prices_for
+        prices = prices_for(version.company, allocations_by_work.keys())
+        openings = work_openings_by_id(version, allocations_by_work.keys(), workspace.end_date)
         for work_id, allocations in sorted(allocations_by_work.items()):
             work = allocations[0].work
             from .work_selection import union_selection
-            spec = specification(work,union_selection(allocations))
+            spec = specification(work,union_selection(allocations),prices=prices[work_id])
             rows = []
             for allocation in allocations:
                 if allocation.work_id == work_id:
@@ -484,7 +500,7 @@ def _build_workspace_snapshot(version, *, validate_inputs=True):
                         allocation.item_quantities,
                         day_cache=day_cache, selected_item_ids=allocation.selected_item_ids,
                     )
-            works.append(finalize_work(spec, rows, workspace, work_opening_rows(version, spec, workspace.end_date)))
+            works.append(finalize_work(spec, rows, workspace, openings[work_id]))
         resource_plans = {kind: [] for kind in RESOURCE_CONFIG}
         for source in resources:
             resource_plans[source["kind"]] += resource_rows(
