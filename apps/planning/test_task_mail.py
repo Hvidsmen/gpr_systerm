@@ -32,6 +32,17 @@ class TaskEmailTests(TestCase):
         CompanyMailSettings.objects.create(company=self.company,host='smtp.example.org',port=25,
             security='NONE',from_email='portal@example.org',portal_url='http://portal.example.org/')
 
+    def test_reassignment_only_delivers_current_pending_notice(self):
+        from .task_mail import queue_task
+        with self.captureOnCommitCallbacks(execute=True):
+            task = WorkTask.objects.create(company=self.company, key='mail:resources:1', kind='RESOURCES',
+                                           title='Ресурсы', assigned_to=self.assignee, created_by=self.admin)
+            task.assigned_to = self.rmm
+            task.save(update_fields=['assigned_to'])
+            queue_task(task, repeat=True)
+        self.assertEqual([letter.to for letter in mail.outbox], [[self.rmm.email]])
+        self.assertEqual(TaskEmailNotice.objects.get(task=task).status, 'SENT')
+
     def test_each_new_task_is_emailed_to_assignee(self):
         with self.captureOnCommitCallbacks(execute=True):
             task=WorkTask.objects.create(company=self.company,key='mail:task:1',kind='MANUAL',

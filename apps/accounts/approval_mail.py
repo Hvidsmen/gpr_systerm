@@ -55,16 +55,21 @@ def _deliver(pk):
         connections.close_all()
 
 
-def dispatch_notice(pk):
+def schedule_smtp(worker, *args):
     """Run only after commit so the worker can see the complete approval."""
     smtp = settings.EMAIL_BACKEND == 'django.core.mail.backends.smtp.EmailBackend'
     if settings.APPROVAL_EMAIL_ASYNC_ENABLED and (smtp or getattr(settings, 'APPROVAL_EMAIL_FORCE_SMTP', False)):
         try:
-            _mailer.submit(_deliver, pk)
-            return
+            _mailer.submit(worker, *args)
+            return True
         except RuntimeError:
             _logger.warning('Approval mail worker unavailable, sending inline')
-    send_notice(pk)
+    return False
+
+
+def dispatch_notice(pk):
+    if not schedule_smtp(_deliver, pk):
+        send_notice(pk)
 
 
 def queue_task(task,process,stage_code,intended_user):

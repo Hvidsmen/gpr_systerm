@@ -54,7 +54,10 @@ class PreparationView(View):
     def display(self,request,pk,bound=False):
         require_roles(request.user,READ_ROLES|{RMM_SERVICE})
         model=DailySchedule if self.kind=='smg' else GlobalPlanVersion
-        owner=get_object_or_404(scope_queryset(model.objects.all(),request.user),pk=pk)
+        owners=scope_queryset(model.objects.all(),request.user)
+        if self.kind=='gpr' and bound and request.POST.get('action')=='handoff':
+            owners=owners.defer('snapshot')
+        owner=get_object_or_404(owners,pk=pk)
         record=preparation.record(owner);action=request.POST.get('action') if bound else None
         can_handoff=role_code(request.user) in {'ADMIN','PLANNER'} and owner.status in {'DRAFT','REJECTED'}
         can_resources=owner.status in {'DRAFT','REJECTED'} and preparation.resource_editor_allowed(request.user,owner,record)
