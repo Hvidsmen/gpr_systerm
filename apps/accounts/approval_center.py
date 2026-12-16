@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from core.permissions import role_codes
 from .approval_assignments import add, assignments, disable
-from .approval_routes import can_change_route, ensure_template, reassign
+from .approval_routes import active_templates, can_change_route, ensure_template, reassign, settings_process
 from .approval_graphs import (
     ENTRY_EVENTS, draft_revision, publish as publish_graph_revision, published_revision,
     validate_revision,
@@ -123,17 +123,20 @@ def _settings_context(user, view='table', selected_process=None):
     from .one_c_timesheets import attendance_state
     attendance_day = timesheet_day()
     attendance = attendance_state(user.company, attendance_day)
-    process_options = list(ApprovalAssignment.PROCESS_CHOICES)
+    selected_process = settings_process(selected_process)
+    process_options = [(code, 'ГПР / СМГ' if code == 'GPR' else label)
+                       for code, label in ApprovalAssignment.PROCESS_CHOICES if code != 'SMG']
     process_codes = {code for code, _ in process_options}
     if selected_process not in process_codes:
         selected_process = process_options[0][0]
     objects = ConstructionObject.objects.filter(company=user.company).select_related('project')
     camps = Camp.objects.filter(company=user.company, is_active=True)
     routes = []
-    for process, _ in process_options:
+    for process, label in process_options:
         route = ensure_template(user.company, process, user)
         if process != selected_process:
             continue
+        process = route.process
         published = published_revision(route, user)
         draft = route.graph_revisions.filter(status='DRAFT').first()
         graph = draft or published
@@ -174,7 +177,7 @@ def _settings_context(user, view='table', selected_process=None):
         graph_edges = list(graph.edges.select_related('source', 'target'))
         if view == 'graph':
             _describe_graph(graph_nodes, graph_edges, objects, camps)
-        routes.append({'route': route, 'stages': stages, 'graph': graph,
+        routes.append({'route': route, 'label': label, 'stages': stages, 'graph': graph,
             'published_graph': published, 'draft_graph': draft, 'graph_nodes': graph_nodes,
             'graph_edges': graph_edges, 'graph_errors': validate_revision(graph)})
     return {'routes': routes, 'position_groups': BrigadeGroup.objects.filter(company=user.company),
@@ -191,7 +194,7 @@ def _settings_context(user, view='table', selected_process=None):
 @transaction.atomic
 def _save_stage(request):
     stage = get_object_or_404(ApprovalStageTemplate.objects.select_related('route'), pk=request.POST.get('stage_id'),
-        route__company=request.user.company)
+        route__in=active_templates(request.user.company))
     stage.name = request.POST.get('name', '').strip()
     if not stage.name:
         raise ValidationError('Укажите название этапа.')
@@ -245,7 +248,7 @@ def _save_stage(request):
 
 def _graph_revision(request, *, draft=True):
     query = ApprovalRouteGraphRevision.objects.select_related('route').filter(
-        pk=request.POST.get('revision_id'), route__company=request.user.company)
+        pk=request.POST.get('revision_id'), route__in=active_templates(request.user.company))
     if draft:
         query = query.filter(status='DRAFT')
     return get_object_or_404(query)
@@ -254,7 +257,7 @@ def _graph_revision(request, *, draft=True):
 @transaction.atomic
 def _graph_action(request, action):
     if action == 'create_graph_draft':
-        route = get_object_or_404(request.user.company.approval_route_templates,
+        route = get_object_or_404(active_templates(request.user.company),
             pk=request.POST.get('route_id'), is_active=True)
         draft_revision(route, request.user)
         return 'Создан черновик новой версии маршрута.'
@@ -347,7 +350,7 @@ def _graph_action(request, action):
 
 def _add_pool_member(request):
     stage = get_object_or_404(ApprovalStageTemplate.objects.select_related('route'), pk=request.POST.get('stage_id'),
-        route__company=request.user.company)
+        route__in=active_templates(request.user.company))
     user = get_object_or_404(User, pk=request.POST.get('user_id'), company=request.user.company,
         is_active=True, archived_at__isnull=True)
     row = add(company=request.user.company, process=stage.route.process, stage_code=stage.code,
@@ -450,7 +453,7 @@ def center(request):
             params['view'] = 'graph'
         process = request.GET.get('process')
         if process in dict(ApprovalAssignment.PROCESS_CHOICES):
-            params['process'] = process
+            params['process'] = settings_process(process) if action in settings_actions else process
         anchor = request.POST.get('return_anchor', '')
         if not re.fullmatch(r'graph-(?:node|route)-\d+', anchor):
             anchor = ''

@@ -15,10 +15,11 @@
   </nav>
   <div class="btn-group" role="group" aria-label="Представление настроек"><a class="btn btn-outline-primary {% if settings_view == 'table' %}active{% endif %}" href="?tab=settings&amp;view=table&amp;process={{ settings_process }}">Таблица</a><a class="btn btn-outline-primary {% if settings_view == 'graph' %}active{% endif %}" href="?tab=settings&amp;view=graph&amp;process={{ settings_process }}">Граф</a></div>
 </div>
+{% if settings_process == 'GPR' %}<p class="small text-muted">Этапы, условия и согласующие общие для ГПР и СМГ. Задания и история сохраняются отдельно для каждого документа.</p>{% endif %}
 {% if settings_view == 'graph' %}
 {% include 'accounts/_approval_graph_settings.html' %}
 {% else %}
-{% for item in routes %}<section class="card mb-4"><div class="card-header d-flex justify-content-between"><h2 class="h5 mb-0">{{ item.route.get_process_display }}</h2><span class="text-muted">{{ item.route.name }}</span></div>
+{% for item in routes %}<section class="card mb-4"><div class="card-header d-flex justify-content-between"><h2 class="h5 mb-0">{{ item.label }}</h2>{% if settings_process != 'GPR' %}<span class="text-muted">{{ item.route.name }}</span>{% endif %}</div>
   <div class="card-body">{% for row in item.stages %}<details class="border rounded p-3 mb-2" id="stage-{{ row.stage.pk }}"><summary><strong>{{ row.stage.position }}. {{ row.stage.name }}</strong> · {{ row.stage.get_launch_mode_display }} · {{ row.stage.get_decision_rule_display }}{% if not row.stage.is_required %} · необязательный{% endif %}</summary>
     {% include 'accounts/_approval_stage_fields.html' %}
     <hr>{% include 'accounts/_approval_pool_fields.html' %}

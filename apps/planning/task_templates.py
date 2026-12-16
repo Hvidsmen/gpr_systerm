@@ -7,11 +7,13 @@ from core.permissions import (
     ASSIGNABLE_ROLES, ESTIMATOR_ROLES, FACT_ROLES, ROLES,
 )
 from apps.accounts.approval_assignments import (
-    PROCESS_STAGES, accepted_roles, eligible_users,
+    PLAN_PROCESSES, PROCESS_STAGES, accepted_roles, eligible_users,
 )
 from apps.accounts.models import (
-    ApprovalAssignment, ApprovalRouteAssignee, ApprovalRouteTemplate, Role,
+    ApprovalAssignment, ApprovalRouteAssignee, Role,
 )
+
+from apps.accounts.approval_routes import active_templates
 
 from .models import WorkTask
 
@@ -144,9 +146,10 @@ def catalogue(company):
     }
 
     approval = []
-    routes = ApprovalRouteTemplate.objects.filter(company=company, is_active=True).prefetch_related(
+    routes = active_templates(company).prefetch_related(
         'stages__position_groups').order_by('process', 'pk')
     for route in routes:
+        processes = PLAN_PROCESSES if route.process in PLAN_PROCESSES else (route.process,)
         definitions = PROCESS_STAGES.get(route.process, ('', {}))[1]
         for stage in route.stages.filter(is_active=True).order_by('position', 'pk'):
             expected = definitions.get(stage.code, ('', ''))[1]
@@ -167,7 +170,7 @@ def catalogue(company):
                 conditions.append('Без группы')
             approval.append({
                 'code': f'{route.process}:{stage.code}', 'kind': 'APPROVAL',
-                'name': stage.name, 'source': route.get_process_display(),
+                'name': stage.name, 'source': 'ГПР / СМГ' if route.process in PLAN_PROCESSES else route.get_process_display(),
                 'trigger': f'{stage.get_launch_mode_display()}; порядок {stage.position}.',
                 'recipient_rule': ('Выбирается только из настроенного пула этапа.' if pool or route.process in {'MOVEMENT', 'RECRUITMENT'}
                     else 'Если отдельный пул не задан, используются активные сотрудники допустимых ролей.'),
@@ -178,6 +181,6 @@ def catalogue(company):
                 'decision_rule': stage.get_decision_rule_display(),
                 'required': stage.is_required, 'conditions': conditions,
                 'due_rule': 'Срок связанного задания определяется процессом.',
-                'active_count': approval_active_counts.get((route.process, stage.code), 0),
+                'active_count': sum(approval_active_counts.get((process, stage.code), 0) for process in processes),
             })
     return {'system_task_templates': system, 'approval_task_templates': approval}

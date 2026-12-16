@@ -1,7 +1,7 @@
 {% for item in routes %}
 <section class="card mb-4" id="graph-route-{{ item.route.pk }}">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <div><h2 class="h5 mb-1">{{ item.route.get_process_display }}</h2><span class="small text-muted">Версия {{ item.graph.number }} · {{ item.graph.get_status_display }}{% if item.draft_graph %} · опубликована v{{ item.published_graph.number }}{% endif %}</span></div>
+    <div><h2 class="h5 mb-1">{{ item.label }}</h2><span class="small text-muted">Версия {{ item.graph.number }} · {{ item.graph.get_status_display }}{% if item.draft_graph %} · опубликована v{{ item.published_graph.number }}{% endif %}</span></div>
     {% if not item.draft_graph %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="create_graph_draft"><input type="hidden" name="route_id" value="{{ item.route.pk }}"><button class="btn btn-outline-primary btn-sm">Создать черновик</button></form>{% else %}<div class="d-flex gap-2"><form method="post">{% csrf_token %}<input type="hidden" name="action" value="publish_graph"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><button class="btn btn-success btn-sm" {% if item.graph_errors %}disabled{% endif %}>Опубликовать v{{ item.graph.number }}</button></form><form method="post" onsubmit="return confirm('Удалить черновик?')">{% csrf_token %}<input type="hidden" name="action" value="discard_graph_draft"><input type="hidden" name="revision_id" value="{{ item.graph.pk }}"><button class="btn btn-outline-danger btn-sm">Удалить черновик</button></form></div>{% endif %}
   </div>
   <div class="card-body">
@@ -17,7 +17,7 @@
         {% if item.draft_graph %}<button type="button" class="btn btn-primary btn-sm" data-open-editor="graph-add-{{ item.route.pk }}">+ Добавить узел</button>{% endif %}
         <span class="small text-muted ms-auto d-none d-md-inline">Нажмите на узел для настройки · Колесо — масштаб · перетащите фон — перемещение</span>
       </div>
-      <div class="approval-graph-viewport border rounded bg-light" aria-label="Граф маршрута {{ item.route.get_process_display }}" data-graph-viewport>
+      <div class="approval-graph-viewport border rounded bg-light" aria-label="Граф маршрута {{ item.label }}" data-graph-viewport>
         <svg viewBox="0 0 1200 600" role="group" aria-label="Узлы маршрута" data-graph-editable="{% if item.draft_graph %}1{% else %}0{% endif %}">
           <defs><marker id="arrow-{{ item.route.pk }}" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#6c757d"/></marker></defs>
           <g data-graph-content>
