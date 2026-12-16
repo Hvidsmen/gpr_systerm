@@ -45,9 +45,9 @@ class SuzunTests(TestCase):
         cls.master = Brigade.objects.create(company=cls.company, name='Мастер')
         cls.url = reverse('planning:gpr_excel_import')
 
-    def upload(self, user=None):
+    def upload(self, user=None, sheets=None):
         self.client.force_login(user or self.admin)
-        with patch('apps.planning.gpr_excel.workbook_sheets', return_value=sample()):
+        with patch('apps.planning.gpr_excel.workbook_sheets', return_value=sheets or sample()):
             page = self.client.post(self.url, {'construction_object': self.obj.pk,
                                     'file': SimpleUploadedFile('plan.xlsx', b'example')})
         self.assertContains(page, 'Сумма по дням')
@@ -178,6 +178,29 @@ class SuzunTests(TestCase):
         data = self.upload()
         self.assertEqual(data['map_5'], '')
         self.assertContains(self.client.post(self.url, data), 'Несколько вариантов')
+
+    def test_pieces_to_sets_requires_confirmation_for_selected_item(self):
+        sheets = sample()
+        for row in sheets[1][1][3:6]:
+            row[3] = 'шт'
+        for package in self.works:
+            package.unit = 'компл.'
+            package.save()
+        item = ProjectWorkItem.objects.create(company=self.company, project_work=self.works[1],
+                                               name='Монтаж', unit='компл')
+        data = self.upload(sheets=sheets)
+        self.assertEqual(data['map_5'], '')
+        page = self.client.post(self.url, dict(data, action='check'))
+        labels = {o['item']: o['label'] for o in page.context['directory'] if o['place'] == 'УЗА 33'}
+        data.update(map_5=labels[True], skip_6='on', amount_5_0='4')
+        self.assertContains(self.client.post(self.url, data), 'Подтвердите объёмы в комплектах')
+        data['confirm_set_5'] = labels[False]
+        self.assertEqual(self.client.post(self.url, data).context['issues'], 1)
+        self.assertFalse(PlanningWorkspace.objects.exists())
+        data['confirm_set_5'] = labels[True]
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        allocation = WorkMonthAllocation.objects.get(work=self.works[1])
+        self.assertEqual(Decimal(allocation.item_quantities[str(item.pk)]), 4)
 
     def test_incompatible_units_visible_but_cannot_be_applied(self):
         for package in self.works:

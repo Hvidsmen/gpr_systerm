@@ -29,6 +29,10 @@ def catalogs(user, obj):
         compact = key.replace('.', '').replace(' ', '').replace('\u200b', '')
         if compact in {'m', 'м', 'мп', 'пм', 'погм', 'мпог', 'метр', 'метры', 'метров'}:
             return 'м'
+        if key in {'компл', 'комплект', 'комплекта', 'комплектов', 'к-т'}:
+            return 'компл'
+        if key in {'штука', 'штуки', 'штук'}:
+            return 'шт'
         return key
 
     choices = defaultdict(dict)
@@ -95,6 +99,7 @@ def review(user, obj, payload, data=None):
         index, col, kind = entry['row'], entry['column'], entry['kind']
         key = ('facility' if entry.get('facility') else kind, unit_key(entry['unit']) if kind == 'work' else '')
         options = choices[key]
+        manual = choices[key[0], 'компл'] if kind == 'work' and key[1] == 'шт' else {}
         if index not in lines:
             matches = auto_choice(entry, options)
             suggested = matches[0] if len(matches) == 1 else ''
@@ -103,8 +108,15 @@ def review(user, obj, payload, data=None):
             list_id = 'work-directory' if kind == 'work' else lists.setdefault(key, f'catalog-{len(lists)}')
             line = lines[index] = dict(entry, selected=selected, skip=skip, catalog=list_id, unit_key=key[1],
                                       values=[], errors=[], suggested=suggested, label=KINDS[kind])
-            if not skip and selected not in options:
-                if not options and kind == 'work':
+            if selected in manual:
+                line['manual_set'] = True
+                line['confirmed'] = data.get(f'confirm_set_{index}') == selected
+                if not skip and not line['confirmed']:
+                    line['errors'].append('Подтвердите объёмы в комплектах.')
+            elif not skip and selected not in options:
+                if not options and manual:
+                    reason = 'Выберите работу и проверьте объёмы в комплектах.'
+                elif not options and kind == 'work':
                     if not directory:
                         reason = 'В выбранном строительном объекте нет доступных работ.'
                     elif entry.get('facility') and not has_facilities:
@@ -132,6 +144,10 @@ def review(user, obj, payload, data=None):
         except ValidationError as exc:
             line['errors'].append(f"{entry['month'][:7]} · {exc.messages[0]}")
             continue
+        if line.get('manual_set'):
+            if not line['confirmed']:
+                continue
+            options = manual
         if not quantity or line['selected'] not in options:
             continue
         target_type, target, _ = options[line['selected']]
