@@ -19,14 +19,15 @@ def overlay_snapshot(snapshot, company, *, start=None, end=None):
     works = {
         work.pk: work
         for work in ProjectWork.objects.filter(company=company, pk__in=ids)
-        .select_related('section', 'complex_object', 'load_profile')
-        .prefetch_related('items__load_profile__items', 'load_profile__items')
+        .select_related('complex_object')
+        .prefetch_related('items')
     }
+    freeze_prices(snapshot, company, in_place=True)
     for captured in specs:
         work = works.get(captured.get('id'))
         if not work:
             continue
-        live = work_specification(work)
+        live = work_specification(work, items=work.items.all(), prices=captured["revenue_prices"])
         for field in CATALOGUE_FIELDS:
             if field in live:
                 captured[field] = live[field]
@@ -37,7 +38,6 @@ def overlay_snapshot(snapshot, company, *, start=None, end=None):
                 if item.get('id') in by_id
             ]
 
-    freeze_prices(snapshot, company, in_place=True)
     for spec in specs:
         reprice_plan_rows(spec, spec.get('plans', []), start=start, end=end)
     return snapshot

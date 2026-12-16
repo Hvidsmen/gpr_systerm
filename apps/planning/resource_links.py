@@ -50,7 +50,11 @@ def serialize(source,owner,user=None):
         label=source.label;gear=row.get('equipment_type_id','');brigade=row.get('brigade_id');liters=sum(Decimal(str(r.get('planned_liters',0))) for r in rows);fuel=row.get('fuel_type','')
         edit=reverse('planning:daily_schedule_edit',args=[owner.pk])
     position=''
-    if brigade:
+    if brigade and monthly:
+        mapping=getattr(source.brigade,'position_mapping',None)
+        if mapping and mapping.company_id==owner.company_id:
+            position=mapping.position_id
+    elif brigade:
         from apps.resources.models import PositionPlanningBrigade
         position=PositionPlanningBrigade.objects.filter(company_id=owner.company_id,brigade_id=brigade).values_list('position_id',flat=True).first() or ''
     return {'id':('allocation:' if monthly else 'entry:')+str(source.pk),'table_resource':True,'revision':revision(source),
@@ -64,7 +68,7 @@ def resources(owner,month,user=None):
     if isinstance(owner,DailySchedule):
         rows=owner.entries.exclude(kind='work').exclude(key__startswith='assignment:').exclude(rows=[],original=[]).prefetch_related('graph_links__work__complex_object','graph_links__work_item')
     else:
-        rows=owner.resource_allocations.filter(month=month).exclude(count=0,hours=0,liters=0,balance=0).select_related('brigade','equipment_type').prefetch_related('graph_links__work__complex_object','graph_links__work_item')
+        rows=owner.resource_allocations.filter(month=month).exclude(count=0,hours=0,liters=0,balance=0).select_related('brigade__position_mapping','equipment_type').prefetch_related('graph_links__work__complex_object','graph_links__work_item')
     return [serialize(row,owner,user) for row in rows]
 
 

@@ -70,7 +70,31 @@ def _same_work_name(left,right):
     return ' '.join((left or '').split()).casefold()==' '.join((right or '').split()).casefold()
 
 
-def price_for_review(work,start):
+def _revision_key(work):
+    return (work.company_id, work.section_id, work.complex_object_id, work.kind, work.unit,
+            ' '.join((work.name or '').split()).casefold())
+
+
+def review_revisions(works, start):
+    """Load alternative catalogue revisions once for rows without a price."""
+    from collections import defaultdict
+    missing = {_revision_key(work) for work in works if not _catalogue_price(work,start)[0]}
+    result = defaultdict(list)
+    if missing:
+        candidates = ProjectWork.objects.filter(
+            company_id=works[0].company_id, section_id__in={key[1] for key in missing},
+            merged_source__isnull=True,
+        ).order_by('is_archived','is_legacy_structure','-updated_at','-pk')
+        for candidate in candidates:
+            key = _revision_key(candidate)
+            if key in missing:
+                result[key].append(candidate)
+        from django.db.models import prefetch_related_objects
+        prefetch_related_objects([row for group in result.values() for row in group], 'price_history')
+    return result
+
+
+def price_for_review(work,start,*,revisions=None):
     """Resolve the price checked by the estimator without changing data on GET.
 
     A draft may still reference an internal historical work revision.  If that
@@ -81,13 +105,16 @@ def price_for_review(work,start):
     amount,effective,history,stale=_catalogue_price(work,start)
     if amount or stale:
         return amount,work,effective,history,stale
-    candidates=list(ProjectWork.objects.filter(
-        company_id=work.company_id,section_id=work.section_id,
-        complex_object_id=work.complex_object_id,kind=work.kind,unit=work.unit,
-        merged_source__isnull=True,
-    ).exclude(pk=work.pk).prefetch_related('price_history').order_by(
-        'is_archived','is_legacy_structure','-updated_at','-pk'))
-    candidates=[candidate for candidate in candidates if _same_work_name(candidate.name,work.name)]
+    if revisions is None:
+        rows = ProjectWork.objects.filter(
+            company_id=work.company_id,section_id=work.section_id,
+            complex_object_id=work.complex_object_id,kind=work.kind,unit=work.unit,
+            merged_source__isnull=True,
+        ).exclude(pk=work.pk).prefetch_related('price_history').order_by(
+            'is_archived','is_legacy_structure','-updated_at','-pk')
+        candidates = [row for row in rows if _same_work_name(row.name,work.name)]
+    else:
+        candidates = [row for row in revisions.get(_revision_key(work), ()) if row.pk != work.pk]
     priced=[]
     for candidate in candidates:
         candidate_amount,candidate_effective,candidate_history,candidate_stale=_catalogue_price(candidate,start)
@@ -253,10 +280,12 @@ def scoped_work(task,work_id):
     return ProjectWork.objects.select_for_update().get(pk=work_id,company_id=task.company_id)
 
 
-def decision_signature(work,obj=None):
+def decision_signature(work,obj=None,*,allocations=None,prices=None):
     from .workspace_services import specification
-    data=[specification(work)]
-    if obj is not None:
+    data=[specification(work, prices=prices)]
+    if allocations is not None:
+        data.append(allocations)
+    elif obj is not None:
         data.append(list(obj.entries.filter(kind='work',metadata__id=work.pk).values('rows','metadata','revision')) if isinstance(obj,DailySchedule) else list(review_allocations(obj).filter(work=work).order_by('month','pk').values()))
     return hashlib.sha256(json.dumps(data,sort_keys=True,default=str).encode()).hexdigest()
 

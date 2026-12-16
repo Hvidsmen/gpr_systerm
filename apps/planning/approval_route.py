@@ -72,28 +72,28 @@ def pool(owner, stage_code, expected_role):
 
 
 def assignees(owner, stage_code, expected_role=None):
+    from apps.accounts.approval_routes import current_instance
+    return _stage_owners(owner, stage_code, expected_role, current_instance(owner, process(owner)))
+
+
+def _stage_owners(owner, stage_code, expected_role, instance):
     route_process = process(owner)
     label, default_role = PROCESS_STAGES[route_process][1][stage_code]
     expected_role = expected_role or default_role
-    from apps.accounts.approval_routes import current_instance
-    instance = current_instance(owner, route_process)
     if instance:
-        instance_stage = instance.stages.filter(code=stage_code).first()
-        if instance_stage:
-            if instance_stage.status == 'PENDING':
-                instance_selected = list(instance_stage.assignees.filter(
-                    is_active=True, status='PENDING').values_list('user_id', flat=True))
-            elif instance_stage.status == 'APPROVED':
-                instance_selected = list(instance_stage.assignees.filter(
-                    status='APPROVED').values_list('user_id', flat=True))
-            else:
-                instance_selected = list(instance_stage.assignees.filter(
-                    is_active=True).values_list('user_id', flat=True))
-            from apps.accounts.models import User
-            users = {user.pk: user for user in User.objects.filter(company=owner.company, pk__in=instance_selected,
-                is_active=True, archived_at__isnull=True)}
-            return [users[pk] for pk in instance_selected if pk in users]
-        return []
+        # current_instance prefetches stages, assignees and users in route order.
+        stage = next((row for row in instance.stages.all() if row.code == stage_code), None)
+        if not stage:
+            return []
+        rows = stage.assignees.all()
+        if stage.status == 'PENDING':
+            selected = [row for row in rows if row.is_active and row.status == 'PENDING']
+        elif stage.status == 'APPROVED':
+            selected = [row for row in rows if row.status == 'APPROVED']
+        else:
+            selected = [row for row in rows if row.is_active]
+        return [row.user for row in selected if row.user.company_id == owner.company_id
+                and row.user.is_active and row.user.archived_at is None]
     selected = _saved_ids(owner, stage_code)
     if selected is None:
         record = preparation.record(owner)
@@ -121,13 +121,14 @@ def authorized(user, owner, stage_code, expected_role=None):
 
 def preview(owner, user=None):
     editable = bool(user and can_edit(user, owner) and owner.status in {'DRAFT', 'REJECTED'})
-    from apps.accounts.approval_routes import ensure_template, stage_pool
+    from apps.accounts.approval_routes import current_instance, ensure_template, stage_pool
+    instance = current_instance(owner, process(owner))
     templates = {stage.code: stage for stage in ensure_template(owner.company, process(owner)).stages.filter(is_active=True)}
     rows = []
     for code, (label, role) in configured_stages(owner):
         template = templates[code]
         automatic = template.decision_rule == 'LEAD_ONE' and owner.status in {'DRAFT', 'REJECTED'}
-        owners = stage_pool(template, owner)[0] if automatic else assignees(owner, code, role)
+        owners = stage_pool(template, owner)[0] if automatic else _stage_owners(owner, code, role, instance)
         owner_ids = {person.pk for person in owners}
         choices = [
             {'user': person, 'selected': person.pk in owner_ids}

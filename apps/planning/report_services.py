@@ -246,7 +246,6 @@ def work_matches(spec, filters):
 
 def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
     from .resource_catalogue_links import catalogue_links
-    catalogue=catalogue_links(user.company)
     start, end = filters["start"], filters["end"]
     if filters.get("month"):
         month = filters["month"]
@@ -660,9 +659,9 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                 )
                 if filters.get('work_order')=='catalogue':
                     from types import SimpleNamespace
-                    from .plan_workbench import locate_work
+                    from .plan_workbench import locate_hierarchy
                     entry=SimpleNamespace(metadata=spec,label=row['label'])
-                    locate_work(entry,work)
+                    locate_hierarchy(entry,work)
                     path=[{'key':entry.hierarchy_section_key,'label':entry.hierarchy_section_name},
                           {'key':entry.hierarchy_object_key,'label':entry.hierarchy_object_name}]
                 else:
@@ -702,6 +701,8 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                     resource_keys[kind].add(
                         fact_key[1] if kind != "equipment" else fact_key[1:]
                     )
+            ids = {key[0] for key in resource_keys[kind]} if kind == 'equipment' else resource_keys[kind]
+            catalogue = catalogue_links(user.company, resource_ids={kind: ids})
             for key in sorted(resource_keys[kind], key=str):
                 if kind == "labor":
                     row = brigade_catalog.get(key)

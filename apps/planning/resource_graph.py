@@ -40,12 +40,13 @@ def graph(request, pk, kind='gpr'):
     context['resource_editor_data']['table_mode']=False
     form=context['inline_resource_form']
     choices=dict(form.fields['targets'].choices)
+    targets={t['id']:t for t in context['resource_targets']}
     work_ids=set()
     if kind=='gpr':
         allocations=owner.work_allocations.filter(month=month)
         selected={}
         for row in allocations:
-            selected.setdefault(row.work_id,set()).update(row.selected_item_ids or [i['id'] for t in context['resource_targets'] if t['id']==row.work_id for i in t['items']])
+            selected.setdefault(row.work_id,set()).update(row.selected_item_ids or [i['id'] for i in targets.get(row.work_id,{}).get('items',[])])
             work_ids.add(row.work_id)
         visible={token for token in choices if int(token.split(':')[1]) in work_ids and (token.startswith('work:') or int(token.split(':')[2]) in selected.get(int(token.split(':')[1]),set()))}
     else:visible=set(choices)
@@ -53,11 +54,13 @@ def graph(request, pk, kind='gpr'):
     active=[a for a in context['resource_editor_data']['assignments'] if a['start_date']<=context['resource_editor_data']['end_date'] and a['end_date']>=context['resource_editor_data']['start_date']]
     linked={target_token(t['work_id'],t['work_item_id']) for a in active if a['resource_kind']!='fuel' for t in a['targets']}
     nodes=[]
+    included=visible|linked
     for token,label in choices.items():
-        parts=token.split(':'); work=next(t for t in context['resource_targets'] if t['id']==int(parts[1]))
+        if token not in included:continue
+        parts=token.split(':'); work=targets[int(parts[1])]
         node={'token':token,'label':label,'name':next((i['name'] for i in work['items'] if len(parts)==3 and i['id']==int(parts[2])),work['name']),
             'object_id':str(work.get('object_id','')),'object_name':work.get('object_name','Без комплексного объекта'),'package_id':str(work['id']) if work['kind']=='COMPOSITE' else '', 'package_name':work['name'] if work['kind']=='COMPOSITE' else '', 'group':label.rsplit(' → ',1)[0] if len(parts)==3 else 'Самостоятельные работы','planned':token in visible}
-        if token in visible|linked:nodes.append(node)
+        nodes.append(node)
     known={n['token'] for n in nodes}
     for a in active:
         for t in a['targets']:

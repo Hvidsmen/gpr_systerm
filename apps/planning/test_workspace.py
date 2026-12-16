@@ -147,6 +147,41 @@ class WorkspaceTests(TestCase):
         detached["works"][0]["plans"][0]["quantity"] = "0"
         self.assertEqual(snapshot["works"][0]["plans"][0]["quantity"], "123.45")
 
+    def test_composite_validation_reuses_items_across_months(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from .workspace_services import check_inputs
+
+        version = self.create([self.composite]).baseline_version
+        version.work_allocations.update(
+            selected_item_ids=[self.a.pk, self.b.pk],
+            item_quantities={str(self.a.pk): "4", str(self.b.pk): "6"},
+        )
+        with CaptureQueriesContext(connection) as queries:
+            check_inputs(version)
+        self.assertEqual(sum('FROM "works_projectworkitem"' in q["sql"] for q in queries), 1)
+        self.assertFalse(any('FROM "works_workprice"' in q["sql"] for q in queries))
+        version.work_allocations.filter(month=FEB).update(selected_item_ids=[self.a.pk])
+        with self.assertRaises(ValidationError):
+            check_inputs(version)
+
+    def test_graph_resources_fetch_positions_together(self):
+        from .resource_links import resources
+
+        version = self.create().baseline_version
+        expected = {}
+        for index in range(5):
+            brigade = Brigade.objects.create(company=self.company, name=f"Team {index}")
+            expected[str(brigade)] = brigade.position_mapping.position_id
+            ResourceMonthAllocation.objects.create(
+                company=self.company, version=version, brigade=brigade,
+                month=JAN, kind="labor", count=index+1,
+            )
+        with self.assertNumQueries(2):
+            rows = resources(version, JAN)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual({row["label"]: row["position"] for row in rows}, expected)
+
     def test_submission_validation_queries_do_not_grow_with_resource_rows(self):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext

@@ -645,7 +645,10 @@ class WorkMonthAllocation(BaseCompanyModel):
         selected=self.selected_item_ids
         if not isinstance(selected,list) or any(type(pk) is not int or pk<=0 for pk in selected) or len(selected)!=len(set(selected)):
             raise ValidationError({'selected_item_ids':'Некорректный список выбранных работ.'})
-        if selected and (self.work.kind!='COMPOSITE' or set(selected)-set(self.work.items.filter(company=self.company).values_list('pk',flat=True))):
+        # check_inputs prefetches the composition once for all months.
+        composition = list(self.work.items.all()) if selected or self.item_quantities else []
+        items = [item for item in composition if item.company_id == self.company_id]
+        if selected and (self.work.kind!='COMPOSITE' or set(selected)-{item.pk for item in items}):
             raise ValidationError({'selected_item_ids':'Выбранные работы не принадлежат этому комплексу.'})
 
         if not isinstance(self.item_quantities, dict):
@@ -655,7 +658,6 @@ class WorkMonthAllocation(BaseCompanyModel):
             from apps.works.progress import work_specification, quantity_from_totals
             if self.work.kind != "COMPOSITE" or not isinstance(self.item_quantities, dict):
                 raise ValidationError({"item_quantities": "Отдельные объёмы допустимы только для составной работы."})
-            items = list(self.work.items.filter(company=self.company))
             if selected:items=[item for item in items if item.pk in selected]
             if set(self.item_quantities) != {str(item.pk) for item in items}:
                 raise ValidationError({"item_quantities": "Укажите объёмы всех подработ этой работы."})
@@ -674,14 +676,14 @@ class WorkMonthAllocation(BaseCompanyModel):
                     raise ValueError
             except (InvalidOperation, ValueError, TypeError):
                 raise ValidationError({"item_quantities": "Объёмы подработ должны быть неотрицательными числами, до 6 знаков после запятой."})
-            self.quantity = quantity_from_totals(work_specification(self.work), values)
+            self.quantity = quantity_from_totals(work_specification(self.work, items=composition, prices=[]), values)
             self._meta.get_field("quantity").clean(self.quantity, self)
 
         if self.daily_override is not None and self.work_id and self.month and self.version_id:
             from decimal import Decimal, InvalidOperation
             from datetime import date
             try:
-                allowed=(set(selected) if selected else set(self.work.items.values_list('pk',flat=True))) if self.work.kind == 'COMPOSITE' else {None}
+                allowed=(set(selected) if selected else {item.pk for item in self.work.items.all()}) if self.work.kind == 'COMPOSITE' else {None}
                 if not isinstance(self.daily_override,list):
                     raise ValueError
                 for row in self.daily_override:

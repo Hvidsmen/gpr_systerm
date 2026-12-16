@@ -1,5 +1,6 @@
 """Inline resource assignments in the GPR, scoped to saved planned works."""
 from calendar import monthrange
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from django import forms
@@ -37,9 +38,9 @@ def planned_targets(owner):
 class InlineAssignmentForm(AssignmentForm):
     resource_kind=forms.ChoiceField(choices=[('equipment','Техника'),('labor','Должность'),('fuel','ГСМ')])
 
-    def __init__(self,*args,owner,**kwargs):
+    def __init__(self,*args,owner,targets=None,**kwargs):
         super().__init__(*args,owner=owner,**kwargs)
-        targets=planned_targets(owner)
+        if targets is None:targets=planned_targets(owner)
         self.fields['work'].queryset=self.fields['work'].queryset.filter(pk__in=[r['id'] for r in targets])
         self.fields['work_item'].queryset=self.fields['work_item'].queryset.filter(pk__in=[i['id'] for r in targets for i in r['items']])
         self.configure_targets()
@@ -98,7 +99,10 @@ def work_plan_volumes(owner,targets,snapshot=None):
     from .workspace_services import months_between
     start,end=estimate_review.review_period(owner)
     months=months_between(start,end)
-    allocations=[] if isinstance(owner,DailySchedule) else list(estimate_review.review_allocations(owner))
+    allocations=defaultdict(list)
+    if not isinstance(owner,DailySchedule):
+        for allocation in estimate_review.review_allocations(owner):
+            allocations[allocation.work_id,allocation.month].append(allocation)
     schedule_entries={e.metadata.get('id'):e for e in owner.entries.filter(kind='work')} if isinstance(owner,DailySchedule) else {}
     specs={str(spec['id']):spec for spec in (snapshot or {}).get('works',[])}
     from apps.works.models import ProjectWork
@@ -118,8 +122,7 @@ def work_plan_volumes(owner,targets,snapshot=None):
                     quantity=sum((Decimal(str(row['quantity'])) for row in rows if str(row['date']).startswith(prefix) and start.isoformat()<=str(row['date'])<=end.isoformat() and (not item or str(row.get('item_id'))==str(item.pk))),Decimal(0))
                 else:
                     quantity=Decimal(0)
-                    for allocation in allocations:
-                        if allocation.work_id!=work.pk or allocation.month!=month:continue
+                    for allocation in allocations.get((work.pk,month),()):
                         if item:
                             if allocation.selected_item_ids and item.pk not in allocation.selected_item_ids:continue
                             quantity+=Decimal(str(allocation.item_quantities.get(str(item.pk),0))) if allocation.item_quantities else allocation.quantity*item.quantity_per_unit
@@ -168,7 +171,7 @@ def context(user,owner,month=None,snapshot=None,*,include_editor=True):
         start=max(start,month);end=min(end,month.replace(day=monthrange(month.year,month.month)[1]))
     targets=work_plan_volumes(owner,planned_targets(owner),snapshot)
     data.update({
-        'inline_resource_form':InlineAssignmentForm(owner=owner,initial={'start_date':start,'end_date':end,'count':1,'shifts_per_day':1,'hours_per_shift':8,'include_crew':True}),
+        'inline_resource_form':InlineAssignmentForm(owner=owner,targets=targets,initial={'start_date':start,'end_date':end,'count':1,'shifts_per_day':1,'hours_per_shift':8,'include_crew':True}),
         'resource_editor_data':{'table_mode':True,'targets':targets,'assignments':[serialize(a) for a in work_resources.owner_rows(owner)],
             'start_date':start.isoformat(),'end_date':end.isoformat(),'can_edit':allowed},
         'resource_targets':targets,

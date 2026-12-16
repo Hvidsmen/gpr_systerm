@@ -66,6 +66,11 @@ def locate_work(entry,work,*,items=None,prices=None):
         for field in ('name','unit','unit_price','kind','allow_fractional','items','complex_object_id','complex_object_name'):
             if field in live:metadata[field]=live[field]
         entry.label=work.name
+    locate_hierarchy(entry,work)
+
+
+def locate_hierarchy(entry,work):
+    metadata=entry.metadata
     section_id=work.section_id if work else metadata.get('section_id')
     section_name=work.section.name if work else metadata.get('section_name') or 'Без раздела'
     object_id=work.complex_object_id if work else metadata.get('complex_object_id')

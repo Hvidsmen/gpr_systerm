@@ -137,16 +137,25 @@ def can_review(user,task,obj):
 
 
 def review_rows(task,obj):
-    works=list(ProjectWork.objects.filter(company_id=task.company_id,pk__in=service.work_ids(obj)).select_related('section__construction_object','complex_object').prefetch_related('items','price_history'))
+    works=list(ProjectWork.objects.filter(company_id=task.company_id,pk__in=service.work_ids(obj)).select_related('section__construction_object','complex_object','load_profile').prefetch_related('items__load_profile__items','load_profile__items','price_history'))
     start,end=service.review_period(obj)
     from django.db.models import Sum
     quantities=dict(service.review_allocations(obj).values('work_id').annotate(total=Sum('quantity')).values_list('work_id','total')) if isinstance(obj,GlobalPlanVersion) else {}
     completed_valid=service.check_valid(obj,task)
+    revisions=service.review_revisions(works,start)
+    signed_rows = {}
+    if isinstance(obj,GlobalPlanVersion) and not completed_valid:
+        signed_rows = {work.pk: [] for work in works if task.decisions.get(str(work.pk),{}).get('approved')}
+        if signed_rows:
+            rows = service.review_allocations(obj).filter(work_id__in=signed_rows.keys()).order_by('month','pk')
+            for row in rows.values():
+                signed_rows[row['work_id']].append(row)
     for work in works:
         work.review_decision=task.decisions.get(str(work.pk),{})
-        work.review_valid=work.review_decision.get('approved') and (completed_valid or work.review_decision.get('signature')==service.decision_signature(work,obj))
+        work.review_valid=work.review_decision.get('approved') and (completed_valid or work.review_decision.get('signature')==service.decision_signature(
+            work,obj,allocations=signed_rows.get(work.pk),prices=work.price_history.all()))
         work.review_status='checked' if work.review_valid else 'rejected' if work.review_decision.get('approved') is False else 'pending'
-        work.review_price,work.review_price_source,_effective,work.review_price_history,work.review_price_transferred=service.price_for_review(work,start)
+        work.review_price,work.review_price_source,_effective,work.review_price_history,work.review_price_transferred=service.price_for_review(work,start,revisions=revisions)
         work.review_quantity=quantities.get(work.pk,Decimal(0)) if isinstance(obj,GlobalPlanVersion) else None
     works.sort(key=lambda work:(bool(work.review_valid),work.section.name.casefold(),work.name.casefold(),work.pk))
     return works,start,end
