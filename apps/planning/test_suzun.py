@@ -149,24 +149,35 @@ class SuzunTests(TestCase):
         self.assertNotIn(self.section.name, data['map_5'])
         self.assertEqual(self.client.post(self.url, data).status_code, 302)
 
-    def test_latin_metre_allows_manual_choice_between_package_and_item(self):
+    def test_facility_prefers_matching_item_and_allows_package_override(self):
         package = self.works[1]
         package.unit = 'm'
         package.save()
         item = ProjectWorkItem.objects.create(company=self.company, project_work=package, name='Монтаж', unit='m')
         data = self.upload()
-        self.assertEqual(data['map_5'], '')
+        self.assertIn(f'подработа #{item.pk}', data['map_5'])
         page = self.client.post(self.url, dict(data, action='check'))
         options = [o for o in page.context['directory'] if o['place'] == 'УЗА 33']
         self.assertEqual(len(options), 2)
         for option in options:
             self.assertEqual(option['unit'], 'м')
             data['map_5'] = option['label']
-            self.assertEqual(self.client.post(self.url, dict(data, action='check')).context['issues'], 0)
+            checked = self.client.post(self.url, dict(data, action='check'))
+            self.assertEqual(checked.context['issues'], 0)
+            line = next(line for line in checked.context['lines'] if line['row'] == 5)
+            self.assertEqual(line['selected'], option['label'])
         data['map_5'] = next(o['label'] for o in options if o['item'])
         self.assertEqual(self.client.post(self.url, data).status_code, 302)
         allocation = WorkMonthAllocation.objects.get(work=package)
         self.assertEqual(Decimal(allocation.item_quantities[str(item.pk)]), 543)
+
+    def test_matching_item_from_different_package_requires_manual_choice(self):
+        other = ProjectWork.objects.create(company=self.company, section=self.section,
+            complex_object=self.works[1].complex_object, name='Сети', kind='COMPOSITE', unit='м')
+        ProjectWorkItem.objects.create(company=self.company, project_work=other, name='Монтаж', unit='м')
+        data = self.upload()
+        self.assertEqual(data['map_5'], '')
+        self.assertContains(self.client.post(self.url, data), 'Несколько вариантов')
 
     def test_incompatible_units_visible_but_cannot_be_applied(self):
         for package in self.works:
