@@ -86,6 +86,20 @@ class SuzunTests(TestCase):
         self.assertEqual(ResourceMonthAllocation.objects.get(brigade=self.master).count, 2)
         self.assertEqual(ResourceMonthAllocation.objects.get(equipment_type=self.crane).count, 2)
 
+    def test_equipment_list_and_import_only_accept_planning_types(self):
+        variant = EquipmentType.objects.create(company=self.company, parent=self.crane,
+                                               name='Кран КС-55713', excel_aliases=['Кран'])
+        data = self.upload()
+        self.assertEqual(data['map_9'], f'Кран ·  #{self.crane.pk}')
+        page = self.client.post(self.url, dict(data, action='check'))
+        self.assertContains(page, 'Техника для планирования')
+        self.assertNotContains(page, variant.name)
+        data['map_9'] = f'{variant.name} ·  #{variant.pk}'
+        page = self.client.post(self.url, data)
+        self.assertEqual(page.context['issues'], 1)
+        self.assertNotContains(page, variant.name)
+        self.assertFalse(PlanningWorkspace.objects.exists())
+
     def test_unknown_and_wrong_catalog_can_be_fixed_before_commit(self):
         self.crane.name = 'Автокран'
         self.crane.save()

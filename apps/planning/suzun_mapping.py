@@ -7,6 +7,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 
+from apps.resources.equipment_levels import gpr_types
 from apps.resources.models import Brigade, EquipmentType
 from apps.works.models import ProjectWork, ProjectWorkItem
 from apps.works.planning_access import planning_works, allowed_item_ids, validate_plan_addition
@@ -16,7 +17,7 @@ from .gpr_excel import number
 from .models import WorkMonthAllocation
 from .suzun_excel import facility
 
-KINDS = {'work': 'Работы', 'labor': 'Персонал', 'equipment': 'Техника'}
+KINDS = {'work': 'Работы', 'labor': 'Персонал', 'equipment': 'Техника для планирования'}
 
 
 COUNT_UNITS = ('шт', 'компл', 'комплекс')
@@ -55,8 +56,10 @@ def catalogs(user, obj):
                 label = f'{path} / {item.name} · {item.unit} · подработа #{item.pk}'
                 choices['work', unit_key(item.unit)][label] = ('item', item, place)
     for kind, model, field in [('labor', Brigade, 'group'), ('equipment', EquipmentType, 'category')]:
-        for item in model.objects.filter(company=user.company, is_active=True,
-                                         merge_source__isnull=True).select_related(field):
+        resources = model.objects.filter(company=user.company, is_active=True, merge_source__isnull=True)
+        if kind == 'equipment':
+            resources = gpr_types(resources)
+        for item in resources.select_related(field):
             group = getattr(getattr(item, field), 'name', '')
             label = f'{item.name} · {group} #{item.pk}'
             choices[kind, ''][label] = (kind, item, group)
@@ -114,6 +117,8 @@ def review(user, obj, payload, data=None):
             matches = auto_choice(entry, options)
             suggested = matches[0] if len(matches) == 1 else ''
             selected = data.get(f'map_{index}', '') if data is not None else suggested
+            if kind == 'equipment' and selected not in options:
+                selected = ''
             skip = data is not None and data.get(f'skip_{index}') == 'on'
             list_id = 'work-directory' if kind == 'work' else lists.setdefault(key, f'catalog-{len(lists)}')
             line = lines[index] = dict(entry, selected=selected, skip=skip, catalog=list_id, unit_key=key[1],
