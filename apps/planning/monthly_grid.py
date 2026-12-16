@@ -37,8 +37,16 @@ def permissions(user,version):
 
 
 def allocations(version):
-    return (list(version.work_allocations.select_related('work__section','work__complex_object','load_profile').prefetch_related('work__items')),
-        list(version.resource_allocations.select_related('brigade__group','equipment_type__category','equipment_type__parent__category')))
+    from django.db.models import Prefetch
+    from apps.works.models import ProjectWork
+    from apps.resources.models import Brigade, EquipmentType
+    # Share catalogue records across months instead of rebuilding each for every allocation.
+    works=version.work_allocations.select_related('load_profile').prefetch_related(
+        Prefetch('work',queryset=ProjectWork.objects.select_related('section','complex_object').prefetch_related('items')))
+    resources=version.resource_allocations.prefetch_related(
+        Prefetch('brigade',queryset=Brigade.objects.select_related('group')),
+        Prefetch('equipment_type',queryset=EquipmentType.objects.select_related('category','parent__category')))
+    return list(works),list(resources)
 
 
 def item_values(row):
@@ -96,6 +104,8 @@ def matrix(user,version):
             entry.update(vars(located))
             entry['incomplete']=work.kind=='COMPOSITE' and len(included)<len(items)
             entry['finance']=total(finance[r.pk] for r in cells_by_month.values())
+        if iswork and work.kind=='COMPOSITE':
+            by_month={month:item_values(row) for month,row in cells_by_month.items()}
         for field,caption,item in fields:
             measure={'field':field,'caption':caption,'item_id':item.pk if item else '', 'norm':item.quantity_per_unit if item else '', 'cells':[],'step':'0.000001' if item else '1' if field=='count' else '0.001' if iswork else '0.01'}
             for month in months:
@@ -105,7 +115,7 @@ def matrix(user,version):
                 else:
                     allowed=can_resource and resource_allowed(source.kind,source.brigade) and field!='ready'
                 if item and row and row.selected_item_ids and item.pk not in row.selected_item_ids:allowed=False;value=None
-                elif row:value=item_values(row).get(str(item.pk),ZERO) if item else row.quantity if iswork else getattr(row,field)
+                elif row:value=by_month[month].get(str(item.pk),ZERO) if item else row.quantity if iswork else getattr(row,field)
                 else:value=None
                 measure['cells'].append({'month':month,'value':value,'id':row.pk if row else '', 'revision':row.updated_at.isoformat() if row else 'missing','editable':allowed})
             values=[Decimal(str(cell['value'])) for cell in measure['cells'] if cell['value'] is not None]
@@ -125,9 +135,11 @@ def matrix(user,version):
     from calendar import monthrange
     from apps.resources.models import Brigade,EquipmentType
     from .resource_group_totals import labor_groups,equipment_groups
-    labor_labels=labor_groups({b.pk:b for b in Brigade.objects.filter(company=version.company).select_related('group')},version.company)
-    machine_labels=equipment_groups({e.pk:e for e in EquipmentType.objects.filter(company=version.company).select_related('category','parent__category')},version.company)
-    for assignment in owner_rows(version):
+    assignments=list(owner_rows(version))
+    if assignments:
+        labor_labels=labor_groups({b.pk:b for b in Brigade.objects.filter(company=version.company).select_related('group')},version.company)
+        machine_labels=equipment_groups({e.pk:e for e in EquipmentType.objects.filter(company=version.company).select_related('category','parent__category')},version.company)
+    for assignment in assignments:
         for token,(kind,label,rows) in expand(assignment).items():
             field='planned_liters' if kind=='fuel' else 'planned_count';values=[]
             for month in months:

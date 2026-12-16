@@ -26,6 +26,18 @@ class MonthlyGridTests(TestCase):
         model=type(row);target=model.objects.filter(version=self.version,month=month,**({'work_id':row.work_id} if isinstance(row,WorkMonthAllocation) else {'kind':row.kind,'brigade_id':row.brigade_id,'equipment_type_id':row.equipment_type_id,'equipment_number':row.equipment_number,'fuel_type':row.fuel_type,'equipment_ref':row.equipment_ref})).first()
         return {'kind':'work' if isinstance(row,WorkMonthAllocation) else 'resource','source':row.pk,'key':monthly_grid.identity(row),'month':str(month),'field':field,'value':str(value),'id':target.pk if target else '', 'revision':target.updated_at.isoformat() if target else 'missing'}
     def send(self,patches):return self.client.post(self.url,{'changes':patches},content_type='application/json')
+    def test_grid_skips_inline_assignment_editor_and_reuses_monthly_items(self):
+        from unittest.mock import patch
+        WorkMonthAllocation.objects.create(company=self.company,version=self.version,
+                                           work=self.composite,month=FEB,quantity=2)
+        with patch('apps.planning.resource_editor.work_plan_volumes') as volumes, \
+                patch.object(monthly_grid,'item_values',wraps=monthly_grid.item_values) as values:
+            page=self.client.get(self.url)
+        self.assertEqual(page.status_code,200)
+        volumes.assert_not_called()
+        self.assertEqual(values.call_count,2)
+        self.assertContains(page,'data-grid-input')
+
     def test_view_renders_all_months_without_single_month_navigation(self):
         page=self.client.get(self.url);self.assertEqual(page.status_code,200)
         self.assertEqual(page.context['months'],[JAN,FEB,MAR]);self.assertContains(page,'data-grid-month="2026-03-01"')

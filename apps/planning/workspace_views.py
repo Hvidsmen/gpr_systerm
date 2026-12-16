@@ -411,7 +411,7 @@ class WorkspaceEdit(View):
 
     def get(self, request, pk):
         from core.permissions import scope_queryset
-        version=get_object_or_404(scope_queryset(GlobalPlanVersion.objects.filter(workspace__isnull=False),request.user),pk=pk)
+        version=get_object_or_404(scope_queryset(GlobalPlanVersion.objects.filter(workspace__isnull=False).defer("snapshot"),request.user),pk=pk)
         from .formation_access import FORMATION_RESOURCE_ROLES,formation_role
         codes=role_codes(request.user);effective_role=formation_role(request.user,version)
         if version.status not in {'DRAFT','REJECTED'} or not (codes & {'ADMIN','PLANNER'} or effective_role in FORMATION_RESOURCE_ROLES):
