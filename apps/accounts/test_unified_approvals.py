@@ -275,6 +275,8 @@ class UnifiedApprovalTests(TestCase):
         self.assertContains(response, 'data-graph-zoom-in')
         self.assertContains(response, 'data-graph-zoom-out')
         self.assertContains(response, 'data-graph-fit')
+        self.assertContains(response, 'data-graph-download')
+        self.assertContains(response, 'Скачать PNG')
         self.assertContains(response, 'По размеру')
         self.assertContains(response, 'accounts/approval_graph.js')
 
@@ -288,6 +290,8 @@ class UnifiedApprovalTests(TestCase):
         self.assertContains(response, 'data-approval-graph')
         self.assertContains(response, 'data-graph-zoom-in')
         self.assertContains(response, 'data-graph-fit')
+        self.assertContains(response, 'data-graph-download')
+        self.assertContains(response, 'Скачать PNG')
         self.assertContains(response, 'accounts/approval_graph.js')
 
     def test_route_settings_submenu_shows_only_selected_process(self):
