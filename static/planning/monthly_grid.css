@@ -1,7 +1,7 @@
 .month-grid{--name-width:300px;--measure-width:240px;--value-width:108px;--grid-width:max(var(--month-grid-viewport,100%),calc(var(--name-width) + var(--measure-width) + var(--grid-column-count)*var(--value-width)));min-width:0}
 .month-grid-toolbar{gap:12px}.month-grid-filters{display:flex;align-items:end;flex-wrap:wrap;gap:12px}.month-grid-filters label{font-size:12px;min-width:180px}.month-grid-filters label:first-child{flex:1}
 /* The same section cards as the single-month editor, with a shared month axis. */
-.month-grid-axis{position:sticky;top:var(--month-grid-header-top,60px);z-index:1008;margin:14px 0 12px;background:#edf4fa;border:1px solid #cfdeeb;border-radius:6px;box-shadow:0 3px 8px #183b5614;overflow:hidden}
+.month-grid-axis{position:sticky;top:var(--month-grid-header-top,calc(var(--navbar-height,54px) + var(--plan-action-height,180px) + 68px));z-index:1008;margin:14px 0 12px;background:#edf4fa;border:1px solid #cfdeeb;border-radius:6px;box-shadow:0 3px 8px #183b5614;overflow:hidden}
 .month-grid-header-scroll,.month-grid-scroll{overflow-x:auto;max-width:100%;scrollbar-width:none;overscroll-behavior-x:contain}
 .month-grid-header-scroll::-webkit-scrollbar,.month-grid-scroll::-webkit-scrollbar{display:none}
 .month-grid-header-scroll:focus-visible,.month-grid-scroll:focus-visible{outline:2px solid #087fa0;outline-offset:-2px}
