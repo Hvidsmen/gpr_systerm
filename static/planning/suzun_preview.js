@@ -8,6 +8,12 @@
       const compatible = option.dataset.unit === unit && (!place || linked);
       const same = place && place === option.dataset.place;
       option.disabled = !compatible;
+      if (!compatible) {
+        const reason = place && !linked
+          ? 'Нет связи с комплексным объектом'
+          : 'Единица не совпадает с Excel («' + unit + '»)';
+        option.dataset.objectLabel = option.textContent + ' — ' + reason;
+      }
       const rank = compatible ? (same ? 0 : 2) + (option.dataset.item === '1' ? 0 : 1) : linked ? 4 : 5;
       groups[rank].push(option);
     }
