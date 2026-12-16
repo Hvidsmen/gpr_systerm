@@ -47,6 +47,46 @@
     return close;
   }
 
+  async function downloadGraph(svg, box, filename) {
+    // Export a detached copy so panning, zoom and keyboard focus stay intact.
+    const copy = svg.cloneNode(true);
+    const padding = 32;
+    const width = Math.ceil(box.width) + 2 * padding;
+    const height = Math.ceil(box.height) + 2 * padding;
+    const scale = Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16000000 / (width * height)));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(width * scale);
+    canvas.height = Math.ceil(height * scale);
+    copy.setAttribute('viewBox', [box.x - padding, box.y - padding, width, height].join(' '));
+    copy.setAttribute('width', canvas.width);
+    copy.setAttribute('height', canvas.height);
+    copy.style.fontFamily = getComputedStyle(svg).fontFamily;
+    copy.querySelectorAll('[vector-effect]').forEach(node => node.removeAttribute('vector-effect'));
+
+    const xml = new XMLSerializer().serializeToString(copy);
+    const source = URL.createObjectURL(new Blob([xml], {type: 'image/svg+xml;charset=utf-8'}));
+    try {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0);
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!png) throw new Error('PNG export failed');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(png);
+      link.download = filename + '.png';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } finally {
+      URL.revokeObjectURL(source);
+    }
+  }
+
   function initialise(shell) {
     const viewport = shell.querySelector('[data-graph-viewport]');
     const svg = viewport?.querySelector('svg');
@@ -157,6 +197,20 @@
     shell.querySelector('[data-graph-zoom-out]')?.addEventListener('click', () => {
       const rect = svg.getBoundingClientRect();
       zoomAt(scale / 1.2, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    });
+    const download = shell.querySelector('[data-graph-download]');
+    download?.addEventListener('click', async () => {
+      download.disabled = true;
+      const status = shell.querySelector('[data-graph-export-status]');
+      status.textContent = 'Подготовка PNG…';
+      try {
+        await downloadGraph(svg, bounds(), download.dataset.graphDownload);
+        status.textContent = '';
+      } catch (error) {
+        status.textContent = 'Не удалось сохранить граф. Повторите попытку.';
+      } finally {
+        download.disabled = false;
+      }
     });
     shell.querySelector('[data-graph-fit]')?.addEventListener('click', () => fit());
     label.addEventListener('click', () => reset());

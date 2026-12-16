@@ -14,6 +14,8 @@
           <button class="btn btn-outline-secondary" type="button" data-graph-zoom-in title="Увеличить" aria-label="Увеличить граф">+</button>
         </div>
         <button class="btn btn-outline-secondary btn-sm" type="button" data-graph-fit><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i> По размеру</button>
+        <button class="btn btn-outline-primary btn-sm" type="button" data-graph-download="Маршрут-{{ settings_process }}-v{{ item.graph.number }}" title="Скачать весь граф в формате PNG"><i class="bi bi-download" aria-hidden="true"></i> Скачать PNG</button>
+        <span class="small" role="status" data-graph-export-status></span>
         {% if item.draft_graph %}<button type="button" class="btn btn-primary btn-sm" data-open-editor="graph-add-{{ item.route.pk }}">+ Добавить узел</button>{% endif %}
         <span class="small text-muted ms-auto d-none d-md-inline">Нажмите на узел для настройки · Колесо — масштаб · перетащите фон — перемещение</span>
       </div>

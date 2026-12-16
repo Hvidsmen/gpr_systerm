@@ -40,4 +40,4 @@
 {% if legacy_tasks %}<section class="card mt-4"><div class="card-header"><h2 class="h5 mb-0">Ранее запущенные согласования</h2></div><div class="list-group list-group-flush">{% for task in legacy_tasks %}<a class="list-group-item list-group-item-action" href="{% url 'planning:task_detail' task.pk %}"><strong>{{ task.title }}</strong><span class="d-block small text-muted">{{ task.role_label }} · {{ task.created_at|date:'d.m.Y H:i' }}</span></a>{% endfor %}</div></section>{% endif %}
 {% endif %}
 {% endblock %}
-{% block extra_js %}{% if active_tab == 'passes' %}<script src="{% static 'accounts/pass_matrix.js' %}" defer></script>{% else %}<script src="{% static 'accounts/approval_graph.js' %}?v=stage-save-2" defer></script>{% endif %}{% endblock %}
+{% block extra_js %}{% if active_tab == 'passes' %}<script src="{% static 'accounts/pass_matrix.js' %}" defer></script>{% else %}<script src="{% static 'accounts/approval_graph.js' %}?v=png-1" defer></script>{% endif %}{% endblock %}
