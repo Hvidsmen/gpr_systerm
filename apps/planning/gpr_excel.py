@@ -107,9 +107,16 @@ def workbook_sheets(content, filename):
         raise ValidationError('Не удалось прочитать XLSX. Проверьте файл.') from exc
 
 
-def parse_gpr(content, filename, sheet_name='', year=None):
+def parse_gpr(content, filename, sheet_name='', year=None, template='classic'):
     sheets = workbook_sheets(content, filename)
     candidates = [(name, rows, header(rows)) for name, rows in sheets if header(rows)]
+    if template in ('auto', 'suzun') and not sheet_name:
+        preferred = next((name for name, _, cfg in candidates
+                          if norm(name) == 'гпр_23км без моп' and cfg['layout'] == 'mixed'), None)
+        if preferred:
+            sheet_name = preferred
+        elif template == 'suzun':
+            candidates = [c for c in candidates if c[2]['layout'] == 'mixed']
     if sheet_name:
         candidates = [candidate for candidate in candidates if norm(candidate[0])==norm(sheet_name)]
     if not candidates:
@@ -137,6 +144,15 @@ def parse_gpr(content, filename, sheet_name='', year=None):
             warnings.append('Годы в заголовках Excel заменены выбранным плановым годом. Проверьте даты каждого столбца перед сохранением.')
     if len({day for _,day in dates})!=len(dates):
         warnings.append('В заголовках повторяются месяцы. Исправьте даты столбцов в предварительном просмотре; сохранить одинаковые месяцы нельзя.')
+    months = [{'column': i, 'excel_column': col+1, 'month': day.isoformat(), 'original': raw_dates[i][1].isoformat()}
+              for i, (col, day) in enumerate(dates)]
+    if template == 'suzun' or (template == 'auto' and norm(sheet) == 'гпр_23км без моп'):
+        from .suzun_excel import parse_rows
+        entries = parse_rows(rows, config, dates, warnings)
+        if not entries or len(entries) > 10000:
+            raise ValidationError('Нужно от 1 до 10 000 месячных записей.')
+        return dict(template='suzun', sheet=sheet, filename=filename, months=months, entries=entries,
+                    warnings=warnings, errors=[])
     first_month_col = min(col for col,_ in dates)
     footer_starts = [i for i,row in enumerate(rows) if i>config['row'] and any('технические ресурсы' in norm(value) for value in row[:first_month_col])]
     footer = footer_starts[-1] if footer_starts else next((i for i,row in enumerate(rows) if i>config['row'] and any('специализированная техника' in norm(value) or re.fullmatch(r'(?:\d+(?:\.\d+)*[ .]*)?(?:гсм|горюче-смазочные материалы):?', norm(value)) for value in row[:first_month_col])), None)
@@ -242,4 +258,4 @@ def parse_gpr(content, filename, sheet_name='', year=None):
         value = number(row['quantity'], count=row['kind'] in ('labor','equipment'))
         if row['kind']=='fuel' and value > Decimal('9999999999.99'):
             raise ValidationError('Объём ГСМ превышает допустимый размер.')
-    return {'sheet': sheet, 'filename': filename, 'months': [{'column': i, 'excel_column': col+1, 'month': day.isoformat(), 'original': raw_dates[i][1].isoformat()} for i,(col,day) in enumerate(dates)], 'entries': list(combined.values()), 'warnings': warnings, 'errors': []}
+    return {'sheet': sheet, 'filename': filename, 'months': months, 'entries': list(combined.values()), 'warnings': warnings, 'errors': []}

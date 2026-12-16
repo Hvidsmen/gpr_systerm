@@ -1,0 +1,100 @@
+from datetime import date
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+from django.urls import reverse
+
+from apps.accounts.models import User, Role
+from apps.projects.models import Section
+from apps.resources.models import Brigade, EquipmentType
+from apps.works.models import ProjectWork, ComplexObject, ProjectWorkItem
+from . import test_workspace as fixtures
+from .models import PlanningWorkspace, WorkMonthAllocation, ResourceMonthAllocation
+
+
+def sample():
+    def row(title, unit=None, code=None, resource=None, january=None, second=None, february=None):
+        return [code, resource, title, unit] + [None]*10 + [january, second] + [None]*29 + [february]
+    rows = [row('Наименование', 'Ед. изм.', resource='Вид ресурса', january=2027),
+            row(None, january='январь', february='февраль'), [None]*14 + list(range(1, 32)) + [None],
+            row('Монтаж', 'м', 1, january=543, february=764),
+            row('УЗА №33', 'м', second=543), row('УЗА №32', 'м', february=764),
+            row('Дубль под работой', 50, resource='техника', january=50),
+            row('Технические ресурсы'), row('Кран', 1, resource='техника', january=2, second=9),
+            row('Людские ресурсы'), row('ИТР'), row('Мастер', 1, resource='персонал', january=1.5, second=9),
+            row('ИТОГО:', january=1.5)]
+    return [('ГПР', [row('Наименование', january=date(2025,1,1), february=date(2025,2,1))]),
+            ('ГПР_23км без МОП', rows)]
+
+
+class SuzunTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        fixtures.WorkspaceTests.setUpTestData.__func__(cls)
+        cls.admin = User.objects.create_user(username='suzun', company=cls.company, role=Role.objects.get(code='ADMIN'))
+        cls.section = Section.objects.create(company=cls.company, construction_object=cls.obj, name='Монтажный участок')
+        cls.works = []
+        for index in [32, 33]:
+            place = ComplexObject.objects.create(company=cls.company, construction_object=cls.obj,
+                                                 section=cls.section, name=f'УЗА {index}')
+            cls.works.append(ProjectWork.objects.create(company=cls.company, section=cls.section, complex_object=place,
+                                                       name='Монтаж', kind='COMPOSITE', unit='м'))
+        cls.crane = EquipmentType.objects.create(company=cls.company, name='Кран')
+        cls.master = Brigade.objects.create(company=cls.company, name='Мастер')
+        cls.url = reverse('planning:gpr_excel_import')
+
+    def upload(self, user=None):
+        self.client.force_login(user or self.admin)
+        with patch('apps.planning.gpr_excel.workbook_sheets', return_value=sample()):
+            page = self.client.post(self.url, {'construction_object': self.obj.pk,
+                                    'file': SimpleUploadedFile('plan.xlsx', b'example')})
+        self.assertContains(page, 'Сумма по дням')
+        self.assertContains(page, 'Округлено вверх')
+        self.assertEqual(page.context['counts'], dict(work=2, labor=1, equipment=1))
+        data = dict(action='apply', preview_token=page.context['token'], month_0='2027-01-01', month_1='2027-02-01')
+        for line in page.context['lines']:
+            data[f"map_{line['row']}"] = line['selected']
+            data.update({cell['field']: cell['raw'] for cell in line['values']})
+        return data
+
+    def test_distinct_complexes_edit_sum_and_first_day_headcount(self):
+        data = self.upload()
+        self.assertFalse(PlanningWorkspace.objects.exists())
+        self.assertEqual(Decimal(data['amount_5_0']), 543)
+        data['amount_5_0'] = '542,5'
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.assertEqual(WorkMonthAllocation.objects.count(), 2)
+        self.assertEqual(WorkMonthAllocation.objects.get(work=self.works[1]).quantity, Decimal('542.5'))
+        self.assertEqual(WorkMonthAllocation.objects.get(work=self.works[0]).quantity, 764)
+        self.assertEqual(ResourceMonthAllocation.objects.get(brigade=self.master).count, 2)
+        self.assertEqual(ResourceMonthAllocation.objects.get(equipment_type=self.crane).count, 2)
+
+    def test_unknown_and_wrong_catalog_can_be_fixed_before_commit(self):
+        self.crane.name = 'Автокран'
+        self.crane.save()
+        data = self.upload()
+        self.assertFalse(data['map_9'])
+        data['map_9'] = data['map_12']
+        data['amount_5_0'] = '500'
+        page = self.client.post(self.url, data)
+        self.assertEqual(page.context['issues'], 1)
+        self.assertFalse(PlanningWorkspace.objects.exists())
+        data['map_9'] = next(s for _, labels in page.context['lists'] for s in labels if 'Автокран' in s)
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.assertEqual(WorkMonthAllocation.objects.get(work=self.works[1]).quantity, 500)
+
+    def test_item_inside_facility_and_planner_scope(self):
+        package = self.works[1]
+        package.name = 'Сети'
+        package.unit = 'комплекс'
+        package.save()
+        item = ProjectWorkItem.objects.create(company=self.company, project_work=package, name='Монтаж', unit='м')
+        data = self.upload(self.planner)
+        self.assertIn('подработа', data['map_5'])
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        allocation = WorkMonthAllocation.objects.get(work=package)
+        self.assertEqual(Decimal(allocation.item_quantities[str(item.pk)]), 543)
+        self.assertFalse(ResourceMonthAllocation.objects.exists())

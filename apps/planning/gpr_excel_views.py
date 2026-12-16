@@ -25,7 +25,11 @@ SALT = 'planning.contractor-gpr.v1'
 class GprUploadForm(CompanyFormMixin, forms.Form):
     construction_object = forms.ModelChoiceField(queryset=ConstructionObject.objects.all(), label='Строительный объект')
     file = forms.FileField(label='Файл ГПР (.xls / .xlsx)', widget=forms.ClearableFileInput(attrs={'accept':'.xls,.xlsx'}))
-    sheet = forms.CharField(required=False, label='Лист Excel', help_text='Можно указать другой лист. Автоматически выбирается «ГПР» или первый лист с месячными столбцами.')
+    template = forms.ChoiceField(label='Шаблон загрузки', required=False, initial='auto', choices=[
+        ('auto', 'Определить автоматически'), ('suzun', 'Ресурсный ГПР · Сузун (работы и УЗА)'),
+        ('classic', 'Обычный месячный ГПР')],
+        help_text='Для Сузуна автоматически выбирается «ГПР_23км без МОП». После чтения можно исправить сопоставления и объёмы.')
+    sheet = forms.CharField(required=False, label='Лист Excel', help_text='Если нужен другой лист, укажите его точное название.')
     year = forms.IntegerField(required=False, min_value=1900, max_value=2100, label='Заменить годы Excel (необязательно)', help_text='По умолчанию годы берутся из файла. Заполняйте только для намеренного переноса плана. Год января в плане. Например, 2027: ноябрь и декабрь перед январём относятся к 2026. Пустое поле сохраняет годы Excel.')
     title = forms.CharField(required=False, max_length=255, label='Название нового ГПР')
 
@@ -90,7 +94,7 @@ def resolved_preview(user, obj, payload):
 
 
 @transaction.atomic
-def apply_gpr(user, obj, payload, dates, nonce, target_version=None):
+def apply_gpr(user, obj, payload, dates, nonce, target_version=None, decisions=None):
     require_roles(user, PLAN_ROLES)
     obj = ConstructionObject.objects.select_for_update().get(pk=obj.pk, company=user.company)
     receipt = GprImportReceipt.objects.filter(nonce=nonce, company=user.company, imported_by=user).first()
@@ -98,9 +102,19 @@ def apply_gpr(user, obj, payload, dates, nonce, target_version=None):
         if receipt.workspace_id is None:
             raise ValidationError('Созданный по этому импорту ГПР удалён. Прочитайте файл заново.')
         return receipt.workspace
-    rows = [{**row, 'month': dates[f"month_{row['column']}"].isoformat()} for row in payload['entries']]
-    mapped = {**payload, 'entries': rows}
-    resolved, _ = resolved_preview(user, obj, mapped)
+    suzun = payload.get('template') == 'suzun'
+    if suzun:
+        from .suzun_mapping import review, save_works
+        from core.permissions import role_code
+        checked = review(user, obj, payload, decisions)
+        if checked['issues'] or decisions is None:
+            raise ValidationError('Проверьте сопоставления и объёмы.')
+        rows = [{**row, 'month': dates[f"month_{row['column']}"].isoformat()} for row in checked['resolved']]
+        resolved = [row for row in rows if row['kind']=='work' or role_code(user) != 'PLANNER']
+    else:
+        rows = [{**row, 'month': dates[f"month_{row['column']}"].isoformat()} for row in payload['entries']]
+        mapped = {**payload, 'entries': rows}
+        resolved, _ = resolved_preview(user, obj, mapped)
     if not resolved:
         raise ValidationError('Нет данных для импорта.')
     start, last = min(dates.values()), max(dates.values())
@@ -116,7 +130,9 @@ def apply_gpr(user, obj, payload, dates, nonce, target_version=None):
         workspace = WorkspaceService.create(user,obj,payload.get('title') or f'ГПР {obj.name} · импорт Excel',start,end)
     version = target_version or workspace.baseline_version
     works = [row for row in rows if row['kind']=='work']
-    if works:
+    if works and suzun:
+        save_works(user, obj, version, works)
+    elif works:
         apply_meeting_import(user,obj.project_id,[{'name':obj.name,'entries':works,'warnings':[],'errors':[]}],{'0'},start,end,target_version=version, allow_parent_quantity=True)
     cached = {}
     for row in resolved:
@@ -128,7 +144,7 @@ def apply_gpr(user, obj, payload, dates, nonce, target_version=None):
             ResourceMonthAllocation.objects.update_or_create(company=user.company,version=version,month=month,kind='fuel',fuel_type=row['fuel_type'],defaults={'liters':number(row['quantity'])})
             continue
         model = Brigade if row['kind']=='labor' else EquipmentType
-        cache_key = row['kind'],norm(row['name']),norm(row['section'])
+        cache_key = row['kind'],row['target_id']
         target = cached.get(cache_key)
         if target is None:
             target = model.objects.select_for_update().get(pk=row['target_id'],company=user.company,merge_source__isnull=True,is_active=True)
@@ -190,12 +206,15 @@ class GprExcelImport(View):
                 payload = signing.loads(token,salt=SALT,max_age=3600)
                 if payload['user']!=request.user.pk or payload['company']!=request.user.company_id or payload.get('target_version') != (self.target_version.pk if self.target_version else None) or payload.get('import_month') != (self.import_month.isoformat() if self.import_month else None):
                     raise signing.BadSignature()
-                obj = get_object_or_404(ConstructionObject,pk=payload['object'],company=request.user.company)
+                obj = get_object_or_404(self.upload_form(request).fields['construction_object'].queryset,
+                                        pk=payload['object'], company=request.user.company)
                 form = MonthMapForm(request.POST,payload=payload)
                 valid = form.is_valid()
                 if valid and self.import_month and any(day != self.import_month for day in form.cleaned_data.values()):
                     form.add_error(None, 'Месячный импорт ограничен выбранным месяцем. Для других месяцев используйте импорт всего периода.')
                     valid = False
+                if payload.get('template') == 'suzun':
+                    return self.suzun_preview(request, obj, payload, token, form, valid)
                 if valid:
                     workspace = apply_gpr(request.user,obj,payload,form.cleaned_data,payload['nonce'],target_version=self.target_version)
                     return redirect('planning:workspace_edit',pk=self.target_version.pk) if self.target_version else redirect('planning:workspace_detail',pk=workspace.pk)
@@ -212,7 +231,7 @@ class GprExcelImport(View):
                 data=form.cleaned_data
                 uploaded=data['file']
                 if uploaded.size>8*1024*1024:raise ValidationError('Размер файла превышает 8 МБ.')
-                payload=parse_gpr(uploaded.read(),uploaded.name,data['sheet'],data['year'])
+                payload=parse_gpr(uploaded.read(),uploaded.name,data['sheet'],data['year'], data['template'] or 'auto')
                 if self.import_month:
                     selected = [m for m in payload['months'] if m['month'] == self.import_month.isoformat()]
                     if len(selected) != 1:
@@ -224,8 +243,10 @@ class GprExcelImport(View):
                         raise ValidationError('В выбранном месяце нет ненулевых данных для загрузки.')
                 obj=data['construction_object']
                 payload.update({'title':data.get('title',''),'import_month':self.import_month.isoformat() if self.import_month else None,'target_version':self.target_version.pk if self.target_version else None,'user':request.user.pk,'company':request.user.company_id,'object':obj.pk,'nonce':str(uuid4())})
-                rows,warnings=resolved_preview(request.user,obj,payload)
                 token=signing.dumps(payload,salt=SALT,compress=True)
+                if payload.get('template') == 'suzun':
+                    return self.suzun_preview(request, obj, payload, token, MonthMapForm(payload=payload))
+                rows,warnings=resolved_preview(request.user,obj,payload)
                 return self.preview(request,obj,payload,token,MonthMapForm(payload=payload),rows,warnings)
             except ValidationError as exc:
                 form.add_error(None,exc)
@@ -233,3 +254,26 @@ class GprExcelImport(View):
 
     def preview(self, request,obj,payload,token,month_form,rows,warnings):
         return render(request,'planning/gpr_excel_preview.html',{'import_month':self.import_month,'target_version':self.target_version,'object':obj,'payload':payload,'token':token,'month_form':month_form,'rows':rows[:300],'row_count':len(rows),'warnings':payload['warnings']+warnings,'counts':dict(Counter(row['kind'] for row in rows))})
+
+    def suzun_preview(self, request, obj, payload, token, form, valid=False):
+        from .suzun_mapping import review
+        from core.permissions import role_code
+        data = request.POST if form.is_bound else None
+        if valid and request.POST.get('action') == 'apply':
+            try:
+                workspace = apply_gpr(request.user, obj, payload, form.cleaned_data, payload['nonce'],
+                                      target_version=self.target_version, decisions=data)
+            except ValidationError as exc:
+                form.add_error(None, ' '.join(exc.messages))
+            else:
+                if self.target_version:
+                    return redirect('planning:workspace_edit', pk=self.target_version.pk)
+                return redirect('planning:workspace_detail', pk=workspace.pk)
+        checked = review(request.user, obj, payload, data)
+        return render(request, 'planning/suzun_preview.html', {
+            **checked, 'object': obj, 'token': token, 'payload': payload, 'month_form': form,
+            'planner': role_code(request.user) == 'PLANNER', 'target_version': self.target_version,
+            'calculated': sum(e['kind'] == 'work' and bool(e['note']) for e in payload['entries']),
+            'rounded': sum(e['kind'] == 'labor' and bool(e['note']) for e in payload['entries']),
+            'counts': dict(Counter(line['kind'] for line in checked['lines'])),
+        })
