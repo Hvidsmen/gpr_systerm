@@ -297,8 +297,20 @@ def suzun_preview(request, obj, payload, token, form, target_version, valid=Fals
                 return redirect('planning:workspace_edit', pk=target_version.pk)
             return redirect('planning:workspace_detail', pk=workspace.pk)
     checked = review(request.user, obj, payload, data)
+    # Excel column IDs stay stable even for a single month or edited dates.
+    headers = []
+    for month in payload['months']:
+        field = f"month_{month['column']}"
+        try:
+            day = date.fromisoformat(form[field].value())
+        except (TypeError, ValueError):
+            day = date.fromisoformat(month['month'])
+        headers.append({'field': field, 'label': day.strftime('%m.%Y')})
+    for line in checked['lines']:
+        by_field = {cell['field']: cell for cell in line['values']}
+        line['cells'] = [by_field.get(f"amount_{line['row']}_{m['column']}") for m in payload['months']]
     return render(request, 'planning/suzun_preview.html', {
-        **checked, 'object': obj, 'token': token, 'payload': payload, 'month_form': form,
+        **checked, 'headers': headers, 'object': obj, 'token': token, 'payload': payload, 'month_form': form,
         'planner': role_code(request.user) == 'PLANNER', 'target_version': target_version,
         'calculated': sum(e['kind'] == 'work' and bool(e['note']) for e in payload['entries']),
         'rounded': sum(e['kind'] == 'labor' and bool(e['note']) for e in payload['entries']),
