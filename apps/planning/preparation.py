@@ -283,6 +283,18 @@ def return_to_planner(user,owner,comment):
     return task
 
 
+def _service_round_predates_return(owner, current):
+    """Old delegation saves changed services_dispatched_at even when no task changed."""
+    if isinstance(owner,DailySchedule) or owner.status!='REJECTED':
+        return False
+    from .models import GlobalPlanDecision
+    returned_at=GlobalPlanDecision.objects.filter(
+        review__version=owner,review__number=owner.approval_round,action='REJECT',
+    ).order_by('-created_at').values_list('created_at',flat=True).first()
+    # A repeat, a targeted return or fresh decisions already started work on this revision.
+    return bool(returned_at and not current.filter(updated_at__gte=returned_at).exists())
+
+
 @transaction.atomic
 def delegate_services(user,owner,assignees):
     if owner.company_id!=user.company_id:raise PermissionDenied
@@ -303,11 +315,12 @@ def delegate_services(user,owner,assignees):
             raise ValidationError(f'Выберите сотрудника для «{PROFILE_SERVICE_LABELS[role]}».')
     from .task_services import ensure,state,event
     current=service_tasks(owner,preparation).select_for_update()
-    # A completed round must be repeated when the resources have changed. For
+    # Restart on first dispatch after a return or when completed resources change. For
     # an unfinished round, however, keep the existing tasks: the manager may
     # add a missed service or replace one assignee without making the other
     # services repeat work that they have already confirmed.
     new_round=(not preparation.services_round
+        or _service_round_predates_return(owner,current)
         or services_ready(owner,preparation) and not services_current(owner,preparation)
         or current.filter(status='CLOSED_ADMIN').exists())
     if new_round:
@@ -315,8 +328,6 @@ def delegate_services(user,owner,assignees):
             state(task,'SUPERSEDED',user,'Начат новый раунд заполнения ресурсов.')
         preparation.services_round+=1
         current=WorkTask.objects.none()
-    preparation.services_dispatched_at=timezone.now()
-    preparation.services_dispatched_by=user
     key={'schedule':owner} if isinstance(owner,DailySchedule) else {'version':owner}
     parent=resource_tasks(owner,preparation).filter(status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
     changed=new_round
@@ -341,11 +352,14 @@ def delegate_services(user,owner,assignees):
         if task.status not in {'OPEN','IN_REVIEW'} and (task.status!='DONE' or assignee_changed):
             state(task,'OPEN',user,'Задание выдано выбранному сотруднику профильной службы.')
             changed=True
-    if changed:
-        preparation.services_fingerprint=''
-        preparation.resources_ready_at=None
-        preparation.resources_ready_by=None
-        preparation.resources_fingerprint=''
+    if not changed:
+        return preparation
+    preparation.services_dispatched_at=timezone.now()
+    preparation.services_dispatched_by=user
+    preparation.services_fingerprint=''
+    preparation.resources_ready_at=None
+    preparation.resources_ready_by=None
+    preparation.resources_fingerprint=''
     preparation.save(update_fields=['services_round','services_dispatched_at','services_dispatched_by','services_fingerprint','resources_ready_at','resources_ready_by','resources_fingerprint','updated_at'])
     if parent:event(parent,user,'Передано профильным службам',', '.join(
         f'{PROFILE_SERVICE_LABELS[role]} — {selected[role]}' for role in roles
