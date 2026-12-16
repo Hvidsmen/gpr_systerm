@@ -439,6 +439,58 @@ class CollaborativeFormationTests(TestCase):
         inbox=self.client.get(reverse('planning:task_list'),{'scope':'incoming','status':'active'})
         self.assertContains(inbox,sbo_task.title)
 
+    def test_admin_confirms_each_service_separately(self):
+        admin=User.objects.create_user(username='service-admin',company=self.company,role=Role.objects.get(code='ADMIN'))
+        group=BrigadeGroup.objects.create(company=self.company,name='Проверка служб')
+        users={}
+        for role in preparation.PROFILE_SERVICE_ROLES:
+            users[role]=User.objects.create_user(username='service-'+role,company=self.company,role=Role.objects.get(code=role))
+            PlanFormationRule.objects.create(company=self.company,process='GPR',role_code=role,
+                resource_kind='equipment' if role=='TECH_HEAD' else 'labor',group=None if role=='TECH_HEAD' else group)
+        record=self.delegate(assignees=users)
+        endpoint=reverse('planning:preparation_gpr',args=[self.version.pk])
+        page=reverse('planning:workspace_months',args=[self.version.pk])
+        tasks=preparation.service_tasks(self.version,record)
+        action={'action':'admin_service_ready','service_task':tasks.first().pk}
+        self.client.force_login(self.manager)
+        self.assertNotContains(self.client.get(page),'admin_service_ready')
+        self.assertEqual(self.client.post(endpoint,action).status_code,403)
+        self.client.force_login(admin)
+        self.assertContains(self.client.get(endpoint+'?delegate=1'),'admin_service_ready',count=3)
+        response=self.client.get(page)
+        for label in ['Подтвердить РММ','Подтвердить СБО','Подтвердить техническую службу']:
+            self.assertContains(response,label)
+        with self.assertRaises(ValidationError):
+            preparation.service_ready(admin,self.version,admin_task_id=preparation.resource_tasks(self.version,record).first().pk)
+        for count,role in enumerate(users,1):
+            task=tasks.get(target_role=role)
+            action['service_task']=task.pk
+            self.assertEqual(self.client.post(endpoint,action).status_code,302)
+            task.refresh_from_db()
+            self.assertEqual((task.assigned_to_id,task.status),(users[role].pk,'DONE'))
+            self.assertTrue(task.events.filter(actor=admin,text__contains='Администратор подтвердил').exists())
+            self.assertEqual(tasks.filter(status='DONE').count(),count)
+            self.assertContains(self.client.get(page),'admin_service_ready',count=3-count)
+            self.assertEqual(preparation.services_current(self.version),count==3)
+        with self.assertRaises(ValidationError):
+            preparation.service_ready(admin,self.version,admin_task_id=task.pk)
+
+    def test_admin_smg_confirmation_is_scoped_to_schedule(self):
+        from .independent_smg import create
+        admin=User.objects.create_user(username='smg-admin',company=self.company,role=Role.objects.get(code='ADMIN'))
+        tech=User.objects.create_user(username='smg-tech-test',company=self.company,role=Role.objects.get(code='TECH_HEAD'))
+        PlanFormationRule.objects.create(company=self.company,process='SMG',role_code='TECH_HEAD',resource_kind='equipment')
+        schedule=create(self.planner,self.obj,JAN)
+        record=self.delegate(schedule,{'TECH_HEAD':tech})
+        task=preparation.service_tasks(schedule,record).get()
+        self.client.force_login(admin)
+        page=reverse('planning:daily_schedule_detail',args=[schedule.pk])
+        self.assertContains(self.client.get(page),'Подтвердить техническую службу')
+        response=self.client.post(reverse('planning:preparation_smg',args=[schedule.pk]),
+            {'action':'admin_service_ready','service_task':task.pk,'return_to_smg':'1'})
+        self.assertRedirects(response,page,fetch_redirect_response=False)
+        self.assertTrue(preparation.services_current(schedule))
+
     def test_manager_can_repeat_completed_service_tasks_and_emails(self):
         group=BrigadeGroup.objects.create(company=self.company,name='Повторные задания служб')
         users={
