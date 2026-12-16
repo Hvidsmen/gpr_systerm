@@ -193,7 +193,7 @@ class SuzunTests(TestCase):
         page = self.client.post(self.url, dict(data, action='check'))
         labels = {o['item']: o['label'] for o in page.context['directory'] if o['place'] == 'УЗА 33'}
         data.update(map_5=labels[True], skip_6='on', amount_5_0='4')
-        self.assertContains(self.client.post(self.url, data), 'Подтвердите объёмы в комплектах')
+        self.assertContains(self.client.post(self.url, data), 'Подтвердите объёмы в «компл»')
         data['confirm_set_5'] = labels[False]
         self.assertEqual(self.client.post(self.url, data).context['issues'], 1)
         self.assertFalse(PlanningWorkspace.objects.exists())
@@ -201,6 +201,33 @@ class SuzunTests(TestCase):
         self.assertEqual(self.client.post(self.url, data).status_code, 302)
         allocation = WorkMonthAllocation.objects.get(work=self.works[1])
         self.assertEqual(Decimal(allocation.item_quantities[str(item.pk)]), 4)
+
+    def test_misspelled_complex_allows_confirmed_sets_and_pieces(self):
+        sheets = sample()
+        for row in sheets[1][1][3:6]:
+            row[3] = 'комлекс'
+        for package in self.works:
+            package.unit = 'шт'
+            package.save()
+        item = ProjectWorkItem.objects.create(company=self.company, project_work=self.works[1],
+                                               name='Монтаж', unit='компл')
+        data = self.upload(sheets=sheets)
+        self.assertFalse(data['map_5'] or data['map_6'])
+        page = self.client.post(self.url, dict(data, action='check'))
+        for option in page.context['directory']:
+            if option['item']:
+                data['map_5'] = option['label']
+            elif option['place'] == 'УЗА 32':
+                data['map_6'] = option['label']
+        page = self.client.post(self.url, data)
+        self.assertContains(page, 'Подтвердите объёмы в «компл»')
+        self.assertContains(page, 'Подтвердите объёмы в «шт»')
+        self.assertFalse(PlanningWorkspace.objects.exists())
+        data.update(confirm_set_5=data['map_5'], confirm_set_6=data['map_6'])
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        allocation = WorkMonthAllocation.objects.get(work=self.works[1])
+        self.assertEqual(Decimal(allocation.item_quantities[str(item.pk)]), 543)
+        self.assertEqual(WorkMonthAllocation.objects.get(work=self.works[0]).quantity, 764)
 
     def test_incompatible_units_visible_but_cannot_be_applied(self):
         for package in self.works:

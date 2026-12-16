@@ -2,22 +2,25 @@
   document.addEventListener('prepare-select-options', event => {
     const {optionsTemplate, place, unit} = event.target.dataset;
     if (optionsTemplate !== 'work-directory') return;
-    const groups = [[], [], [], [], [], []];
+    const countUnit = Boolean(event.target.closest('td').querySelector('[data-set-confirm]'));
+    const groups = Array.from({length: 10}, () => []);
     for (const option of event.detail.querySelectorAll('option[data-unit]')) {
       const linked = Boolean(option.dataset.place);
-      const manual = unit === 'шт' && option.dataset.unit === 'компл';
+      const manual = countUnit && option.dataset.countSymbol && option.dataset.unit !== unit;
       const compatible = (option.dataset.unit === unit || manual) && (!place || linked);
       const same = place && place === option.dataset.place;
       option.disabled = !compatible;
       if (compatible && manual) {
-        option.dataset.objectLabel = option.textContent + ' — проверьте количество комплектов';
+        option.dataset.objectLabel = option.textContent + ' — проверьте объёмы, в Excel «' + unit + '»';
       } else if (!compatible) {
         const reason = place && !linked
           ? 'Нет связи с комплексным объектом'
           : 'Единица не совпадает с Excel («' + unit + '»)';
         option.dataset.objectLabel = option.textContent + ' — ' + reason;
       }
-      const rank = compatible ? (same ? 0 : 2) + (option.dataset.item === '1' ? 0 : 1) : linked ? 4 : 5;
+      const rank = compatible
+        ? (same ? 0 : 4) + (manual ? 2 : 0) + (option.dataset.item === '1' ? 0 : 1)
+        : linked ? 8 : 9;
       groups[rank].push(option);
     }
     for (const group of groups) {
@@ -27,10 +30,12 @@
 
   document.addEventListener('change', event => {
     const select = event.target;
-    if (!select.matches('select[data-unit="шт"]')) return;
+    if (!select.matches('select[data-unit][data-place]')) return;
     const label = select.closest('td').querySelector('[data-set-confirm]');
     if (!label) return;
-    label.hidden = select.selectedOptions[0]?.dataset.unit !== 'компл';
+    const target = select.selectedOptions[0]?.dataset;
+    label.hidden = !target?.countSymbol || target.unit === select.dataset.unit;
+    label.querySelector('[data-target-unit]').textContent = target?.countSymbol || '';
     const checkbox = label.querySelector('input');
     checkbox.checked = false;
     checkbox.value = select.value;

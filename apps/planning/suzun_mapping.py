@@ -19,6 +19,9 @@ from .suzun_excel import facility
 KINDS = {'work': 'Работы', 'labor': 'Персонал', 'equipment': 'Техника'}
 
 
+COUNT_UNITS = ('шт', 'компл', 'комплекс')
+
+
 def catalogs(user, obj):
     units = aliases(user.company)
 
@@ -88,8 +91,15 @@ def review(user, obj, payload, data=None):
             choices['facility', unit] = {label: option for label, option in options.items() if option[2]}
             has_facilities |= bool(choices['facility', unit])
             for label, (target_type, target, place) in options.items():
-                directory.append(dict(label=label, unit=unit, place=facility(place), item=target_type == 'item'))
+                directory.append(dict(label=label, unit=unit, place=facility(place),
+                                      count_unit=unit in COUNT_UNITS, symbol=target.unit, item=target_type == 'item'))
     directory.sort(key=lambda option: option['label'].casefold())
+    # Different count units require explicit approval, never automatic matching.
+    manual_choices = {
+        (scope, source): {label: option for unit in COUNT_UNITS if unit != source
+                          for label, option in choices[scope, unit].items()}
+        for scope in ('work', 'facility') for source in COUNT_UNITS
+    }
     lists = {}
     lines = {}
     resolved = []
@@ -99,7 +109,7 @@ def review(user, obj, payload, data=None):
         index, col, kind = entry['row'], entry['column'], entry['kind']
         key = ('facility' if entry.get('facility') else kind, unit_key(entry['unit']) if kind == 'work' else '')
         options = choices[key]
-        manual = choices[key[0], 'компл'] if kind == 'work' and key[1] == 'шт' else {}
+        manual = manual_choices.get(key, {})
         if index not in lines:
             matches = auto_choice(entry, options)
             suggested = matches[0] if len(matches) == 1 else ''
@@ -107,15 +117,15 @@ def review(user, obj, payload, data=None):
             skip = data is not None and data.get(f'skip_{index}') == 'on'
             list_id = 'work-directory' if kind == 'work' else lists.setdefault(key, f'catalog-{len(lists)}')
             line = lines[index] = dict(entry, selected=selected, skip=skip, catalog=list_id, unit_key=key[1],
-                                      values=[], errors=[], suggested=suggested, label=KINDS[kind])
+                                      count_unit=key in manual_choices, values=[], errors=[], suggested=suggested, label=KINDS[kind])
             if selected in manual:
-                line['manual_set'] = True
+                line['target_unit'] = manual[selected][1].unit
                 line['confirmed'] = data.get(f'confirm_set_{index}') == selected
                 if not skip and not line['confirmed']:
-                    line['errors'].append('Подтвердите объёмы в комплектах.')
+                    line['errors'].append(f'Подтвердите объёмы в «{line["target_unit"]}».')
             elif not skip and selected not in options:
                 if not options and manual:
-                    reason = 'Выберите работу и проверьте объёмы в комплектах.'
+                    reason = 'Выберите работу и проверьте объёмы в единицах справочника.'
                 elif not options and kind == 'work':
                     if not directory:
                         reason = 'В выбранном строительном объекте нет доступных работ.'
@@ -144,7 +154,7 @@ def review(user, obj, payload, data=None):
         except ValidationError as exc:
             line['errors'].append(f"{entry['month'][:7]} · {exc.messages[0]}")
             continue
-        if line.get('manual_set'):
+        if line.get('target_unit'):
             if not line['confirmed']:
                 continue
             options = manual
