@@ -27,10 +27,23 @@
     <div class="col-auto"><button class="btn btn-primary">Показать</button></div>
     <div class="col-auto"><a class="btn btn-outline-secondary" href="{% url 'personnel:timesheets' %}">Сбросить</a></div>
   </div>
+  {% if missing_only %}<input type="hidden" name="missing" value="1">{% endif %}
 </form>
+<div class="d-flex flex-wrap gap-3 mb-2 small">
+  <a href="{% querystring missing=None page=None q=None %}">Табель за месяц</a>
+  <a href="{% querystring missing='1' page=None q=None %}">Действующие сотрудники ЗУП без записей за месяц · {{ missing_count }}</a>
+</div>
+{% if import_result.unmatched_employees %}
+<div class="alert alert-warning">
+  При загрузке за {{ import_result.from_date }} — {{ import_result.to_date }} не удалось сопоставить сотрудников ЗУП со справочником портала ({{ import_result.unmatched_employees }}).
+  Их записи не попали в табель. Проверьте загрузку сотрудников из ЗУП.
+</div>
+{% endif %}
+{% if missing_only %}<h2 class="h6">Действующие сотрудники ЗУП без записей за месяц</h2>{% endif %}
 {% if rows %}
 <div class="d-flex flex-wrap gap-3 small mb-2">
   <strong>Сотрудников {{ page.paginator.count }}</strong>
+  <span>Отсутствие записи не подтверждает невыход на работу.</span>
   <span class="text-success">Работал</span><span class="text-warning-emphasis">Другой вид времени</span>
   <span class="text-muted">Прочерк означает, что записи нет. Наведите на код для расшифровки.</span>
 </div>
@@ -40,7 +53,17 @@
   <tbody>
   {% for row in rows %}
     <tr>
-      <th scope="row">{{ row.person.display_name }}<div class="text-muted fw-normal">{{ row.person.employee_number }}</div></th>
+      <th scope="row">{{ row.person.display_name }}<div class="text-muted fw-normal">{{ row.person.employee_number }}{% if not row.person.is_active %} · В архиве{% endif %}</div>
+        {% if row.approval_note %}<div class="small fw-normal mt-1">{{ row.approval_note }}</div>{% endif %}
+      </th>
+      {% if not row.person.has_entries %}
+      <td colspan="{{ days|length|add:2 }}" class="text-start text-muted">
+        За месяц нет записей. {% if not row.person.zup_ref %}Карточка не связана с ЗУП.{% endif %}
+        {% if row.last %}Последняя запись
+          <a href="{% querystring month=row.last|date:'Y-m' missing=None page=None %}">{{ row.last|date:"d.m.Y" }}</a>
+        {% else %}В портале нет записей табеля за другие месяцы.{% endif %}
+      </td>
+      {% else %}
       <td>{{ row.worked }}</td><td>{{ row.hours|floatformat:"-3" }}</td>
       {% for cell in row.cells %}
       <td>{% for entry in cell %}
@@ -50,6 +73,7 @@
         </span>
       {% empty %}<span class="text-muted">—</span>{% endfor %}</td>
       {% endfor %}
+      {% endif %}
     </tr>
   {% endfor %}
   </tbody>
@@ -63,6 +87,6 @@
 </nav>
 {% endif %}
 {% else %}
-<div class="card card-body text-muted">{% if not latest %}Табели из 1С ЗУП ещё не загружены.{% elif query %}За выбранный месяц по этому запросу нет записей.{% else %}За выбранный месяц нет записей табеля.{% endif %}</div>
+<div class="card card-body text-muted">{% if missing_only %}В этой выборке нет сотрудников. <a href="{% querystring missing=None page=None %}">Искать по всему справочнику</a>{% elif query %}В справочнике сотрудников совпадений нет. Проверьте ФИО или табельный номер.{% elif not latest %}Табели из 1С ЗУП ещё не загружены.{% else %}За выбранный месяц нет записей табеля.{% endif %}</div>
 {% endif %}
 {% endblock %}
