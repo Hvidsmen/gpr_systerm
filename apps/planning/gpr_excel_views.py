@@ -214,7 +214,11 @@ class GprExcelImport(View):
                     form.add_error(None, 'Месячный импорт ограничен выбранным месяцем. Для других месяцев используйте импорт всего периода.')
                     valid = False
                 if payload.get('template') == 'suzun':
-                    return self.suzun_preview(request, obj, payload, token, form, valid)
+                    allowed = payload.get('workspace_months')
+                    if valid and allowed and any(day.isoformat() not in allowed for day in form.cleaned_data.values()):
+                        form.add_error(None, 'Выберите даты в пределах периода, указанного при загрузке.')
+                        valid = False
+                    return suzun_preview(request, obj, payload, token, form, self.target_version, valid)
                 if valid:
                     workspace = apply_gpr(request.user,obj,payload,form.cleaned_data,payload['nonce'],target_version=self.target_version)
                     return redirect('planning:workspace_edit',pk=self.target_version.pk) if self.target_version else redirect('planning:workspace_detail',pk=workspace.pk)
@@ -245,7 +249,7 @@ class GprExcelImport(View):
                 payload.update({'title':data.get('title',''),'import_month':self.import_month.isoformat() if self.import_month else None,'target_version':self.target_version.pk if self.target_version else None,'user':request.user.pk,'company':request.user.company_id,'object':obj.pk,'nonce':str(uuid4())})
                 token=signing.dumps(payload,salt=SALT,compress=True)
                 if payload.get('template') == 'suzun':
-                    return self.suzun_preview(request, obj, payload, token, MonthMapForm(payload=payload))
+                    return suzun_preview(request, obj, payload, token, MonthMapForm(payload=payload), self.target_version)
                 rows,warnings=resolved_preview(request.user,obj,payload)
                 return self.preview(request,obj,payload,token,MonthMapForm(payload=payload),rows,warnings)
             except ValidationError as exc:
@@ -255,25 +259,48 @@ class GprExcelImport(View):
     def preview(self, request,obj,payload,token,month_form,rows,warnings):
         return render(request,'planning/gpr_excel_preview.html',{'import_month':self.import_month,'target_version':self.target_version,'object':obj,'payload':payload,'token':token,'month_form':month_form,'rows':rows[:300],'row_count':len(rows),'warnings':payload['warnings']+warnings,'counts':dict(Counter(row['kind'] for row in rows))})
 
-    def suzun_preview(self, request, obj, payload, token, form, valid=False):
-        from .suzun_mapping import review
-        from core.permissions import role_code
-        data = request.POST if form.is_bound else None
-        if valid and request.POST.get('action') == 'apply':
-            try:
-                workspace = apply_gpr(request.user, obj, payload, form.cleaned_data, payload['nonce'],
-                                      target_version=self.target_version, decisions=data)
-            except ValidationError as exc:
-                form.add_error(None, ' '.join(exc.messages))
-            else:
-                if self.target_version:
-                    return redirect('planning:workspace_edit', pk=self.target_version.pk)
-                return redirect('planning:workspace_detail', pk=workspace.pk)
-        checked = review(request.user, obj, payload, data)
-        return render(request, 'planning/suzun_preview.html', {
-            **checked, 'object': obj, 'token': token, 'payload': payload, 'month_form': form,
-            'planner': role_code(request.user) == 'PLANNER', 'target_version': self.target_version,
-            'calculated': sum(e['kind'] == 'work' and bool(e['note']) for e in payload['entries']),
-            'rounded': sum(e['kind'] == 'labor' and bool(e['note']) for e in payload['entries']),
-            'counts': dict(Counter(line['kind'] for line in checked['lines'])),
-        })
+
+def workspace_suzun_preview(request, version, upload, months):
+    from .bulk_add import editable_months
+    if not set(months) <= set(editable_months(version)):
+        raise ValidationError('Некоторые месяцы недоступны для импорта.')
+    if upload.size > 8 * 1024 * 1024:
+        raise ValidationError('Размер файла превышает 8 МБ.')
+    obj = version.construction_object
+    payload = parse_gpr(upload.read(), upload.name, template='suzun')
+    allowed = [day.isoformat() for day in months]
+    selected = [m for m in payload['months'] if m['month'] in allowed]
+    columns = {m['column'] for m in selected}
+    entries = [r for r in payload['entries'] if r['column'] in columns]
+    if not entries:
+        raise ValidationError('В выбранном периоде нет данных Сузуна. Проверьте даты версии и файла.')
+    if len(selected) != len(payload['months']):
+        payload['warnings'].append('Столбцы вне выбранного периода версии исключены из загрузки.')
+    payload.update(months=selected, entries=entries, workspace_months=allowed, target_version=version.pk,
+                   user=request.user.pk, company=request.user.company_id, object=obj.pk, nonce=str(uuid4()))
+    token = signing.dumps(payload, salt=SALT, compress=True)
+    return suzun_preview(request, obj, payload, token, MonthMapForm(payload=payload), version)
+
+
+def suzun_preview(request, obj, payload, token, form, target_version, valid=False):
+    from .suzun_mapping import review
+    from core.permissions import role_code
+    data = request.POST if form.is_bound else None
+    if valid and request.POST.get('action') == 'apply':
+        try:
+            workspace = apply_gpr(request.user, obj, payload, form.cleaned_data, payload['nonce'],
+                                  target_version=target_version, decisions=data)
+        except ValidationError as exc:
+            form.add_error(None, ' '.join(exc.messages))
+        else:
+            if target_version:
+                return redirect('planning:workspace_edit', pk=target_version.pk)
+            return redirect('planning:workspace_detail', pk=workspace.pk)
+    checked = review(request.user, obj, payload, data)
+    return render(request, 'planning/suzun_preview.html', {
+        **checked, 'object': obj, 'token': token, 'payload': payload, 'month_form': form,
+        'planner': role_code(request.user) == 'PLANNER', 'target_version': target_version,
+        'calculated': sum(e['kind'] == 'work' and bool(e['note']) for e in payload['entries']),
+        'rounded': sum(e['kind'] == 'labor' and bool(e['note']) for e in payload['entries']),
+        'counts': dict(Counter(line['kind'] for line in checked['lines'])),
+    })

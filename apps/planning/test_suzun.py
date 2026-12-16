@@ -98,3 +98,26 @@ class SuzunTests(TestCase):
         allocation = WorkMonthAllocation.objects.get(work=package)
         self.assertEqual(Decimal(allocation.item_quantities[str(item.pk)]), 543)
         self.assertFalse(ResourceMonthAllocation.objects.exists())
+
+    def test_workspace_upload_limits_preview_and_commit_to_selected_month(self):
+        from .workspace_services import WorkspaceService
+        self.client.force_login(self.admin)
+        version = WorkspaceService.create(self.admin, self.obj, 'Зима', date(2027, 1, 1),
+                                          date(2027, 2, 28)).baseline_version
+        url = reverse('planning:workspace_excel_import', args=[version.pk])
+        confirm = reverse('planning:workspace_gpr_import', args=[version.pk])
+        self.assertContains(self.client.get(url), 'Ресурсный ГПР · Сузун')
+        with patch('apps.planning.gpr_excel.workbook_sheets', return_value=sample()):
+            page = self.client.post(url, {'template': 'suzun', 'scope': 'month', 'month': '2027-02-01',
+                                          'file': SimpleUploadedFile('plan.xlsx', b'example')})
+        self.assertContains(page, f'action="{confirm}"')
+        self.assertEqual(page.context['counts'], {'work': 1})
+        self.assertFalse(version.work_allocations.exists())
+        data = {'preview_token': page.context['token'], 'action': 'apply', 'month_1': '2027-01-01',
+                'map_6': next(iter(page.context['lines']))['selected']}
+        self.assertContains(self.client.post(confirm, data), 'в пределах периода')
+        self.assertFalse(version.work_allocations.exists())
+        data['month_1'] = '2027-02-01'
+        self.assertEqual(self.client.post(confirm, data).status_code, 302)
+        self.assertEqual(version.work_allocations.get().quantity, 764)
+        self.assertEqual(PlanningWorkspace.objects.count(), 1)

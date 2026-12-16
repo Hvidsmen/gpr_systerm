@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% block content %}
 <h1 class="h3">Сузун · Проверка сопоставлений ГПР</h1>
+{% if target_version %}<p><strong>{{ target_version.workspace.name }} · v{{ target_version.version_number }}</strong> · {{ target_version.start_date }} — {{ target_version.end_date }}</p>{% endif %}
 <p>{{ object }} · {{ payload.sheet }} · {{ payload.filename }}</p>
 <p>Работы и объекты — {{ counts.work|default:0 }} · Техника — {{ counts.equipment|default:0 }} · Должности — {{ counts.labor|default:0 }}</p>
 <div class="alert alert-info">
@@ -12,7 +13,7 @@
 <div class="alert alert-warning">Проверьте расчёты по файлу. Сумм по дням — {{ calculated }}. Округлений численности вверх — {{ rounded }}. Значения можно изменить в таблице.</div>
 {% endif %}
 {% for warning in payload.warnings %}<div class="alert alert-warning py-2">{{ warning }}</div>{% endfor %}
-<form method="post">{% csrf_token %}
+<form method="post"{% if payload.workspace_months %} action="{% url 'planning:workspace_gpr_import' target_version.pk %}"{% endif %}>{% csrf_token %}
 <input type="hidden" name="preview_token" value="{{ token }}">
 <h2 class="h5">Месяцы</h2>
 {% include 'forms/fields.html' with form=month_form %}
