@@ -427,20 +427,32 @@ def return_services(user,owner,roles,comment):
 
 
 @transaction.atomic
-def service_ready(user,owner):
+def service_ready(user,owner,*,admin_task_id=None):
     if owner.company_id!=user.company_id:raise PermissionDenied
     owner=type(owner).objects.select_for_update().get(pk=owner.pk,company=user.company)
     if owner.status not in {'DRAFT','REJECTED'}:raise ValidationError('Ресурсы меняются только в черновике.')
-    preparation=record(owner);role=service_role(user,owner,preparation)
-    if not preparation or role not in required_service_roles(owner) or not service_editor_allowed(user,owner,preparation):raise PermissionDenied
-    task=service_tasks(owner,preparation).filter(target_role=role,status__in=['OPEN','IN_REVIEW']).order_by('-pk').first()
-    if not task:raise ValidationError('Активного задания для вашей службы нет.')
+    preparation=record(owner)
+    if not preparation or not preparation.services_round or preparation.returned_to_planner_at:
+        raise PermissionDenied
     from .task_services import is_executor,state
-    if not is_executor(user,task):raise PermissionDenied
-    if not task.assigned_to_id:
-        task.assigned_to=user;task.started_at=task.started_at or timezone.now()
-        task.save(update_fields=['assigned_to','started_at','updated_at'])
-    state(task,'DONE',user,'Раздел ресурсов заполнен и проверен.')
+    active=service_tasks(owner,preparation).select_for_update().filter(
+        kind='RESOURCES',status__in=['OPEN','IN_REVIEW'])
+    if admin_task_id is not None:
+        if 'ADMIN' not in role_codes(user):raise PermissionDenied
+        task=active.filter(pk=admin_task_id,target_role__in=required_service_roles(owner)).first()
+        if not task:raise ValidationError('Задание службы уже выполнено или больше не активно.')
+        note=f'Администратор подтвердил раздел «{PROFILE_SERVICE_LABELS[task.target_role]}».'
+    else:
+        role=service_role(user,owner,preparation)
+        if not service_editor_allowed(user,owner,preparation):raise PermissionDenied
+        task=active.filter(target_role=role).order_by('-pk').first()
+        if not task:raise ValidationError('Активного задания для вашей службы нет.')
+        if not is_executor(user,task):raise PermissionDenied
+        if not task.assigned_to_id:
+            task.assigned_to=user;task.started_at=task.started_at or timezone.now()
+            task.save(update_fields=['assigned_to','started_at','updated_at'])
+        note='Раздел ресурсов заполнен и проверен.'
+    state(task,'DONE',user,note)
     preparation.services_fingerprint=resource_signature(owner) if services_ready(owner,preparation) else ''
     preparation.save(update_fields=['services_fingerprint','updated_at'])
     return task
@@ -569,7 +581,10 @@ def service_context(user,owner,preparation=None):
     current=services_current(owner,preparation)
     manager=bool(preparation and not preparation.returned_to_planner_at and resource_editor_allowed(user,owner,preparation)
         and owner.status in {'DRAFT','REJECTED'})
-    return {'profile_service_rows':rows,'profile_services_required':bool(roles),
+    admin=manager and dispatched and 'ADMIN' in role_codes(user)
+    confirmations=[row for row in rows if admin and row['task'] and row['task'].kind=='RESOURCES'
+                   and row['task'].status in {'OPEN','IN_REVIEW'}]
+    return {'admin_service_confirmations':confirmations,'profile_service_rows':rows,'profile_services_required':bool(roles),
         'profile_services_dispatched':dispatched,'profile_services_ready':complete,
         'profile_services_current':current,
         'can_delegate_services':manager and bool(roles),
@@ -578,7 +593,7 @@ def service_context(user,owner,preparation=None):
         'service_return_url':reverse('planning:preparation_smg' if isinstance(owner,DailySchedule) else 'planning:preparation_gpr',args=[owner.pk]),
         'service_return_popover_id':f'{"smg" if isinstance(owner,DailySchedule) else "gpr"}-return-services-{owner.pk}',
         'service_return_to_smg':isinstance(owner,DailySchedule),
-        'can_complete_service':owner.status in {'DRAFT','REJECTED'} and service_can_confirm(user,owner,preparation),
+        'can_complete_service':not admin and owner.status in {'DRAFT','REJECTED'} and service_can_confirm(user,owner,preparation),
         'can_return_to_planner':manager,'preparation_returned':bool(preparation and preparation.returned_to_planner_at),
         'preparation_return_comment':preparation.return_comment if preparation else ''}
 

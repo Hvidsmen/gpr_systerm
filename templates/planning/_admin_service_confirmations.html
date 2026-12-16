@@ -1,0 +1,9 @@
+{% for row in admin_service_confirmations %}
+<form class="d-inline-flex" method="post" action="{{ service_return_url }}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="admin_service_ready">
+  {% if service_return_to_smg %}<input type="hidden" name="return_to_smg" value="1">{% endif %}
+  <button type="submit" class="btn btn-success btn-sm" name="service_task" value="{{ row.task.pk }}"
+          title="Выполнить задание №{{ row.task.pk }} как администратор">Подтвердить {% if row.role == 'TECH_HEAD' %}техническую службу{% elif row.role == 'RMM_SERVICE' %}РММ{% else %}СБО{% endif %}</button>
+</form>
+{% endfor %}
