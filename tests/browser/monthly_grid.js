@@ -15,6 +15,21 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   await page.getByRole('combobox',{name:'Состав плана',exact:true}).selectOption('labor');assert.equal(await page.locator('[data-grid-section-heading]:visible').count(),1);assert(await page.locator('[data-grid-section-heading=labor]').isVisible());
   await page.getByRole('combobox',{name:'Состав плана',exact:true}).selectOption('');
   await page.locator('[data-grid-section-heading=work]>summary').click();assert.equal(await page.locator('[data-grid-empty-section=work]').isVisible(),false);await page.locator('[data-grid-section-heading=work]>summary').click();
+  // The axis must stay below a changing approval header even if editor initialization fails.
+  const editor=/\/monthly_grid\.js(?:\?|$)/;
+  await page.route(editor,route=>route.abort());
+  await page.goto(c.base+c.months);
+  await page.evaluate(()=>{
+    document.querySelector('[data-month-grid]').style.paddingBottom='150vh';
+    document.querySelector('[data-plan-action-header]').style.paddingBottom='95px';
+    scrollTo(0,900);
+  });
+  await page.waitForFunction(()=>{
+    const axis=document.querySelector('[data-grid-axis]').getBoundingClientRect();
+    const add=document.querySelector('.plan-workbench-add').getBoundingClientRect();
+    return scrollY>600 && Math.abs(axis.top-add.bottom-6)<3 && axis.bottom<innerHeight;
+  },null,{timeout:4000});
+  await page.unroute(editor);
   await page.goto(c.base+c.months);const root=page.locator('[data-month-grid]');
   assert.equal(await root.locator('[data-grid-header-scroll] thead').count(),1);assert.equal(await root.locator('[data-grid-month]').count(),14);
   assert.deepEqual(errors,[],'monthly grid initialization');
