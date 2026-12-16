@@ -149,6 +149,25 @@ class SuzunTests(TestCase):
         self.assertNotIn(self.section.name, data['map_5'])
         self.assertEqual(self.client.post(self.url, data).status_code, 302)
 
+    def test_latin_metre_allows_manual_choice_between_package_and_item(self):
+        package = self.works[1]
+        package.unit = 'm'
+        package.save()
+        item = ProjectWorkItem.objects.create(company=self.company, project_work=package, name='Монтаж', unit='m')
+        data = self.upload()
+        self.assertEqual(data['map_5'], '')
+        page = self.client.post(self.url, dict(data, action='check'))
+        options = [o for o in page.context['directory'] if o['place'] == 'УЗА 33']
+        self.assertEqual(len(options), 2)
+        for option in options:
+            self.assertEqual(option['unit'], 'м')
+            data['map_5'] = option['label']
+            self.assertEqual(self.client.post(self.url, dict(data, action='check')).context['issues'], 0)
+        data['map_5'] = next(o['label'] for o in options if o['item'])
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        allocation = WorkMonthAllocation.objects.get(work=package)
+        self.assertEqual(Decimal(allocation.item_quantities[str(item.pk)]), 543)
+
     def test_incompatible_units_visible_but_cannot_be_applied(self):
         for package in self.works:
             package.unit = 'км'

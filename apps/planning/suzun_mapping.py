@@ -25,7 +25,9 @@ def catalogs(user, obj):
     def unit_key(value):
         symbol = units.get(value, units.get(value.rstrip(' .'), value))
         key = name_key(symbol).replace('комлекс', 'комплекс')
-        if key.replace('.', '').replace(' ', '') in {'м', 'мп', 'пм', 'погм', 'мпог', 'метр', 'метры', 'метров'}:
+        # Excel and the catalogue can use different alphabets for metres.
+        compact = key.replace('.', '').replace(' ', '').replace('\u200b', '')
+        if compact in {'m', 'м', 'мп', 'пм', 'погм', 'мпог', 'метр', 'метры', 'метров'}:
             return 'м'
         return key
 
