@@ -109,5 +109,8 @@ class SheetTests(TestCase):
         for section in ['labor','mechanization','works']:
             params['section'] = section
             self.assertContains(self.client.get(url, params), 'Загрузить факт из Excel')
-        self.assertContains(self.client.get(reverse('planning:daily_schedule_detail',args=[self.schedule.pk])),
-                            'Загрузить план из Excel')
+        detail = self.client.get(reverse('planning:daily_schedule_detail', args=[self.schedule.pk]))
+        self.assertContains(detail, 'Загрузить план из Excel', count=1)
+        menu = detail.content.decode().split('id="smg-more-actions"', 1)[1].split('</div>', 1)[0]
+        self.assertIn(f'href="{self.plan}">Загрузить план из Excel</a>', menu)
+        self.assertContains(self.client.get(self.plan), 'План СМГ из Excel')
