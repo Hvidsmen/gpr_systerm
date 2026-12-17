@@ -438,3 +438,6 @@ urlpatterns += [path('work-opening/import/', schedule_value_import, {'metric':'o
 
 from . import transport_catalogue
 urlpatterns += [path('transport/planning-type/propose/',transport_catalogue.propose_type,name='transport_type_propose')]
+
+from apps.planning.smg_meeting import import_sheet
+urlpatterns += [path('day-workspace/meeting-import/', import_sheet, name='day_meeting_import')]

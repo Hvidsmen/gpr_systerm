@@ -22,6 +22,8 @@ class FactMeetingTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         test_workspace.WorkspaceTests.setUpTestData.__func__(cls)
+        cls.obj.is_external = True
+        cls.obj.save(update_fields=["is_external"])
         cls.admin = User.objects.create_user(
             username="fact-import-admin",
             company=cls.company,

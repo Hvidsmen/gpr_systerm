@@ -1,0 +1,263 @@
+"""One meeting sheet, either a draft schedule month or an object fact day."""
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
+from urllib.parse import urlencode
+
+from django.contrib import messages
+from django.core import signing
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import IntegrityError, transaction
+from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse, Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_http_methods
+
+from apps.production.dispatch import sections_for, record_section_change
+from apps.production.dispatch_models import ProductionEntryDay
+from apps.production.edit_lock import require_available
+from apps.production.forms import ObjectDateForm
+from apps.production.meeting_import import fact_identity
+from apps.production.models import (
+    DailyFact, LaborFact, EquipmentFact, FactSectionDay, EmployeeActivity, EquipmentActivity,
+)
+from apps.resources.models import Brigade, EquipmentType
+from apps.works.models import ProjectWork
+from core.fact_edit_window import require_fact_day
+from core.permissions import (
+    PLAN_ROLES, FACT_ROLES, require_roles, scope_queryset, require_planning_object, role_code,
+)
+from .daily_schedule import bounds
+from .daily_schedule_table import locked, save_table, add_entry
+from .meeting_import import meeting_book, parse_sheet
+from .models import DailySchedule
+from .suzun_excel import UZA, facility
+from .suzun_mapping import review, KINDS
+
+SALT = 'smg.sheet.v1'
+SECTIONS = {'work': 'works', 'labor': 'labor', 'equipment': 'mechanization'}
+
+
+def read_sheet(sheet, start, end, facts, kinds):
+    result = parse_sheet(sheet, start, end, 'maximum', facts=facts, daily=True)
+    if result['errors']:
+        raise ValidationError(result['errors'][:10])
+    entries = []
+    for row in result['entries']:
+        if row['kind'] not in kinds:
+            continue
+        row.update(column=date.fromisoformat(row['month']).day, note='', equipment_number='')
+        if row['kind'] == 'work':
+            if UZA.fullmatch(row['name']) and row['section']:
+                place = facility(row['name'])
+                row.update(name=row['section'], section=place, facility=place)
+            if facts:
+                qty = Decimal(row['quantity'])
+                rounded = qty.quantize(Decimal('.001'), rounding=ROUND_HALF_UP)
+                row['quantity'] = str(rounded)
+                if rounded != qty:
+                    row['note'] = f'Округлено с {qty}'
+        entries.append(row)
+    if len(entries) + 3 * len({r['row'] for r in entries}) > 24000:
+        raise ValidationError('Слишком много ячеек. Загрузите разделы по отдельности.')
+    if not entries:
+        raise ValidationError('На листе нет заполненных данных для выбранных дат и разделов. Проверьте лист и даты.')
+    return dict(daily=True, facts=facts, sheet=sheet.title, entries=entries, warnings=result['warnings'])
+
+
+def stamp(obj, day, schedule):
+    if schedule:
+        data = [schedule.locked_before, list(schedule.entries.order_by('pk').values_list('pk','revision'))]
+    else:
+        scope = dict(company=obj.company, construction_object=obj, date=day)
+        sets = [DailyFact.objects.filter(company=obj.company, project_work__section__construction_object=obj, date=day)]
+        sets.extend(model.objects.filter(**scope) for model in (LaborFact, EquipmentFact, FactSectionDay))
+        data = [list(q.order_by('pk').values_list('pk','updated_at')) for q in sets]
+    return sha256(repr(data).encode()).hexdigest()
+
+
+def write_plan(user, schedule, rows):
+    entries = {}
+    for entry in schedule.entries.all():
+        if entry.kind == 'work':
+            target = entry.metadata.get('id')
+        elif entry.kind in ('equipment', 'labor') and entry.rows:
+            target = entry.rows[0].get('brigade_id' if entry.kind == 'labor' else 'equipment_type_id')
+        else:
+            continue
+        key = entry.kind, target
+        entries[key] = None if key in entries else entry
+    changes = {}
+    for row in rows:
+        kind = row['kind']
+        key = kind, row.get('parent_id', row['target_id'])
+        if key not in entries:
+            field, model = {'work': ('work', ProjectWork), 'labor': ('brigade', Brigade),
+                            'equipment': ('equipment', EquipmentType)}[kind]
+            target = model.objects.get(company=user.company, pk=key[1])
+            entries[key] = add_entry(user, schedule, {field: target, 'kind': kind, 'rate': 0, 'add_crew': False})
+        entry = entries[key]
+        if not entry:
+            raise ValidationError(f"Строка {row['row']} соответствует нескольким позициям СМГ. Уточните выбор.")
+        item = row['target_id'] if row['target_type'] == 'item' else None
+        if item and not any(i['id'] == item for i in entry.metadata['items']):
+            raise ValidationError(f"Строка {row['row']} · добавьте подработу в состав работы СМГ или пропустите строку.")
+        change = changes.setdefault(entry.pk, dict(id=entry.pk, revision=entry.revision, changes=[]))
+        change['changes'].append(dict(date=row['month'], item_id=item, value=row['quantity'],
+                                      field='quantity' if kind == 'work' else 'planned_count'))
+    # Adding equipment can synchronize dependent rows within this transaction.
+    revisions = dict(schedule.entries.filter(pk__in=changes).values_list('pk','revision'))
+    for pk, change in changes.items():
+        change['revision'] = revisions[pk]
+    return save_table(user, schedule, list(changes.values()))['warnings']
+
+
+def write_day(request, obj, day, rows, replace):
+    user = request.user
+    require_fact_day(user, day)
+    scope = dict(company=user.company, construction_object=obj, date=day)
+    kinds = {r['kind'] for r in rows}
+    if 'work' in kinds:
+        require_available(user, obj, day, request.POST)
+    if 'labor' in kinds and EmployeeActivity.objects.filter(**scope).exists():
+        raise ValidationError('Есть поимённый факт. Пропустите строки персонала.')
+    if 'equipment' in kinds and (EquipmentActivity.objects.filter(**scope).exists()
+            or EquipmentFact.objects.filter(**scope, equipment__isnull=False).exists()
+            or EquipmentFact.objects.filter(**scope).exclude(equipment_number='').exists()):
+        raise ValidationError('Есть факт по конкретным машинам. Пропустите строки техники.')
+    previous = {}
+    if 'labor' in kinds:
+        previous['labor'] = list(LaborFact.objects.filter(**scope).values('brigade_id', 'actual_workers'))
+    if 'equipment' in kinds:
+        previous['mechanization'] = list(EquipmentFact.objects.filter(**scope).values('equipment_type_id', 'actual_count'))
+    changed = set()
+    authors = set()
+    written = 0
+    for row in rows:
+        model, lookup, field = fact_identity(obj, row)
+        fact = model.objects.select_for_update().filter(company=user.company, **lookup).first()
+        if fact and not replace:
+            continue
+        if not fact:
+            fact = model(company=user.company, **lookup)
+        value = Decimal(row['quantity'])
+        if model == DailyFact:
+            if fact.reported_by_id and fact.reported_by_id != user.pk and role_code(user) == 'DISPATCHER':
+                raise ValidationError('Нельзя заменить факт другого диспетчера.')
+            fact.reported_by_id = fact.reported_by_id or user.pk
+            authors.add(fact.reported_by_id)
+        if fact.pk and getattr(fact, field) == value:
+            continue
+        setattr(fact, field, value.quantize(Decimal('.001')) if model == DailyFact else int(value))
+        fact.full_clean(exclude=['actual_value'] if model == DailyFact else [])
+        fact.save()
+        changed.add(SECTIONS[row['kind']])
+        written += 1
+    if 'works' in changed:
+        ProductionEntryDay.objects.filter(**scope, dispatcher_id__in=authors).update(confirmed_at=None)
+    for section in sorted(changed):
+        status, _ = FactSectionDay.objects.select_for_update().get_or_create(**scope, section=section)
+        status.confirmed_at = status.confirmed_by = None
+        status.save()
+        record_section_change(request, obj, day, section, status, previous.get(section, []))
+    return written
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def import_sheet(request, pk=None):
+    user = request.user
+    schedule = None
+    if pk is not None:
+        require_roles(user, PLAN_ROLES)
+        schedule = get_object_or_404(scope_queryset(DailySchedule.objects.all(), user),
+                                     pk=pk, status='DRAFT', is_archived=False)
+        obj = schedule.construction_object
+        require_planning_object(user, obj.pk)
+        start, end = bounds(schedule.month)
+        start = max(start, schedule.locked_before or start)
+        allowed = list(SECTIONS)
+        back = reverse('planning:daily_schedule_detail', args=[pk])
+    else:
+        require_roles(user, FACT_ROLES)
+        form = ObjectDateForm(request.GET, user=user)
+        if not form.is_valid():
+            raise Http404
+        obj = form.cleaned_data['construction_object']
+        if not obj.is_external:
+            raise PermissionDenied('Загрузка факта доступна только для внешних объектов.')
+        start = end = form.cleaned_data['date']
+        allowed = [k for k, s in SECTIONS.items() if s in sections_for(user)]
+        if not allowed:
+            raise PermissionDenied
+        back = reverse('production:fact_day_workspace') + '?' + urlencode(dict(
+            construction_object=obj.pk, date=start.isoformat(), section=request.GET.get('section') or SECTIONS[allowed[0]]))
+    ctx = dict(object=obj, start=start, end=end, schedule=schedule, back=back,
+               kinds=[(k, KINDS[k]) for k in allowed])
+    scope = [user.pk, user.company_id, obj.pk, pk, start.isoformat(), end.isoformat()]
+    action = request.POST.get('action')
+    try:
+        if not schedule:
+            require_fact_day(user, start)
+        if request.method == 'POST':
+            data = None
+            if action in ('sheets', 'preview'):
+                upload = request.FILES.get('file')
+                if not upload:
+                    raise ValidationError('Выберите файл Excel.')
+                with meeting_book(upload) as book:
+                    if action == 'sheets':
+                        return JsonResponse({'sheets': [dict(name=s.title, hidden=s.sheet_state != 'visible')
+                                                       for s in book.worksheets]})
+                    title = request.POST.get('sheet')
+                    if title not in [s.title for s in book.worksheets]:
+                        raise ValidationError('Выберите лист.')
+                    kinds = set(request.POST.getlist('kinds')) & set(allowed)
+                    if not kinds:
+                        raise ValidationError('Выберите разделы для загрузки.')
+                    payload = read_sheet(book[title], start, end, not schedule, kinds)
+                payload.update(scope=scope, stamp=stamp(obj, start, schedule))
+                token = signing.dumps(payload, salt=SALT, compress=True)
+            else:
+                token = request.POST.get('preview_token', '')
+                payload = signing.loads(token, salt=SALT, max_age=3600)
+                if payload['scope'] != scope or any(e['kind'] not in allowed for e in payload['entries']):
+                    raise PermissionDenied
+                data = request.POST
+            result = review(user, obj, payload, data)
+            dates = sorted({e['month'] for e in payload['entries']})
+            for line in result['lines']:
+                cells = {c['month']: c for c in line['values']}
+                line['cells'] = [cells.get(d) for d in dates]
+            replace = request.POST.get('replace') == 'on'
+            ctx.update(result, token=token, payload=payload, replace=replace,
+                       headers=[dict(label=date.fromisoformat(d).strftime('%d.%m'), field=d) for d in dates])
+            if action == 'apply' and not result['issues']:
+                rows = result['resolved']
+                if not rows:
+                    raise ValidationError('Нет строк для записи.')
+                with transaction.atomic():
+                    if schedule:
+                        schedule = locked(user, schedule)
+                    else:
+                        get_object_or_404(type(obj).objects.select_for_update(), pk=obj.pk, company=user.company, is_external=True)
+                    if stamp(obj, start, schedule) != payload['stamp']:
+                        raise ValidationError('Данные изменились. Загрузите файл заново и проверьте сопоставления.')
+                    if schedule:
+                        for warning in write_plan(user, schedule, rows):
+                            messages.warning(request, warning)
+                        count = len(rows)
+                    else:
+                        count = write_day(request, obj, start, rows, replace)
+                messages.success(request, f'Лист «{payload["sheet"]}». Записано значений — {count} из {len(rows)}.')
+                return redirect(back)
+    except signing.BadSignature:
+        ctx['errors'] = ['Проверка устарела. Выберите файл заново.']
+    except ValidationError as exc:
+        if action == 'sheets':
+            return JsonResponse({'error': exc.messages[0]}, status=400)
+        ctx['errors'] = exc.messages
+    except IntegrityError:
+        ctx['errors'] = ['Конфликт записей. Изменения отменены. Проверьте выбранные позиции.']
+    return render(request, 'planning/smg_meeting.html', ctx)

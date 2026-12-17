@@ -36,7 +36,7 @@ SALT = "production.meeting-facts.v1"
 
 
 def objects_for(user):
-    return scope_queryset(ConstructionObject.objects.select_related("project"), user)
+    return scope_queryset(ConstructionObject.objects.filter(is_external=True).select_related("project"), user)
 
 
 class MeetingFilesWidget(forms.ClearableFileInput):

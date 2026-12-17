@@ -88,6 +88,12 @@ def auto_choice(row, options):
 
 def review(user, obj, payload, data=None):
     choices, unit_key = catalogs(user, obj)
+    if payload.get('daily'):
+        # Daily cells belong to individual work items, never to their subtotal.
+        for key, options in choices.items():
+            choices[key] = {k: v for k, v in options.items()
+                            if v[0] != 'work' or v[1].kind != 'COMPOSITE'}
+    precision = Decimal('.000001' if payload.get('daily') and not payload.get('facts') else '.001')
     # Send the full work directory once. Only compatible choices may be posted.
     directory = []
     has_facilities = False
@@ -112,6 +118,7 @@ def review(user, obj, payload, data=None):
     resources = {}
     methods = {}
     for entry in payload['entries']:
+        period = entry['month'] if payload.get('daily') else entry['month'][:7]
         index, col, kind = entry['row'], entry['column'], entry['kind']
         key = ('facility' if entry.get('facility') else kind, unit_key(entry['unit']) if kind == 'work' else '')
         options = choices[key]
@@ -157,16 +164,16 @@ def review(user, obj, payload, data=None):
             continue
         try:
             quantity = number(raw, count=kind != 'work')
-            if quantity is None or quantity != quantity.quantize(Decimal('.001')):
-                raise ValidationError('Укажите число с точностью до 0,001.')
+            if quantity is None or quantity != quantity.quantize(precision):
+                raise ValidationError(f'Укажите число с точностью до {precision}.')
         except ValidationError as exc:
-            line['errors'].append(f"{entry['month'][:7]} · {exc.messages[0]}")
+            line['errors'].append(f"{period} · {exc.messages[0]}")
             continue
         if line.get('target_unit'):
             if not line['confirmed']:
                 continue
             options = manual
-        if not quantity or line['selected'] not in options:
+        if (not quantity and not payload.get('daily')) or line['selected'] not in options:
             continue
         target_type, target, _ = options[line['selected']]
         identity = target_type, target.pk, col
@@ -182,7 +189,7 @@ def review(user, obj, payload, data=None):
             continue
         if kind == 'work':
             if identity in seen_works:
-                line['errors'].append(f"Совпадение со строкой {seen_works[identity]} за {entry['month'][:7]}")
+                line['errors'].append(f"Совпадение со строкой {seen_works[identity]} за {period}")
             seen_works[identity] = index
             work_id = target.project_work_id if target_type == 'item' else target.pk
             if methods.setdefault((work_id, col), target_type) != target_type:

@@ -280,3 +280,6 @@ urlpatterns += [
     path('workspace-versions/<int:pk>/resources/<int:source_id>/replace/',replace_table_resource,name='resource_replace_gpr'),
     path('daily-schedule/<int:pk>/resources/<int:source_id>/replace/',replace_table_resource,{'kind':'smg'},name='resource_replace_smg'),
 ]
+
+from apps.planning.smg_meeting import import_sheet
+urlpatterns += [path('daily-schedule/<int:pk>/meeting-import/', import_sheet, name='smg_meeting_import')]

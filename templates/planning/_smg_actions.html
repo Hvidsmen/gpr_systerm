@@ -5,6 +5,7 @@
 {% include 'planning/_plan_ownership.html' with plan_owner=schedule plan_kind='smg' %}
 </div>{% include 'planning/_preparation_compact.html' %}</div>
 <nav class="plan-action-row" aria-label="Действия СМГ">
+{% if can_edit and schedule.status == 'DRAFT' %}<a class="btn btn-outline-primary" href="{% url 'planning:smg_meeting_import' schedule.pk %}">Загрузить план из Excel</a>{% endif %}
 {% if can_delegate_services %}<a class="btn btn-outline-primary btn-sm" href="{% url 'planning:preparation_smg' schedule.pk %}?delegate=1">{% if profile_services_dispatched %}Изменить назначения служб{% else %}Передать профильным службам{% endif %}</a>{% endif %}
 {% if can_repeat_services %}<form method="post" action="{% url 'planning:preparation_smg' schedule.pk %}" onsubmit="return confirm('Повторно открыть задания всех профильных служб и отправить письма?');">{% csrf_token %}<input type="hidden" name="action" value="repeat_services"><input type="hidden" name="return_to_smg" value="1"><button class="btn btn-outline-primary btn-sm">Повторно отправить задания служб</button></form>{% endif %}
 {% include 'planning/_service_return.html' %}

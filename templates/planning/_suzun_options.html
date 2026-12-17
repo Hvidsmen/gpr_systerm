@@ -1,0 +1,10 @@
+<template id="work-directory">
+  <option value="">Выберите из справочника</option>
+  {% for option in directory %}<option value="{{ option.label }}" data-unit="{{ option.unit }}"{% if option.count_unit %} data-count-symbol="{{ option.symbol }}"{% endif %} data-place="{{ option.place }}" data-item="{{ option.item|yesno:'1,0' }}" data-search-aliases="{{ option.place }}">{{ option.label }}</option>{% empty %}<option disabled>Нет доступных работ в выбранном объекте</option>{% endfor %}
+</template>
+{% for code, labels in lists %}
+<template id="{{ code }}">
+  <option value="">Выберите из справочника</option>
+  {% for label in labels %}<option value="{{ label }}">{{ label }}</option>{% endfor %}
+</template>
+{% endfor %}

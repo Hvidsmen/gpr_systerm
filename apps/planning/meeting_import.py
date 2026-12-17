@@ -4,6 +4,7 @@ from core.excel_mapping import matches_name, alias_matches, resource_match as ma
 import re
 
 from calendar import monthrange
+from contextlib import contextmanager
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -85,7 +86,7 @@ def amount(value, count=False):
         )
 
 
-def parse_sheet(sheet, start, end, resource_rule, facts=False):
+def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
     result = {
         "name": clean_text(sheet.title),
         "entries": [],
@@ -176,6 +177,7 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
                 f'Строка {rownum}, «{name}»: {"; ".join(error.messages)}'
             )
 
+    totals = {}
     previous_plan = None
     for index, row in enumerate(rows):
         row = list(row)
@@ -238,6 +240,9 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
             if text.startswith(("гос. номер", "гос.номер")):
                 machine_col = j
         marker = key(row[headers["marker"]]) if headers["marker"] is not None else ""
+        if daily and marker == "факт" and facts and previous_plan is not None:
+            # Ancillary calculations to the left of the date grid are not labels.
+            row[:headers["marker"]] = previous_plan[:headers["marker"]]
         if facts:
             if marker == "план":
                 previous_plan = list(row)
@@ -288,6 +293,16 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
                 if resource_unit is not None
                 else resource_kind
             )
+            if daily and resource_unit and any(
+                text.startswith("итого") for j, text in texts.items() if j < resource_unit
+            ):
+                for j, day in dates.items():
+                    if start <= day <= end and not empty_value(row[j]):
+                        try:
+                            totals[kind, day.isoformat()] = amount(row[j])
+                        except ValidationError:
+                            result["warnings"].append(f"Не удалось прочитать итог в строке {index+1} за {day:%d.%m}.")
+                continue
             candidates = [
                 j
                 for j in texts
@@ -345,7 +360,7 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
             for j, day in dates.items():
                 if start <= day <= end:
                     by_month[day.replace(day=1)].append(j)
-            if facts:
+            if facts or daily:
                 for j, day in sorted(dates.items()):
                     if start <= day <= end:
                         add(
@@ -354,7 +369,7 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
                             "чел" if kind == "labor" else "ед",
                             row[j],
                             index + 1,
-                            "Дневной факт",
+                            "Дневной факт" if facts else "Дневной план",
                             day,
                             resource_groups[kind],
                             (
@@ -416,6 +431,9 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
                 if clean_text(following[headers["name"]]):
                     next_code = key(following[headers["name"] - 1])
                     break
+        if daily:
+            next_code = next_code.replace(",", ".")
+            code = code.replace(",", ".")
         numbered_subtotal = bool(code and next_code.startswith(code.rstrip(".") + "."))
         if numbered_subtotal or "в том числе" in key(name):
             group = name.rstrip(" :")
@@ -442,7 +460,7 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
         for j, day in dates.items():
             if start <= day <= end:
                 by_month[day.replace(day=1)].append(j)
-        if facts:
+        if facts or daily:
             for j, day in sorted(dates.items()):
                 if start <= day <= end:
                     add(
@@ -451,7 +469,7 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
                         unit,
                         row[j],
                         index + 1,
-                        "Дневной факт",
+                        "Дневной факт" if facts else "Дневной план",
                         day,
                         group,
                     )
@@ -474,6 +492,15 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
                 result["errors"].append(
                     f'Строка {index+1}, «{name}», {month:%m.%Y}: {"; ".join(error.messages)}'
                 )
+    if totals:
+        sums = defaultdict(Decimal)
+        for entry in result["entries"]:
+            sums[entry["kind"], entry["month"]] += Decimal(entry["quantity"])
+        for (kind, day), expected in totals.items():
+            actual = sums[kind, day]
+            if actual != expected:
+                label = "Техника" if kind == "equipment" else "Персонал"
+                result["warnings"].append(f"{label} за {day} · сумма строк {actual}, итог Excel {expected.normalize():f}. Проверьте значения.")
     if summary:
         result["warnings"].append(
             "Сводная справка без дневных дат: месячные и накопительные показатели не загружаются. Нужен лист с датами дневного плана."
@@ -484,9 +511,10 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
             + ", ".join(sorted({d.strftime("%m.%Y") for d in dates.values()}))
             + "."
         )
-        result["warnings"].append(
-            "Объёмы работ суммируются только по дневным столбцам выбранного периода; дневной график будет сформирован системой по профилям работ. Строки факта не загружаются."
-        )
+        if not daily:
+            result["warnings"].append(
+                "Объёмы работ суммируются только по дневным столбцам выбранного периода; дневной график будет сформирован системой по профилям работ. Строки факта не загружаются."
+            )
     if skipped_empty:
         result["warnings"].append(
             f"Пропущены пустые плановые значения: {skipped_empty}. Явные нули сохраняются."
@@ -508,9 +536,8 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False):
     return result
 
 
-def parse_meeting_workbook(
-    upload, start, end, resource_rule="maximum", object_name=None, facts=False, sheet_name=None
-):
+@contextmanager
+def meeting_book(upload):
     if upload.size > 8 * 1024 * 1024 or not upload.name.lower().endswith(".xlsx"):
         raise ValidationError("Нужен файл .xlsx размером до 8 МБ.")
     try:
@@ -527,38 +554,45 @@ def parse_meeting_workbook(
         try:
             if len(workbook.sheetnames) > 100:
                 raise ValidationError("В одном файле допускается до 100 листов.")
-            sheets = list(workbook)
-            if object_name is not None:
-                sheets = [
-                    sheet for sheet in sheets if key(sheet.title) == key(sheet_name or object_name)
-                ]
-                if not sheets:
-                    raise ValidationError(
-                        (f"В файле должен быть один лист «{sheet_name}»." if sheet_name else
-                         f"В файле должен быть один лист объекта «{object_name}».")
-                        + " Проверьте название листа.", code="missing_sheet"
-                    )
-                if len(sheets) != 1:
-                    raise ValidationError(
-                        (f"В файле должен быть один лист «{sheet_name}»." if sheet_name else
-                         f"В файле должен быть один лист объекта «{object_name}».")
-                        + " Проверьте название листа."
-                    )
-            parsed = [
-                parse_sheet(sheet, start, end, resource_rule, facts=facts)
-                for sheet in sheets
-            ]
-            if object_name is not None:
-                for sheet in parsed:
-                    sheet["source_sheet"] = sheet["name"]
-                    sheet["name"] = object_name
-            return parsed
+            yield workbook
         finally:
             workbook.close()
     except (BadZipFile, KeyError, ValueError, OSError) as error:
         raise ValidationError(
             "Не удалось прочитать Excel. Сохраните файл как .xlsx."
         ) from error
+
+
+def parse_meeting_workbook(
+    upload, start, end, resource_rule="maximum", object_name=None, facts=False, sheet_name=None
+):
+    with meeting_book(upload) as workbook:
+        sheets = list(workbook)
+        if object_name is not None:
+            sheets = [
+                sheet for sheet in sheets if key(sheet.title) == key(sheet_name or object_name)
+            ]
+            if not sheets:
+                raise ValidationError(
+                    (f"В файле должен быть один лист «{sheet_name}»." if sheet_name else
+                     f"В файле должен быть один лист объекта «{object_name}».")
+                    + " Проверьте название листа.", code="missing_sheet"
+                )
+            if len(sheets) != 1:
+                raise ValidationError(
+                    (f"В файле должен быть один лист «{sheet_name}»." if sheet_name else
+                     f"В файле должен быть один лист объекта «{object_name}».")
+                    + " Проверьте название листа."
+                )
+        parsed = [
+            parse_sheet(sheet, start, end, resource_rule, facts=facts)
+            for sheet in sheets
+        ]
+        if object_name is not None:
+            for sheet in parsed:
+                sheet["source_sheet"] = sheet["name"]
+                sheet["name"] = object_name
+        return parsed
 
 
 def unique_match(candidates, name, description):

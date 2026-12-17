@@ -440,6 +440,8 @@ def check_route(user, match, method):
         require_roles(user, {'ADMIN'}); return
     if namespace == 'planning' and name in {'workspace_edit','workspace_months'}:
         require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
+    if namespace == 'planning' and name=='smg_meeting_import':
+        require_roles(user, PLAN_ROLES);return
     if namespace == 'planning' and name=='daily_schedule_detail':
         require_roles(user,READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
     if namespace == 'planning' and name=='daily_schedule_apply':
@@ -529,7 +531,7 @@ def check_route(user, match, method):
         if name=='production_crews':
             require_roles(user,{'ADMIN','DISPATCHER','ALL_FACT_DISPATCHER'})
             return
-        if name in {'fact_day_workspace','work_claims','dispatcher_work_item_create'}:
+        if name in {'day_meeting_import','fact_day_workspace','work_claims','dispatcher_work_item_create'}:
             require_roles(user, ROLES if method in {'GET','HEAD'} else FACT_ROLES)
             return
         if codes and codes.issubset(DISPATCHER_ROLES) and method not in {'GET','HEAD'}:

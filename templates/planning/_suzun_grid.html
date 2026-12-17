@@ -1,0 +1,49 @@
+{% regroup lines by label as groups %}
+{% for group in groups %}
+<h2 class="h5 mt-4">{{ group.grouper }} · {{ group.list|length }}</h2>
+<div class="suzun-scroll" role="region" aria-label="{{ group.grouper }} {% if payload.daily %}по дням{% else %}по месяцам{% endif %}" tabindex="0">
+<table class="table align-middle suzun-grid">
+<colgroup>
+  <col class="suzun-number"><col class="suzun-source"><col class="suzun-match">
+  {% for header in headers %}<col class="suzun-month">{% endfor %}
+</colgroup>
+<thead><tr>
+  <th scope="col">Строка</th><th scope="col">В Excel</th><th scope="col">В справочнике</th>
+  {% for header in headers %}<th scope="col" data-month-field="{{ header.field }}">{{ header.label }}</th>{% endfor %}
+</tr></thead>
+<tbody>
+{% for line in group.list %}
+<tr {% if line.first_issue %}id="first-issue"{% endif %} {% if line.errors %}class="table-warning"{% endif %}>
+  <th scope="row">{{ line.row }}</th>
+  <td><strong>{{ line.section }}</strong><br>{{ line.name }} · {{ line.unit }}
+    {% if line.parent_row %}<small class="d-block text-muted">Работа из строки {{ line.parent_row }}</small>{% endif %}
+  </td>
+  <td>
+    <select class="form-select" aria-label="{{ line.label }}, строка {{ line.row }}" name="map_{{ line.row }}" data-options-template="{{ line.catalog }}"{% if line.kind == 'work' %} data-unit="{{ line.unit_key }}" data-place="{{ line.facility|default:'' }}"{% endif %}>
+      <option value="">Выберите из справочника</option>
+      {% if line.selected %}<option selected value="{{ line.selected }}">{{ line.selected }}</option>{% endif %}
+    </select>
+    {% if line.count_unit %}
+      <label data-set-confirm {% if not line.target_unit %}hidden{% endif %}>
+        <input type="checkbox" name="confirm_set_{{ line.row }}" value="{{ line.selected }}" {% if line.confirmed %}checked{% endif %}>
+        В Excel «{{ line.unit }}». Подтверждаю объёмы {% if payload.daily %}по дням{% else %}по месяцам{% endif %} в «<strong data-target-unit>{{ line.target_unit }}</strong>» без пересчёта.
+      </label>
+    {% endif %}
+    {% for error in line.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+    <label class="mt-1"><input type="checkbox" name="skip_{{ line.row }}" {% if line.skip %}checked{% endif %}> Пропустить</label>
+  </td>
+  {% for cell in line.cells %}
+  <td>
+    {% if cell %}
+      <input class="form-control form-control-sm text-end" name="{{ cell.field }}" inputmode="decimal" value="{{ cell.raw }}" aria-label="Объём строки {{ line.row }}, {{ line.unit }}">
+      {% if line.kind != 'work' %}<small class="d-block text-primary" data-resource-total></small>{% endif %}
+      {% if cell.note %}<small class="text-warning-emphasis d-block">{{ cell.note }}</small>{% endif %}
+      {% if cell.original != cell.raw %}<small>Было {{ cell.original }}</small>{% endif %}
+    {% else %}<span class="text-muted">—</span>{% endif %}
+  </td>
+  {% endfor %}
+</tr>
+{% endfor %}
+</tbody></table>
+</div>
+{% endfor %}
