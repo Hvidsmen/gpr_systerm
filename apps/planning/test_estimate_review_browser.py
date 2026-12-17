@@ -13,6 +13,13 @@ class EstimateReviewBrowserTests(StaticLiveServerTestCase):
     prepare=fixtures.EstimateReviewTests.prepare
     def test_review_selection_filtering_and_completion(self):
         fixtures.EstimateReviewTests.setUpTestData.__func__(type(self));self.prepare();self.client.force_login(self.estimator)
+        from .models import WorkMonthAllocation
+        from apps.works.models import ProjectWork
+        second = ProjectWork.objects.create(company=self.company, section=self.simple.section,
+                                            name='Вторая работа', unit='м', unit_price=25,
+                                            load_profile=self.simple.load_profile)
+        WorkMonthAllocation.objects.create(company=self.company, version=self.version, work=second,
+                                           month=self.version.start_date, quantity=5)
         config={'base':self.live_server_url,'path':reverse('planning:estimate_review_detail',args=[self.task.pk]),'cookie':self.client.cookies['sessionid'].value,'chromium':shutil.which('chromium')}
         result=subprocess.run(['node',str(Path(__file__).resolve().parents[2]/'tests/browser/estimate_review.js')],capture_output=True,text=True,env={**os.environ,'ESTIMATE_REVIEW_CONFIG':json.dumps(config)},timeout=90)
         self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr);print(result.stdout.strip())

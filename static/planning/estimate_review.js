@@ -52,6 +52,7 @@
  function clearErrors(){root.querySelectorAll('[data-price-error],[data-batch-error],.review-action-error').forEach(node=>node.textContent='');prices.forEach(input=>{input.removeAttribute('aria-invalid');input.classList.remove('is-invalid');});}
  function showErrors(data,form){
   if(data.snapshot&&batch)batch.querySelector('[name=snapshot]').value=data.snapshot;
+  if(form.matches('[data-review-action-form]'))form.closest('.review-work').open=true;
   const rowFormError=form.querySelector('.review-action-error');if(rowFormError)rowFormError.textContent=data.message||'Не удалось выполнить действие.';
   for(const [key,errors] of Object.entries(data.errors||{})){
    const text=errors.map(error=>typeof error==='string'?error:error.message).join(' '),card=byId.get(key);
@@ -70,6 +71,8 @@
    const input=card.querySelector('[data-review-price-input]');if(input){input.value=row.price;input.dataset.original=row.price;input.disabled=!editable;input.classList.remove('is-dirty');}
    const badge=card.querySelector('[data-review-row-status]');badge.className='review-work-status review-status-'+row.status;badge.textContent=row.status==='checked'?'Цена проверена':row.status==='rejected'?'Цена отклонена':'Нужна проверка';
    const comment=card.querySelector('[data-review-row-comment]');comment.textContent=row.comment||'';comment.hidden=row.status!=='rejected';
+   const confirm=card.querySelector('.review-confirm-price');
+   if(confirm)confirm.hidden=!editable||row.status==='checked';
    const actions=card.querySelector('[data-review-action-form]');if(actions)actions.hidden=!editable;
    if(row.history){
     const history=card.querySelector('.review-price-history');history.querySelector('summary').textContent='История цен · '+row.history.length;
@@ -84,7 +87,7 @@
  boxes.forEach(box=>{box.addEventListener('click',event=>event.stopPropagation());box.addEventListener('change',counts);});
  all?.addEventListener('change',()=>{for(const card of cards.filter(card=>!card.hidden)){const box=card.querySelector('.review-select');if(box)box.checked=all.checked;}counts();});
  root.querySelectorAll('[data-review-group-select]').forEach(box=>{box.addEventListener('click',event=>event.stopPropagation());box.addEventListener('change',()=>{cards.filter(card=>!card.hidden&&box.closest('[data-review-group]').contains(card)).forEach(card=>{const child=card.querySelector('.review-select');if(child)child.checked=box.checked;});counts();});});
- root.querySelectorAll('.review-work-link').forEach(link=>link.addEventListener('click',event=>event.stopPropagation()));
+ root.querySelectorAll('.review-work-link,.review-confirm-price').forEach(link=>link.addEventListener('click',event=>event.stopPropagation()));
  root.querySelectorAll('[data-review-expand]').forEach(button=>button.addEventListener('click',()=>{const level=button.dataset.reviewExpand;root.querySelectorAll('[data-review-level]').forEach(node=>node.open=level==='all'||level==='objects'&&node.dataset.reviewLevel==='section'||level==='packages'&&['section','object'].includes(node.dataset.reviewLevel));}));
  prices.forEach(input=>{input.addEventListener('click',event=>event.stopPropagation());input.closest('label').addEventListener('click',event=>event.stopPropagation());input.addEventListener('input',()=>{clearErrors();markPrices();message(changed().length?'Есть изменения цен: '+changed().length+'. Сохраните их одной кнопкой.':'Все цены сохранены.');});});
  root.addEventListener('submit',async event=>{

@@ -125,7 +125,9 @@ class EstimateReviewTests(TestCase):
         self.assertRedirects(self.client.post(task_url,{'action':'open'}),
             reverse('planning:estimate_review_detail',args=[self.task.pk]))
         inbox.refresh_from_db();self.assertIsNotNone(inbox.started_at)
-        self.assertContains(self.client.get(reverse('planning:estimate_review_detail',args=[self.task.pk])),'Цена проверена')
+        page = self.client.get(reverse('planning:estimate_review_detail',args=[self.task.pk]))
+        self.assertContains(page, 'Подтвердить цену')
+        self.assertContains(page, 'Нужна проверка')
         self.assertEqual(self.client.get(reverse('planning:workspace_edit',args=[self.version.pk])).status_code,200)
         self.assertEqual(self.client.post(reverse('planning:workspace_edit',args=[self.version.pk]),{}).status_code,403)
         self.assertEqual(self.client.post(reverse('planning:estimate_review_assign',args=['gpr',self.version.pk]),{'estimator':self.estimator.pk}).status_code,403)
