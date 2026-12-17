@@ -116,3 +116,15 @@ def preserve_project_composition(sender, instance, **kwargs):
     if project_deletion_authorized(parent.pk):return
     if ProjectPlanVersion.objects.filter(pk=parent.pk, status='FIXED').exists():
         raise ValidationError('Зафиксированную сводную версию и её состав удалять нельзя.')
+
+
+@receiver(post_save, sender='planning.WorkTask')
+def start_estimate_tracking(sender, instance, created, raw=False, **kwargs):
+    if raw or is_loading_fixture() or instance.kind != 'ESTIMATE' or not instance.estimate_id or not instance.version_id:
+        return
+    if not created and 'estimate' not in (kwargs.get('update_fields') or ()):
+        return
+    from apps.works.models import ProjectWorkItem
+    from .estimate_snapshot import snapshot_v1
+    from .models import EstimateChangeState
+    EstimateChangeState.objects.get_or_create(task=instance, defaults={'baseline': snapshot_v1(instance.version, ProjectWorkItem)})

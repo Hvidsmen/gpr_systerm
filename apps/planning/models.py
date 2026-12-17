@@ -1690,3 +1690,12 @@ class ResourceWorkLink(BaseCompanyModel):
             models.UniqueConstraint(fields=['allocation','work'],condition=models.Q(work_item__isnull=True),name='unique_month_resource_work'),
             models.UniqueConstraint(fields=['entry','work','work_item'],condition=models.Q(work_item__isnull=False),name='unique_day_resource_item'),
             models.UniqueConstraint(fields=['entry','work'],condition=models.Q(work_item__isnull=True),name='unique_day_resource_work')]
+
+
+class EstimateChangeState(models.Model):
+    """Last notified GPR works and the pending digest for one estimator assignment."""
+    task = models.OneToOneField(WorkTask, on_delete=models.CASCADE, primary_key=True)
+    baseline = models.JSONField()
+    candidate = models.CharField(max_length=64, blank=True)
+    due = models.DateTimeField(null=True)
+    error = models.TextField(blank=True)

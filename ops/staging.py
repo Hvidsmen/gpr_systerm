@@ -292,9 +292,13 @@ def serve_http(root):
             reconcile_installed_update(root)
         except Exception:
             logging.exception('Could not reconcile the installed TEST update journal; HTTP remains available.')
+        from apps.planning.estimate_changes import start_worker
+        estimate_thread = start_worker(parent_gone)
         try:
             while thread.is_alive() and not stop.exists() and not parent_gone.is_set():thread.join(.5)
         finally:
+            parent_gone.set()
+            estimate_thread.join(timeout=30)
             server.close(); server.task_dispatcher.shutdown(timeout=90); thread.join(timeout=10)
             atomic_json(runtime / 'status.json', {'state': 'stopped', 'revision': state['revision'], 'port': state['port']})
 

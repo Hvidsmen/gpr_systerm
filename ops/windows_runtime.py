@@ -374,10 +374,13 @@ def serve(root,code,port,probe=False):
                          max_request_body_size=128*1024*1024,channel_timeout=120)
     thread=threading.Thread(target=server.run,daemon=True);thread.start()
     training_stop=threading.Event()
+    estimate_thread=None
     training_thread=None
     training_supervise=None
     training_restart_at=0
     if not probe:
+        from apps.planning.estimate_changes import start_worker
+        estimate_thread=start_worker(training_stop)
         from apps.accounts.training_runtime import supervise as training_supervise
         training_thread=start_training_supervisor(training_supervise,training_stop)
     stop=root/'.runtime'/('probe.stop' if probe else 'server.stop')
@@ -389,6 +392,7 @@ def serve(root,code,port,probe=False):
         time.sleep(.5)
     training_stop.set()
     server.close();server.task_dispatcher.shutdown(timeout=90);thread.join(timeout=10)
+    if estimate_thread:estimate_thread.join(timeout=30)
     if training_thread:training_thread.join(timeout=100)
     if not stop.exists():raise RuntimeError('HTTP server exited unexpectedly.')
 

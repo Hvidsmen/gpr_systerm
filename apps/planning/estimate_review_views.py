@@ -185,7 +185,13 @@ class ReviewDetail(View):
         can_reassign=not codes.isdisjoint({'ADMIN',ESTIMATOR_HEAD}) and task.status=='OPEN'
         if can_reassign and estimator_form is None:
             estimator_form=EstimatorReassignForm(company=request.user.company,initial={'estimator':task.assigned_to_id})
+        from .models import WorkTaskEvent
+        last_change = WorkTaskEvent.objects.filter(
+            company_id=task.company_id, task__estimate=task, task__kind='ESTIMATE',
+            action='Изменения работ ГПР',
+        ).order_by('-pk').first() if task.version_id else None
         return render(request,'planning/estimate_review_detail.html',{
+            'last_change': last_change,
             'task':task,'works':works,'review_tree':hierarchy(works),'review_object':obj.construction_object,
             'review_start':start,'review_end':end,'sections':sorted({work.section.name for work in works}),
             'checked_count':sum(bool(work.review_valid) for work in works),'total_count':len(works),
