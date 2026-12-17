@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}?v=tree-5"></script>{% endblock %}
+{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}?v=replace-1"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">Сузун · Проверка сопоставлений ГПР</h1>
 {% if target_version %}<p><strong>{{ target_version.workspace.name }} · v{{ target_version.version_number }}</strong> · {{ target_version.start_date }} — {{ target_version.end_date }}</p>{% endif %}
@@ -20,7 +20,7 @@
 <input type="hidden" name="preview_token" value="{{ token }}">
 <h2 class="h5">Месяцы</h2>
 {% include 'forms/fields.html' with form=month_form %}
-<p>Выберите запись справочника по названию. Работы показаны по пути «Комплексный объект / Комплексная работа / Работа». Сначала идут подходящие позиции для указанного УЗА. Для штук, комплектов и комплексов можно вручную выбрать другую из этих единиц и подтвердить объёмы без пересчёта. Серым отмечены несовместимые единицы и позиции без привязки к объекту УЗА. Если позиция не нужна, отметьте «Пропустить». Нулевой объём пропускается. Справочники и факт сохраняются без изменений. Предпросмотр действует один час.</p>
+<p>Выберите запись справочника по названию. Работы показаны по пути «Комплексный объект / Комплексная работа / Работа». Сначала идут подходящие позиции для указанного УЗА. Для штук, комплектов и комплексов можно вручную выбрать другую из этих единиц и подтвердить объёмы без пересчёта. Серым отмечены несовместимые единицы и позиции без привязки к объекту УЗА. Если позиция не нужна, отметьте «Пропустить». Нулевой объём не записывается. Справочники и факт сохраняются без изменений. Предпросмотр действует один час.</p>
 <template id="work-directory">
   <option value="">Выберите из справочника</option>
   {% for option in directory %}<option value="{{ option.label }}" data-unit="{{ option.unit }}"{% if option.count_unit %} data-count-symbol="{{ option.symbol }}"{% endif %} data-place="{{ option.place }}" data-item="{{ option.item|yesno:'1,0' }}" data-search-aliases="{{ option.place }}">{{ option.label }}</option>{% empty %}<option disabled>Нет доступных работ в выбранном объекте</option>{% endfor %}
@@ -31,13 +31,38 @@
   {% for label in labels %}<option value="{{ label }}">{{ label }}</option>{% endfor %}
 </template>
 {% endfor %}
+{% if target_version %}
+<fieldset class="border rounded p-3 mb-2">
+  <legend class="h5">Как загрузить {% if planner %}работы{% else %}работы, технику и персонал{% endif %}</legend>
+  <label class="d-block"><input type="radio" name="import_mode" value="merge" {% if not replace %}checked{% endif %}> <strong>Дополнить</strong> — обновить совпадающие позиции и сохранить остальные.</label>
+  <label class="d-block"><input type="radio" name="import_mode" value="replace" {% if replace %}checked{% endif %}> <strong>Заменить</strong> — оставить в выбранных месяцах только загружаемые позиции и объёмы.</label>
+  <div class="text-danger mt-1">При замене удаляются прежние работы, подработы{% if not planner %}, техника и персонал{% endif %}, отсутствующие в загрузке, включая пропущенные строки и пустые месяцы. Связи удалённых позиций могут быть потеряны.</div>
+  <small>ГСМ, факт и остальные месяцы сохраняются.</small>
+</fieldset>
+<div data-reconcile>
+{% if summary %}
+<h2 class="h5">Сверка месячного плана · {% if replace %}замена{% else %}дополнение{% endif %}</h2>
+<div class="table-responsive"><table class="table table-sm">
+<thead><tr><th>Месяц</th><th>Работы и подработы, поз.</th><th>Загружаемые объёмы</th>{% if not planner %}<th>Техника, ед.</th><th>Персонал, чел.</th>{% endif %}{% if replace %}<th>Удаляемые позиции</th>{% endif %}</tr></thead>
+<tbody>{% for s in summary %}<tr>
+<td>{{ s.month|date:"m.Y" }}</td><td>{{ s.before.work }} → {{ s.after.work }}</td>
+<td>{% for unit, qty in s.volumes.items %}{{ qty|floatformat:"-3" }} {{ unit }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+{% if not planner %}<td>{{ s.before.equipment }} → {{ s.after.equipment }}</td><td>{{ s.before.labor }} → {{ s.after.labor }}</td>{% endif %}
+{% if replace %}<td class="text-danger">{{ s.removed }}</td>{% endif %}</tr>{% endfor %}</tbody>
+</table></div>
+<p class="small">До → после. Показаны месячные позиции плана без отдельных назначений на работы.</p>
+{% if replace_signature %}<input type="hidden" name="replace_signature" value="{{ replace_signature }}">{% endif %}
+{% endif %}
+</div>
+<p data-recheck class="text-warning" {% if summary %}hidden{% endif %}>Проверьте сопоставления и нажмите «Сверить итоги» перед загрузкой.</p>
+{% endif %}
 <div class="sticky-top bg-white py-2 border-bottom d-flex flex-wrap align-items-center gap-2">
   {% if issues %}<a class="text-danger" href="#first-issue">Требуют проверки — {{ issues }}</a>
   {% else %}<strong class="text-success">Сопоставления проверены · записей {{ resolved|length }}</strong>{% endif %}
-  <button class="btn btn-outline-primary" name="action" value="check">Проверить ещё раз</button>
-  <button class="btn btn-primary" name="action" value="apply">{% if target_version %}Загрузить в эту версию{% else %}Создать черновик ГПР{% endif %}</button>
+  <button class="btn btn-outline-primary" name="action" value="check">{% if target_version %}Сверить итоги{% else %}Проверить ещё раз{% endif %}</button>
+  <button class="btn btn-primary" name="action" value="apply"{% if target_version and not summary %} disabled{% endif %}>{% if replace %}Подтвердить замену{% elif target_version %}Загрузить в эту версию{% else %}Создать черновик ГПР{% endif %}</button>
 </div>
-{% if target_version %}<p>В текущей версии совпадающие позиции будут обновлены. Пропущенные строки останутся без изменений.</p>{% endif %}
+
 {% regroup lines by label as groups %}
 {% for group in groups %}
 <h2 class="h5 mt-4">{{ group.grouper }} · {{ group.list|length }}</h2>

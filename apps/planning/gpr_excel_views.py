@@ -16,6 +16,7 @@ from apps.production.forms import CompanyFormMixin
 from apps.resources.models import Brigade, BrigadeGroup, EquipmentType, EquipmentCategory
 from .models import ResourceMonthAllocation, GprImportReceipt
 from .workspace_services import WorkspaceService
+from .suzun_changes import reconcile
 from .meeting_import import resolve_sheet, apply_meeting_import, unique_match, validate_target_period
 from .gpr_excel import parse_gpr, number, norm
 
@@ -129,9 +130,13 @@ def apply_gpr(user, obj, payload, dates, nonce, target_version=None, decisions=N
     else:
         workspace = WorkspaceService.create(user,obj,payload.get('title') or f'ГПР {obj.name} · импорт Excel',start,end)
     version = target_version or workspace.baseline_version
+    replace = suzun and target_version is not None and decisions.get('import_mode') == 'replace'
+    if replace:
+        reconcile(version, dates, checked['resolved'], role_code(user) == 'PLANNER', True, nonce,
+                  confirm=decisions.get('replace_signature') or '')
     works = [row for row in rows if row['kind']=='work']
     if works and suzun:
-        save_works(user, obj, version, works)
+        save_works(user, obj, version, works, replace=replace)
     elif works:
         apply_meeting_import(user,obj.project_id,[{'name':obj.name,'entries':works,'warnings':[],'errors':[]}],{'0'},start,end,target_version=version, allow_parent_quantity=True)
     cached = {}
@@ -311,7 +316,15 @@ def suzun_preview(request, obj, payload, token, form, target_version, valid=Fals
     for line in checked['lines']:
         by_field = {cell['field']: cell for cell in line['values']}
         line['cells'] = [by_field.get(f"amount_{line['row']}_{m['column']}") for m in payload['months']]
+    replace = bool(target_version and data and data.get('import_mode') == 'replace')
+    summary, signature = [], None
+    if target_version and (valid or not form.is_bound) and not checked['issues']:
+        dates = form.cleaned_data if form.is_bound else {
+            f"month_{m['column']}": date.fromisoformat(m['month']) for m in payload['months']}
+        summary, signature = reconcile(target_version, dates, checked['resolved'],
+                                       role_code(request.user) == 'PLANNER', replace, payload['nonce'])
     return render(request, 'planning/suzun_preview.html', {
+        'replace': replace, 'summary': summary, 'replace_signature': signature if replace else None,
         **checked, 'headers': headers, 'object': obj, 'token': token, 'payload': payload, 'month_form': form,
         'planner': role_code(request.user) == 'PLANNER', 'target_version': target_version,
         'calculated': sum(e['kind'] == 'work' and bool(e['note']) for e in payload['entries']),

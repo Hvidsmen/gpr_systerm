@@ -83,3 +83,18 @@
     update();
   }
 })();
+
+(() => {
+  const panel = document.querySelector('[data-reconcile]');
+  if (!panel) return;
+  const form = panel.closest('form');
+  const invalidate = event => {
+    if (!event.target.matches('[name^="month_"],[name^="map_"],[name^="amount_"],[name^="skip_"],[name^="confirm_"],[name="import_mode"]')) return;
+    panel.hidden = true;
+    form.querySelector('[data-recheck]').hidden = false;
+    form.querySelector('button[value="apply"]').disabled = true;
+    panel.querySelector('[name="replace_signature"]')?.remove();
+  };
+  form.addEventListener('change', invalidate);
+  form.addEventListener('input', invalidate);
+})();

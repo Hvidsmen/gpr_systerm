@@ -279,3 +279,79 @@ class SuzunTests(TestCase):
         data['skip_6'] = 'on'
         self.assertEqual(self.client.post(self.url, data).context['issues'], 1)
         self.assertFalse(PlanningWorkspace.objects.exists())
+
+    def existing_plan(self, user=None):
+        from .workspace_services import WorkspaceService
+        user = user or self.admin
+        version = WorkspaceService.create(user, self.obj, 'Зима', date(2027, 1, 1),
+                                          date(2027, 3, 31)).baseline_version
+        for month in (1, 3):
+            day = date(2027, month, 1)
+            version.work_allocations.create(company=self.company, month=day, work=self.works[0], quantity=50)
+            version.resource_allocations.create(company=self.company, month=day, kind='labor',
+                                                brigade=self.master, count=10)
+            version.resource_allocations.create(company=self.company, month=day, kind='equipment',
+                                                equipment_type=self.crane, equipment_number='A', count=5)
+        self.url = reverse('planning:workspace_gpr_import', args=[version.pk])
+        return version, self.upload(user)
+
+    def test_merge_and_replace_existing_works_and_resources(self):
+        for mode in ('merge', 'replace'):
+            with self.subTest(mode=mode):
+                version, data = self.existing_plan()
+                data.update(import_mode=mode, action='check')
+                preview = self.client.post(self.url, data)
+                self.assertContains(preview, 'Сверка месячного плана')
+                jan = preview.context['summary'][0]
+                self.assertEqual(jan['before'], dict(work=1, equipment=5, labor=10))
+                self.assertEqual(jan['after'], dict(work=1 if mode == 'replace' else 2,
+                                                    equipment=2 if mode == 'replace' else 7, labor=2))
+                self.assertEqual(version.work_allocations.count(), 2)
+                data.update(action='apply', replace_signature=preview.context['replace_signature'] or '')
+                self.assertEqual(self.client.post(self.url, data).status_code, 302)
+                self.assertEqual(version.work_allocations.filter(month__month=1).count(), jan['after']['work'])
+                self.assertEqual(version.work_allocations.get(month__month=3).quantity, 50)
+                self.assertEqual(version.resource_allocations.filter(month__month=3).count(), 2)
+                self.assertEqual(version.resource_allocations.get(month__month=1, kind='labor').count, 2)
+                self.assertEqual(sum(r.count for r in version.resource_allocations.filter(
+                    month__month=1, kind='equipment')), jan['after']['equipment'])
+
+    def test_replacement_requires_review_of_unchanged_data(self):
+        version, data = self.existing_plan()
+        data.update(import_mode='replace')
+        preview = self.client.post(self.url, data)
+        self.assertContains(preview, 'Сверьте итоги замены')
+        data.update(replace_signature=preview.context['replace_signature'], amount_5_0='500')
+        self.assertContains(self.client.post(self.url, data), 'повторная сверка')
+        self.assertEqual(version.work_allocations.count(), 2)
+        self.assertEqual(version.resource_allocations.count(), 4)
+
+    def test_planner_replaces_only_works(self):
+        version, data = self.existing_plan(self.planner)
+        data.update(import_mode='replace', action='check')
+        preview = self.client.post(self.url, data)
+        data.update(action='apply', replace_signature=preview.context['replace_signature'])
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.assertEqual(version.work_allocations.get(month__month=1).quantity, 543)
+        self.assertEqual(version.resource_allocations.count(), 4)
+        self.assertEqual(version.resource_allocations.get(kind='labor', month__month=1).count, 10)
+
+    def test_replace_rechecks_saved_plan_and_resets_previous_package_volume(self):
+        package = self.works[1]
+        package.name = 'Сети'
+        package.unit = 'комплекс'
+        package.save()
+        item = ProjectWorkItem.objects.create(company=self.company, project_work=package, name='Монтаж', unit='м')
+        version, data = self.existing_plan()
+        data.update(import_mode='replace', action='check')
+        preview = self.client.post(self.url, data)
+        data.update(action='apply', replace_signature=preview.context['replace_signature'])
+        old = version.work_allocations.create(company=self.company, month=date(2027, 1, 1), work=package, quantity=40)
+        changed = self.client.post(self.url, data)
+        self.assertContains(changed, 'повторная сверка')
+        self.assertEqual(version.work_allocations.count(), 3)
+        data.update(replace_signature=changed.context['replace_signature'])
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        old.refresh_from_db()
+        self.assertEqual(Decimal(old.item_quantities[str(item.pk)]), 543)
+        self.assertEqual(old.selected_item_ids, [item.pk])

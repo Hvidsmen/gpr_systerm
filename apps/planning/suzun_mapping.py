@@ -186,6 +186,8 @@ def review(user, obj, payload, data=None):
             if methods.setdefault((work_id, col), target_type) != target_type:
                 line['errors'].append('В одном месяце выбраны комплекс целиком и его подработы.')
         result = dict(entry, target_type=target_type, target_id=target.pk, quantity=str(quantity))
+        if kind == 'work':
+            result.update(parent_id=work_id, target_unit_label=target.unit)
         if kind in ('equipment', 'labor'):
             resources[identity] = result
         resolved.append(result)
@@ -197,7 +199,7 @@ def review(user, obj, payload, data=None):
                 issues=issues, resolved=resolved)
 
 
-def save_works(user, obj, version, rows):
+def save_works(user, obj, version, rows, *, replace=False):
     packages = defaultdict(dict)
     for row in rows:
         if row['kind'] != 'work':
@@ -214,16 +216,21 @@ def save_works(user, obj, version, rows):
             section__construction_object=obj, is_archived=False, merged_source__isnull=True)
         old = version.work_allocations.select_for_update().filter(work=work, month=month).first()
         allocation = copy(old) if old else WorkMonthAllocation(company=user.company, version=version, work=work, month=month)
+        if replace:
+            allocation.quantity = Decimal(0)
+            allocation.item_quantities = {}
+            allocation.selected_item_ids = []
+            allocation.daily_override = None
         if None in values:
             if allocation.item_quantities:
                 raise ValidationError(f'«{work.name}» уже содержит объёмы подработ за {month:%m.%Y}.')
             allocation.quantity = Decimal(values[None])
         else:
-            if old and old.quantity and not old.item_quantities:
+            if not replace and old and old.quantity and not old.item_quantities:
                 raise ValidationError(f'«{work.name}» уже содержит общий объём за {month:%m.%Y}.')
             allocation.item_quantities = {**allocation.item_quantities, **values}
             allocation.selected_item_ids = sorted(map(int, allocation.item_quantities))
-        if old and old.selected_item_ids and None in values:
+        if not replace and old and old.selected_item_ids and None in values:
             raise ValidationError(f'«{work.name}» содержит выбранные подработы за {month:%m.%Y}.')
         validate_plan_addition(work, allocation.selected_item_ids, user, old)
         allocation.save()
