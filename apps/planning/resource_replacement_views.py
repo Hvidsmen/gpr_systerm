@@ -17,9 +17,9 @@ class ReplaceForm(forms.Form):
     snapshot=forms.CharField(widget=forms.HiddenInput)
     confirmation=forms.CharField(required=False,widget=forms.HiddenInput)
 
-    def __init__(self,*args,company,kind,**kwargs):
+    def __init__(self,*args,company,kind,obj=None,**kwargs):
         super().__init__(*args,**kwargs)
-        self.fields['target'].queryset=service.choices(company,kind)
+        self.fields['target'].queryset=service.choices(company,kind,obj)
         self.fields['target'].label='Техника для планирования' if kind=='equipment' else 'Должность для планирования'
         if kind!='equipment':self.fields.pop('add_crew')
 
@@ -40,7 +40,7 @@ def replace(request,pk,source_id,kind='gpr'):
         return render(request,'planning/_resource_replace_form.html',{'error':error},status=400)
     source=selected[0]
     initial={'snapshot':service.token(request.user,owner,source_id,month),'add_crew':True}
-    form=ReplaceForm(request.POST if request.method=='POST' else None,company=request.user.company,kind=source.kind,initial=initial)
+    form=ReplaceForm(request.POST if request.method=='POST' else None,company=request.user.company,kind=source.kind,obj=owner.construction_object,initial=initial)
     context={'form':form,'source_label':service.label(source),'resource_kind':source.kind,'month':month,'month_count':len(selected),'is_daily':kind=='smg'}
     if request.method=='POST' and form.is_valid():
         data=form.cleaned_data;preview=request.POST.get('action')!='apply'

@@ -28,6 +28,8 @@ class Project(BaseCompanyModel):
 
 
 class ConstructionObject(BaseCompanyModel):
+    is_external = models.BooleanField('Внешний объект', default=False,
+        help_text='Факт по персоналу вводится по должностям и численности без выбора сотрудников.')
     project = models.ForeignKey(
         Project, on_delete=models.CASCADE,
         related_name='construction_objects',  # ← ИСПРАВЛЕНО

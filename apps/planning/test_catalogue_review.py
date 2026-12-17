@@ -41,6 +41,14 @@ class CatalogueReviewTests(TestCase):
         token,_=review.preview(self.actor(proposal),proposal,target)
         return review.decide(self.actor(proposal),proposal,'replace',proposal.revision,target=target,token=token)
 
+    def test_external_object_proposals(self):
+        self.handoff()
+        obj = self.version.construction_object
+        obj.is_external = True
+        obj.save()
+        self.assertTrue(self.proposal('labor').brigade.is_external)
+        self.assertTrue(self.proposal('equipment').equipment_type.is_external)
+
     def test_only_admin_proposes_and_new_rows_are_editable_in_plan(self):
         self.handoff()
         for kind,actor in [('labor',self.planner),('equipment',self.manager)]:

@@ -123,6 +123,7 @@ class BrigadeMacroGroup(BaseCompanyModel):
 
 
 class Brigade(BaseCompanyModel):
+    is_external = models.BooleanField('Внешняя должность', default=False)
     staffing_current = models.BooleanField('Актуальна в штатном расписании ЗУП', null=True, default=None, editable=False)
     staffing_synced_at = models.DateTimeField('Штатное расписание обновлено', null=True, editable=False)
     staffing_source = models.CharField(max_length=400, blank=True, editable=False)
@@ -136,6 +137,8 @@ class Brigade(BaseCompanyModel):
 
     @property
     def staffing_status_label(self):
+        if self.is_external:
+            return "Внешняя должность"
         if self.confirmed_outside_staffing:
             source = 'неактуальна в ЗУП' if self.staffing_current is False else 'отсутствует в ЗУП'
             return 'Подтверждена ответственным · ' + source
@@ -164,7 +167,7 @@ class Brigade(BaseCompanyModel):
         unique_together = [['company', 'code']]
 
     def __str__(self):
-        return self.name
+        return self.name + (" · внешняя" if self.is_external else "")
 
 
 class BrigadeGroupAssignmentBatch(BaseCompanyModel):
@@ -225,6 +228,7 @@ from .driver_categories import validate_driver_categories, validate_driver_class
 
 
 class EquipmentType(BaseCompanyModel):
+    is_external = models.BooleanField('Внешняя техника', default=False)
     parent = models.ForeignKey('self',null=True,blank=True,on_delete=models.SET_NULL,related_name='model_variants',verbose_name='Категория для ГПР')
     brand_model = models.CharField('Марка / модель',max_length=150,blank=True)
     excel_aliases = models.JSONField('Названия в Excel', default=list, blank=True, validators=[validate_excel_aliases])
@@ -287,7 +291,7 @@ class EquipmentType(BaseCompanyModel):
             return result
 
     def __str__(self):
-        return self.name
+        return self.name + (" · внешняя" if self.is_external else "")
 
 class Equipment(BaseCompanyModel):
     catalogue_group=models.ForeignKey('EquipmentCategory',on_delete=models.PROTECT,null=True,blank=True,related_name='machines',verbose_name='Группа техники машины')

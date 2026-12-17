@@ -137,11 +137,11 @@ class ResourceAllocationForm(AllocationMixin, forms.ModelForm):
         from apps.resources.equipment_levels import gpr_types
         from django.db.models import Q
         field=self.fields['equipment_type']
-        field.queryset=field.queryset.filter(Q(pk__in=gpr_types(field.queryset).values('pk'))|Q(pk=self.instance.equipment_type_id))
+        field.queryset=field.queryset.filter(Q(pk__in=gpr_types(field.queryset, self.version.construction_object).values('pk'))|Q(pk=self.instance.equipment_type_id))
         from apps.resources.position_catalog import planning_brigades
         field=self.fields['brigade']
         current_brigade_id=self.instance.brigade_id if self.instance.pk else None
-        field.queryset=field.queryset.filter(Q(pk__in=planning_brigades(self.company).values('pk'))|Q(pk=current_brigade_id))
+        field.queryset=field.queryset.filter(Q(pk__in=planning_brigades(self.company, self.version.construction_object).values('pk'))|Q(pk=current_brigade_id))
 
     class Meta:
         model = ResourceMonthAllocation

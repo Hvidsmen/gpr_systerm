@@ -30,6 +30,10 @@ class DayRowMixin:
         self.instance.date = day
         if hasattr(self.instance, 'construction_object_id'):
             self.instance.construction_object = construction_object
+        if not construction_object.is_external:
+            for name in ('brigade', 'equipment_type'):
+                if name in self.fields:
+                    self.fields[name].queryset = self.fields[name].queryset.filter(is_external=False)
         if 'project_work' in self.fields:
             self.fields['project_work'].queryset = self.fields['project_work'].queryset.filter(
                 section__construction_object=construction_object

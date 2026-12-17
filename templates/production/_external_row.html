@@ -1,0 +1,11 @@
+<div class="row g-2 mb-2">
+  <div class="col-md-5">
+    <select name="{{ form.resource.html_name }}" class="form-select" aria-label="Позиция справочника">
+      <option value="">Выберите из справочника</option>
+      {% for item in catalogue %}<option value="{{ item.pk }}" {% if form.resource.value|stringformat:'s' == item.pk|stringformat:'s' %}selected{% endif %}>{{ item.name }}{% if item.is_external %} · внешняя{% endif %} №{{ item.pk }}</option>{% endfor %}
+    </select>{{ form.resource.errors }}
+  </div>
+  <div class="col-md-5"><input class="form-control" name="{{ form.name.html_name }}" value="{{ form.name.value|default_if_none:'' }}" maxlength="150" placeholder="Или новое название" aria-label="Название новой внешней позиции">{{ form.name.errors }}</div>
+  <div class="col-md-2"><input class="form-control" type="number" min="0" name="{{ form.count.html_name }}" value="{{ form.count.value|default_if_none:'' }}" placeholder="Количество" aria-label="Количество">{{ form.count.errors }}</div>
+  {{ form.non_field_errors }}
+</div>

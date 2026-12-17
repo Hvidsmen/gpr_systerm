@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% block title %}Факт за день · {{ object.name }}{% endblock %}
+{% block content %}
+<h1>Факт за день</h1>
+<form method="get" class="card card-body mb-3">
+  {% include 'forms/fields.html' with form=selector %}
+  <input type="hidden" name="section" value="{{ section }}"><button class="btn btn-primary">Открыть день</button>
+</form>
+{% include 'production/_external_tabs.html' %}
+{% include 'core/_fact_context.html' with scope_label='Объект' scope_name=object.name can_edit=editable save_mode='manual' %}
+<h2 class="h5">{% if labor %}Численность по должностям{% else %}Количество техники по видам{% endif %} · {{ object.name }} · {{ day|date:'d.m.Y' }}</h2>
+{% if status.confirmed_at %}<p class="text-success">Подтверждено {{ status.confirmed_at }}</p>{% endif %}
+{% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+<form method="post" class="card card-body">
+  {% csrf_token %}
+  <input type="hidden" name="construction_object" value="{{ object.pk }}">
+  <input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}">
+  <input type="hidden" name="section" value="{{ section }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  <fieldset {% if not editable %}disabled{% endif %}>
+    {% if rows %}<table class="table align-middle">
+      <thead><tr><th>{% if labor %}Должность{% else %}Вид техники{% endif %}</th><th>План СМГ</th><th class="col-2">Факт, {% if labor %}чел.{% else %}ед.{% endif %}</th></tr></thead>
+      <tbody>{% for item,plan,field in rows %}<tr>
+        <td>{{ field.label_tag }} {% if item.is_external %}<span class="badge bg-secondary">Внешняя</span>{% endif %}</td>
+        <td>{{ plan }}</td><td>{{ field }}{{ field.errors }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>{% else %}<p>За этот день позиций пока нет.</p>{% endif %}
+    {% if editable %}
+      <p>Выберите {% if labor %}должность{% else %}вид техники{% endif %} или введите новое название. При сохранении новая позиция попадёт в справочник с отметкой «Внешняя».</p>
+      {{ extra.management_form }}{{ extra.non_form_errors }}
+      <div id="resource-rows">{% for form in extra %}{% include 'production/_external_row.html' %}{% endfor %}</div>
+      <template id="resource-row">{% include 'production/_external_row.html' with form=extra.empty_form %}</template>
+      <button type="button" class="btn btn-outline-primary btn-sm mb-3" id="add-resource">+ Добавить строку</button>
+    {% endif %}
+    <label for="comment">Причина отклонения от СМГ</label>
+    <textarea id="comment" name="deviation_comment" class="form-control mb-3" maxlength="4000">{{ comment }}</textarea>
+    {% if editable %}
+      <button name="action" value="save" class="btn btn-outline-primary">Сохранить черновик</button>
+      <button name="action" value="confirm" class="btn btn-primary">Сохранить и подтвердить</button>
+    {% endif %}
+  </fieldset>
+</form>
+<script>
+document.getElementById('add-resource')?.addEventListener('click', () => {
+  const total = document.getElementById('id_form-TOTAL_FORMS');
+  const template = document.getElementById('resource-row');
+  document.getElementById('resource-rows').insertAdjacentHTML('beforeend', template.innerHTML.replaceAll('__prefix__', total.value));
+  total.value = Number(total.value) + 1;
+});
+</script>
+{% endblock %}

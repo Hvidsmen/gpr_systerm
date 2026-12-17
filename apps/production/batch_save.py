@@ -67,6 +67,8 @@ def save_batch(request):
     obj=selector.cleaned_data['construction_object'];day=selector.cleaned_data['date']
     rows=data.get('rows')
     if not isinstance(rows,list) or len(rows)>MAX_ROWS:return _error(f'За один запрос можно сохранить не более {MAX_ROWS} строк.')
+    if obj.is_external and any(isinstance(row, dict) and row.get('kind') == 'labor' for row in rows):
+        return _error('На внешнем объекте введите численность по должностям.')
     # Ctrl+S may race with an autosave that has just completed. A zero-row
     # request is a harmless synchronization no-op, not a validation error.
     if not rows:return JsonResponse({'rows':[],'report_dirty':False,'noop':True})

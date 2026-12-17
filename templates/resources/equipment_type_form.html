@@ -114,6 +114,7 @@
                     </div>
 
                     <div class="mb-3 form-check form-switch">
+                        <div class="mb-2">{{ form.is_external }} {{ form.is_external.label_tag }} {{ form.is_external.errors }}</div>
                         {{ form.is_active }}
                         <label class="form-check-label" for="{{ form.is_active.id_for_label }}">
                             {{ form.is_active.label }}

@@ -38,11 +38,11 @@ class AssignmentForm(forms.ModelForm):
         self.fields['work_item'].label_from_instance=lambda i:f'{i.project_work.name} → {i.name}'
         self.fields['equipment_type'].queryset=EquipmentType.objects.filter(company=owner.company).filter(Q(merge_source__isnull=True,is_active=True)|Q(pk=self.instance.equipment_type_id)|Q(pk__in=pending_ids['equipment']))
         from apps.resources.equipment_levels import gpr_types
-        field=self.fields['equipment_type'];allowed=gpr_types(field.queryset)
+        field=self.fields['equipment_type'];allowed=gpr_types(field.queryset, owner.construction_object)
         field.label='Техника для планирования'
         field.queryset=field.queryset.filter(Q(pk__in=allowed.values('pk'))|Q(pk=self.instance.equipment_type_id)|Q(pk__in=pending_ids['equipment']))
         from apps.resources.position_catalog import planning_positions
-        allowed_positions = planning_positions(owner.company)
+        allowed_positions = planning_positions(owner.company, owner.construction_object)
         current_position_id = self.instance.position_id if self.instance.pk else None
         self.fields['position'].queryset=Position.objects.filter(company=owner.company).filter(
             Q(pk__in=allowed_positions.values('pk')) | Q(pk=current_position_id) | Q(planning_mapping__brigade_id__in=pending_ids['labor'])).select_related('planning_mapping__brigade')

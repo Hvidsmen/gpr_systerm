@@ -79,7 +79,7 @@ class ConstructionObjectForm(forms.ModelForm):
 
     class Meta:
         model = ConstructionObject
-        fields = ['name', 'parent']
+        fields = ['name', 'parent', 'is_external']
         widgets = {
             'name': forms.TextInput(attrs={'class': 'form-control'}),
             'parent': forms.Select(attrs={'class': 'form-select'}),

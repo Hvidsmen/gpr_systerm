@@ -75,6 +75,7 @@
  function prefix(row){return field(row,'id').name.replace(/-id$/,'');}
  function reindex(){
   for(const kind of ['works','labor']){
+    if(kind==='labor' && form.hasAttribute('data-external'))continue;
    const records=rows().filter(row=>prefix(row).startsWith(kind+'-'));
    records.sort((a,b)=>Number(!field(a,'id').value)-Number(!field(b,'id').value));
    records.forEach((row,index)=>{

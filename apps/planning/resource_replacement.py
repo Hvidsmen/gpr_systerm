@@ -17,13 +17,13 @@ from . import table_resource_crew as crew
 SALT = 'plan-resource-replacement-v1'
 
 
-def choices(company, kind):
+def choices(company, kind, obj=None):
     if kind=='labor':
         from apps.resources.position_catalog import planning_brigades
-        return planning_brigades(company).order_by('name','pk')
+        return planning_brigades(company, obj).order_by('name','pk')
     from apps.resources.models import EquipmentType
     from apps.resources.equipment_levels import gpr_types
-    return gpr_types(EquipmentType.objects.filter(company=company)).order_by('name','pk')
+    return gpr_types(EquipmentType.objects.filter(company=company), obj).order_by('name','pk')
 
 
 
@@ -199,7 +199,7 @@ def replace_resource(user,owner,source_id,target,*,month=None,add_crew=True,sign
     selected=sources(owner,source_id,month)
     kind=selected[0].kind
     # Validate again under the plan lock, including inactive and pending entries.
-    target=choices(user.company,kind).select_for_update().filter(pk=target.pk).first()
+    target=choices(user.company,kind,owner.construction_object).select_for_update().filter(pk=target.pk).first()
     if not target:raise ValidationError('Выбранная позиция недоступна для планирования.')
     if kind=='equipment':list(target.crew_positions.select_for_update().values_list('pk',flat=True))
     if current_id(selected[0])==target.pk:raise ValidationError('Выберите другую позицию.')

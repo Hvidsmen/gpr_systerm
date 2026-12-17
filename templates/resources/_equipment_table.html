@@ -14,7 +14,7 @@
                     <tbody>
                         {% for et in group_items %}
                             <tr>{% if request.user|may:bulk_route or request.user|may:'resources:equipment_bulk_group' %}<td>{% include 'bulk/checkbox.html' with record=et %}</td>{% endif %}
-                                <td>{% include 'resources/_equipment_preview.html' %}<div class="small text-muted">{% if et.parent_id %}Модель в справочнике{% else %}Техника для планирования{% endif %} · {{ et.unit }}</div></td>
+                                <td>{% include 'resources/_equipment_preview.html' %}{% if et.is_external %}<span class="badge bg-info text-dark">Внешняя техника</span>{% endif %}<div class="small text-muted">{% if et.parent_id %}Модель в справочнике{% else %}Техника для планирования{% endif %} · {{ et.unit }}</div></td>
                                 <td>{{ et.parent|default:"Отдельная плановая позиция" }}</td><td>{% if et.parent_id %}{{ et.parent.category|default:'Без группы' }}{% else %}{{ et.category|default:'Без группы' }}{% endif %}</td><td>{% with crew=et.crew_positions.all %}{% if crew %}Должностей: {{ crew|length }}{% else %}<span class="text-muted">Не задан</span>{% endif %}{% endwith %}</td>
                                 <td><a href="{% url 'resources:equipment_unit_list' %}?{% if et.parent_id %}model{% else %}parent{% endif %}={{ et.pk }}">{{ et.machine_count|default:0 }} машин</a>{% if request.user|may:'resources:equipment_unit_create' %}<br><a class="small" href="{% url 'resources:equipment_unit_create' %}?{% if et.parent_id %}model{% else %}type{% endif %}={{ et.pk }}">+ Добавить машину</a>{% endif %}</td><td>
                                     {% if et.is_active %}

@@ -64,6 +64,7 @@
   reasonOptions=new Map((data.reason_options||[]).map(r=>[String(r.id),r]));
   try{
    for(const kind of ['works','labor']){
+    if(kind==='labor' && form.hasAttribute('data-external'))continue;
     const canonical=data.rows[kind],host=form.querySelector(`[data-rows="${kind}"]`),selector=kind==='works'?'[data-work-fact-row]':'[data-production-person]',existing=[...host.querySelectorAll(selector)],ids=new Set(canonical.map(r=>String(r.id)));
     for(const row of existing){if(field(row,'id')?.value&&!ids.has(field(row,'id').value)&&!keep.has(form.productionKeyOf(row)))row.remove();}
     for(const record of canonical){

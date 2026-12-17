@@ -56,6 +56,7 @@
 
                     <div class="mb-3" data-excel-associations>{{ form.excel_aliases.label_tag }}{{ form.excel_aliases }}<div class="form-text">{{ form.excel_aliases.help_text }}</div>{{ form.excel_aliases.errors }}</div>
                     <div class="mb-3 form-check">
+                        <div class="mb-2">{{ form.is_external }} {{ form.is_external.label_tag }} {{ form.is_external.errors }}</div>
                         {{ form.is_active }}
                         <label class="form-check-label" for="{{ form.is_active.id_for_label }}">
                             {{ form.is_active.label }}

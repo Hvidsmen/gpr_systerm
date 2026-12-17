@@ -34,10 +34,10 @@ class AddEntryForm(forms.Form):
         self.fields['work'].widget=forms.HiddenInput()
         self.fields['work'].label_from_instance=lambda work:f'{work.section.construction_object} · {work.section.name} · {work.name} · {work.unit} · ID {work.pk}'
         from apps.resources.position_catalog import planning_brigades
-        self.fields['brigade'].queryset=planning_brigades(schedule.company)
+        self.fields['brigade'].queryset=planning_brigades(schedule.company, schedule.construction_object)
         self.fields['brigade'].help_text='Актуальные должности и подтверждённые новые позиции справочника.'
         from apps.resources.equipment_levels import gpr_types
-        self.fields['equipment'].queryset=gpr_types(EquipmentType.objects.filter(company_id=schedule.company_id,merge_source__isnull=True,is_active=True))
+        self.fields['equipment'].queryset=gpr_types(EquipmentType.objects.filter(company_id=schedule.company_id,merge_source__isnull=True,is_active=True), schedule.construction_object)
         from django.db.models import Q
         from apps.resources.catalogue_review import resource_ids
         pending_ids = resource_ids(schedule)

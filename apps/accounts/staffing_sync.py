@@ -49,7 +49,7 @@ def sync_states(run, states, *, complete):
     if (run.server.casefold(), run.database.casefold()) != (run.connection.server.casefold(), run.connection.database.casefold()):
         raise ValidationError('Подключение к ЗУП изменилось. Запустите новую загрузку штатных должностей.')
     company_id = run.connection.company_id
-    rows = list(Brigade.objects.filter(company_id=company_id))
+    rows = list(Brigade.objects.filter(company_id=company_id, is_external=False))
     aliases = dict(BrigadeMerge.objects.filter(company_id=company_id).values_list('source_id', 'target_id'))
     status = {}
     for row in rows:

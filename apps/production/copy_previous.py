@@ -31,6 +31,8 @@ def production_copy(user,obj,day,kind,*,session,reset_epoch,keep=(),revisions=No
     from .collaboration import apply_relations,automatic_readiness
     from .day_reset import epoch
     require_fact_day(user,day)
+    if obj.is_external:
+        raise ValidationError('На внешнем объекте введите численность по должностям.')
     if kind not in {'people','links'}:raise ValidationError('Выберите людей или связи.')
     if int(reset_epoch)!=epoch(obj,day):raise ValidationError('Производственная часть была сброшена. Обновите форму.')
     output=result(day);source=EmployeeActivity.objects.filter(company=obj.company,construction_object=obj,date=day-timedelta(days=1)).exclude(labor_direction()).select_related('employee__position').prefetch_related('work_links').order_by('pk')

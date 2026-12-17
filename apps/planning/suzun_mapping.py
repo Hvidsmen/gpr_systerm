@@ -58,7 +58,9 @@ def catalogs(user, obj):
     for kind, model, field in [('labor', Brigade, 'group'), ('equipment', EquipmentType, 'category')]:
         resources = model.objects.filter(company=user.company, is_active=True, merge_source__isnull=True)
         if kind == 'equipment':
-            resources = gpr_types(resources)
+            resources = gpr_types(resources, obj)
+        elif not obj.is_external:
+            resources = resources.filter(is_external=False)
         for item in resources.select_related(field):
             group = getattr(getattr(item, field), 'name', '')
             label = f'{item.name} · {group} #{item.pk}'

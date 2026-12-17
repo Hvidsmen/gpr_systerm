@@ -26,7 +26,7 @@
             <tbody>
                 {% for obj in construction_objects %}
                     <tr>
-                        <td>{{ obj.name }}</td>
+                        <td>{{ obj.name }}{% if obj.is_external %} <span class="badge bg-secondary">Внешний</span>{% endif %}</td>
                         <td>{{ obj.parent|default:"-" }}</td>
                         <td>
                             {% if request.user|may:'projects:section_list' %}<a href="{% url 'projects:section_list' obj.pk %}" class="btn btn-sm btn-outline-primary">

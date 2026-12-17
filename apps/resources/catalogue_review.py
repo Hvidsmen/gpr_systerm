@@ -127,11 +127,12 @@ def propose(user, owner, kind, name, group=None, months=None):
     if not name or len(name) > 150: raise ValidationError('Укажите название до 150 символов.')
     if group and group.company_id != user.company_id: raise PermissionDenied
     model = Brigade if kind == 'labor' else EquipmentType
-    candidates = model.objects.filter(company=user.company, merge_source__isnull=True)
+    external = owner.construction_object.is_external
+    candidates = model.objects.filter(company=user.company, merge_source__isnull=True, is_external=external)
     if any(item.name.casefold() == name.casefold() for item in candidates):
         raise ValidationError('Позиция с таким названием уже есть в справочнике или на проверке. Уточните название или выберите существующую.')
     fields = {'group': group, 'unit': 'чел.'} if kind == 'labor' else {'category': group, 'unit': 'ед.'}
-    resource = model.objects.create(company=user.company, name=name, is_active=False, **fields)
+    resource = model.objects.create(company=user.company, name=name, is_active=False, is_external=external, **fields)
     proposal = CatalogueReviewRequest.objects.create(company=user.company, kind=kind, created_by=user,
         brigade=resource if kind == 'labor' else None, equipment_type=resource if kind == 'equipment' else None,
         version=owner if isinstance(owner, GlobalPlanVersion) else None,

@@ -279,6 +279,8 @@ class ScopedSet(BaseModelFormSet):
 
 def project_resources(obj,day,section):
     """Project detail into the existing report totals; never add a second total."""
+    if obj.is_external:
+        return
     company=obj.company
     if section=='labor':
         from apps.resources.position_catalog import brigade_for
@@ -316,6 +318,16 @@ def project_equipment_totals(company,project,day):
     return {'actual_count':rows.values('equipment_id').distinct().count(),
             'machine_hours':rows.aggregate(value=Sum('machine_hours'))['value'] or Decimal('0')}
 
+
+def record_section_change(request, obj, day, section, current, previous_totals, people_changed=False):
+    from apps.audit.models import AuditLog
+    AuditLog.objects.create(user=request.user,action='UPDATE',entity_type='production.factsectionday',entity_id=str(current.pk),new_value={'section':section,'confirmed':bool(current.confirmed_at),'revision':current.revision,'previous_resource_totals':previous_totals},comment='Ввод факта за день по направлению')
+    from apps.planning.models import WorkTask
+    from apps.planning.task_services import state
+    for task in WorkTask.objects.filter(company=obj.company,construction_object=obj,fact_date=day,kind='FACT',status__in=['OPEN','DONE']).select_related('assigned_to__role'):
+        if task.assigned_to and ({section}|({'labor'} if section=='works' and people_changed else set())) & (required_fact_sections(task.assigned_to) or set()):
+            complete=fact_sections_confirmed(task.assigned_to,obj.company_id,obj.pk,day)
+            state(task,'DONE' if complete else 'OPEN',request.user,'Все необходимые направления подтверждены.' if complete else 'Требуется подтверждение направлений факта.')
 
 def dispatcher_response(request,context,status=200):
     if request.method=='POST' and request.POST.get('autosave')=='1' and request.POST.get('section')=='works':
@@ -368,6 +380,9 @@ class DispatcherDayView(CompanyRequiredMixin,View):
         context.update(window_context(request.user,day))
         context['editable']=context['editable'] and context['fact_day_editable']
         if bound:require_fact_day(request.user,day)
+        if obj.is_external and section in {'labor', 'mechanization'}:
+            from .external_fact import resource_day
+            return resource_day(request, context, obj, day, section, bound)
         from . import equipment_operations
         equipment_baselines,equipment_version=equipment_operations.prepare(obj,day) if section=='mechanization' else ({},'')
         if section=='mechanization':
@@ -413,6 +428,8 @@ class DispatcherDayView(CompanyRequiredMixin,View):
             if bound:raise PermissionDenied('Учёт ГСМ ведётся по местонахождениям.')
             return redirect('production:camp_fuel')
         definitions=[('works',DailyFact,WorkForm),('labor',EmployeeActivity,ProductionPersonForm)] if section=='works' else [('labor',EmployeeActivity,PersonForm)] if section=='labor' else [('fuel',FuelFact,FuelForm)] if section=='fuel' else [('equipment',EquipmentActivity,MachineForm)]
+        if obj.is_external and section == 'works':
+            definitions = definitions[:1]
         groups=[]
         for prefix,model,form in definitions:
             qs=model.objects.filter(company=obj.company,date=day)
@@ -564,7 +581,7 @@ class DispatcherDayView(CompanyRequiredMixin,View):
         detail_model=EmployeeActivity if section in {'works','labor'} else EquipmentActivity
         legacy_model=LaborFact if section in {'works','labor'} else EquipmentFact
         legacy_revision=(people_status.revision if people_status else 0) if section=='works' else status.revision
-        legacy_exists=section!='fuel' and legacy_revision==0 and not detail_model.objects.filter(company=obj.company,construction_object=obj,date=day).exists() and legacy_model.objects.filter(company=obj.company,construction_object=obj,date=day).exists()
+        legacy_exists=not obj.is_external and section!='fuel' and legacy_revision==0 and not detail_model.objects.filter(company=obj.company,construction_object=obj,date=day).exists() and legacy_model.objects.filter(company=obj.company,construction_object=obj,date=day).exists()
         context['legacy_exists']=legacy_exists
         context['crew']=EmployeeActivity.objects.filter(company=obj.company,construction_object=obj,date=day,equipment__isnull=False).select_related('employee','equipment','position') if section=='mechanization' else []
         context['machine_states']=[(label,EquipmentActivity.objects.filter(company=obj.company,construction_object=obj,date=day,state=state).values('equipment_id').distinct().count()) for state,label in EquipmentActivity.STATES]
@@ -734,14 +751,7 @@ class DispatcherDayView(CompanyRequiredMixin,View):
                             from .work_claims import release_session
                             release_session(request.user,obj,day,request.POST.get('claim_session'))
                         require_fact_day(request.user,day)
-                        from apps.audit.models import AuditLog
-                        AuditLog.objects.create(user=request.user,action='UPDATE',entity_type='production.factsectionday',entity_id=str(current.pk),new_value={'section':section,'confirmed':bool(current.confirmed_at),'revision':current.revision,'previous_resource_totals':previous_totals},comment='Ввод факта за день по направлению')
-                        from apps.planning.models import WorkTask
-                        from apps.planning.task_services import state
-                        for task in WorkTask.objects.filter(company=obj.company,construction_object=obj,fact_date=day,kind='FACT',status__in=['OPEN','DONE']).select_related('assigned_to__role'):
-                            if task.assigned_to and ({section}|({'labor'} if section=='works' and people_changed else set())) & (required_fact_sections(task.assigned_to) or set()):
-                                complete=fact_sections_confirmed(task.assigned_to,obj.company_id,obj.pk,day)
-                                state(task,'DONE' if complete else 'OPEN',request.user,'Все необходимые направления подтверждены.' if complete else 'Требуется подтверждение направлений факта.')
+                        record_section_change(request, obj, day, section, current, previous_totals, people_changed)
                         if section=='works' and request.POST.get('autosave')=='1' and request.POST.get('action')!='confirm':
                             result=entry_concurrency.saved_state(request.user,obj,day,groups,production_baseline)
                             autosave_response=JsonResponse({**result,'revision':current.revision,'labor_revision':people_current.revision,'report':report_data(obj,day)})

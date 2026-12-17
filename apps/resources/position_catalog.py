@@ -40,27 +40,29 @@ def sync_catalog_position(sender, instance, raw=False, **kwargs):
         position_for(instance)
 
 
-def available_positions(company):
-    return Position.objects.filter(company=company, planning_mapping__company=company,
+def available_positions(company, obj=None):
+    scope = {} if getattr(obj, "is_external", False) else {"planning_mapping__brigade__is_external": False}
+    return Position.objects.filter(company=company, planning_mapping__company=company, **scope,
         planning_mapping__brigade__company=company,
         planning_mapping__brigade__is_active=True,
         planning_mapping__brigade__merge_source__isnull=True).exclude(planning_mapping__brigade__catalogue_review__status__in=['PENDING','REJECTED','REPLACED']).select_related('planning_mapping__brigade')
 
 
-def planning_positions(company):
+def planning_positions(company, obj=None):
     """A confirmed current staffing position may be vacant. Keep legacy choices until first sync."""
     from django.db.models import Exists, OuterRef, Q
     from .models import Employee
     employees = Employee.objects.filter(company=company, is_active=True, position_id=OuterRef('pk'))
-    return available_positions(company).exclude(planning_mapping__brigade__catalogue_review__status__in=['PENDING','REJECTED','REPLACED']).annotate(has_active_employee=Exists(employees)).filter(
+    return available_positions(company, obj).exclude(planning_mapping__brigade__catalogue_review__status__in=['PENDING','REJECTED','REPLACED']).annotate(has_active_employee=Exists(employees)).filter(
+        Q(planning_mapping__brigade__is_external=True) |
         Q(planning_mapping__brigade__staffing_current=True) |
         Q(planning_mapping__brigade__catalogue_review__status='CONFIRMED') |
         Q(planning_mapping__brigade__staffing_current__isnull=True, has_active_employee=True))
 
 
-def planning_brigades(company):
+def planning_brigades(company, obj=None):
     return Brigade.objects.filter(company=company, is_active=True, merge_source__isnull=True,
-        position_mapping__company=company, position_mapping__position__in=planning_positions(company))
+        position_mapping__company=company, position_mapping__position__in=planning_positions(company, obj))
 
 
 def position_label(position):
@@ -77,7 +79,7 @@ def position_index(company_id):
     for p in Position.objects.filter(company_id=company_id).select_related('planning_mapping__brigade__merge_source'):
         mapping=getattr(p,'planning_mapping',None)
         if mapping:
-            if mapping.company_id!=company_id or mapping.brigade.company_id!=company_id or getattr(mapping.brigade,'merge_source',None):continue
+            if mapping.brigade.is_external or mapping.company_id!=company_id or mapping.brigade.company_id!=company_id or getattr(mapping.brigade,'merge_source',None):continue
             shared[position_key(mapping.brigade.name)].append(p)
         else:legacy[position_key(p.name)].append(p)
     return {key:shared.get(key) or legacy[key] for key in shared.keys()|legacy.keys()}

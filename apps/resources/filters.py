@@ -21,7 +21,7 @@ class CatalogFilterForm(forms.Form):
 
 class BrigadeFilterForm(CatalogFilterForm):
     staffing_current = forms.ChoiceField(label='Штатное расписание ЗУП', required=False,
-        choices=[('', 'Все должности'), ('yes', 'Актуальные'), ('no', 'Неактуальные'), ('unknown', 'Не получено из ЗУП'), ('confirmed', 'Подтверждены вне актуального ЗУП')])
+        choices=[('', 'Все должности'), ('external', 'Внешние должности'), ('yes', 'Актуальные'), ('no', 'Неактуальные'), ('unknown', 'Не получено из ЗУП'), ('confirmed', 'Подтверждены вне актуального ЗУП')])
     group = forms.ModelChoiceField(label='Группа', queryset=BrigadeGroup.objects.all(), required=False, empty_label='Все группы')
     active_employees = forms.ChoiceField(label='Активные сотрудники', required=False,
         choices=[('', 'Все должности'), ('yes', 'Есть активные'), ('no', 'Нет активных')])
@@ -35,6 +35,8 @@ class BrigadeFilterForm(CatalogFilterForm):
 
 
 class EquipmentFilterForm(CatalogFilterForm):
+    is_external = forms.ChoiceField(label='Принадлежность', required=False, choices=[
+        ('', 'Вся техника'), ('True', 'Внешняя техника'), ('False', 'Собственная техника')])
     parent = forms.ModelChoiceField(label='Техника для планирования', queryset=EquipmentType.objects.filter(parent__isnull=True,merge_source__isnull=True), required=False, empty_label='Вся техника для планирования')
     category = forms.ModelChoiceField(label='Группа техники', queryset=EquipmentCategory.objects.all(), required=False, empty_label='Все группы техники')
     is_active = forms.ChoiceField(label='Статус',required=False,choices=[('','Все статусы'),('True','Активные'),('False','Неактивные')])
@@ -67,7 +69,9 @@ class CatalogFilterMixin:
             elif key == 'active_employees':
                 queryset = queryset.filter(active_employee_count__gt=0) if value == 'yes' else queryset.filter(active_employee_count=0)
             elif key == 'staffing_current':
-                if value == 'confirmed':
+                if value == 'external':
+                    queryset = queryset.filter(is_external=True)
+                elif value == 'confirmed':
                     queryset = queryset.filter(catalogue_review__status='CONFIRMED').exclude(staffing_current=True)
                 else:
                     queryset = queryset.filter(staffing_current__isnull=True) if value == 'unknown' else queryset.filter(staffing_current=value=='yes')

@@ -38,8 +38,8 @@ class BulkAddForm(CompanyFormMixin, forms.Form):
             from apps.resources.position_catalog import planning_brigades
             querysets = {
                 'works': lambda: ProjectWork.objects.filter(merged_source__isnull=True,company=self.company, section__construction_object=version.construction_object),
-                'labor': lambda: planning_brigades(self.company),
-                'equipment': lambda: gpr_types(EquipmentType.objects.filter(company=self.company)),
+                'labor': lambda: planning_brigades(self.company, version.construction_object),
+                'equipment': lambda: gpr_types(EquipmentType.objects.filter(company=self.company), version.construction_object),
             }
             self.fields['items'] = forms.ModelMultipleChoiceField(label=TITLES[kind],
                 queryset=querysets[kind]().order_by('name'), widget=forms.CheckboxSelectMultiple())

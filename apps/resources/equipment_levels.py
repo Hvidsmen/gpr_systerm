@@ -2,7 +2,7 @@
 from django.db.models import Q
 from .models import EquipmentType
 
-def gpr_types(queryset):
+def gpr_types(queryset, obj=None):
     """Return active root records explicitly available for planning.
 
     A catalogue review can remain attached after an administrator reactivates
@@ -10,6 +10,8 @@ def gpr_types(queryset):
     GPR and SMG, so an old review status must not silently hide it from plan
     selectors.
     """
+    if not getattr(obj, "is_external", False):
+        queryset = queryset.filter(is_external=False)
     return queryset.filter(parent__isnull=True, is_active=True)
 
 def smg_types(queryset):

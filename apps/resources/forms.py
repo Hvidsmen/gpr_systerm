@@ -50,7 +50,7 @@ class BrigadeForm(forms.ModelForm):
 
     class Meta:
         model = Brigade
-        fields = ['excel_aliases', 'name', 'group', 'unit', 'description', 'is_active']
+        fields = ['excel_aliases', 'name', 'group', 'unit', 'description', 'is_active', 'is_external']
         widgets = {
             'code': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'БР-001'}),
             'unit': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'чел.'}),
@@ -110,7 +110,7 @@ class EquipmentTypeForm(forms.ModelForm):
 
     class Meta:
         model = EquipmentType
-        fields = ['excel_aliases', 'name', 'brand_model', 'parent', 'category', 'driver_categories', 'driver_classes', 'unit', 'is_active']
+        fields = ['excel_aliases', 'name', 'brand_model', 'parent', 'category', 'driver_categories', 'driver_classes', 'unit', 'is_active', 'is_external']
         widgets = {
             'name': forms.TextInput(attrs={'class': 'form-control'}),
             'brand_model': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Например, CAT 320'}),
