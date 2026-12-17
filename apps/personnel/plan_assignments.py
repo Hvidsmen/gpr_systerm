@@ -350,16 +350,7 @@ def save_assignment(user,data,row_id=None,initial_state=None,previous=None):
     camp=Camp.objects.get(company=user.company,is_active=True,pk=data['housing_camp'].pk)
     if not camp.object_links.filter(company=user.company,construction_object_id__in=object_scope(obj)).exists():raise ValidationError('Местонахождение не обслуживает объект привязки.')
     person=housing.person_for(employee)
-    if person.dispatcher_removed_at:
-        removal={'removed_at':person.dispatcher_removed_at.isoformat(),'removed_by':person.dispatcher_removed_by_id,
-            'reason':person.dispatcher_removal_reason}
-        person.dispatcher_removed_at=None
-        person.dispatcher_removed_by=None
-        person.dispatcher_removal_reason=''
-        person.save(update_fields=['dispatcher_removed_at','dispatcher_removed_by','dispatcher_removal_reason','updated_at'])
-        from apps.audit.models import AuditLog
-        AuditLog.objects.create(user=user,action='UPDATE',entity_type='personnel.Person',entity_id=str(person.pk),
-            old_value=removal,new_value={'dispatcher_removed_at':None},comment='Карточка восстановлена при новой привязке сотрудника.')
+    housing.restore_dispatcher_card(user, person, 'Карточка восстановлена при новой привязке сотрудника.')
     row=StaffingSlot.objects.select_for_update().get(pk=row_id,company=user.company,person=person,planning_position__isnull=False) if row_id else None
     if row and row.cancelled_at:raise ValidationError('Привязка удалена. Создайте новую привязку сотрудника.')
     if row and row.replaced_on:raise ValidationError('Привязка уже заменена. Откройте действующую привязку сотрудника.')

@@ -1,6 +1,9 @@
+import re
+
+from django.db import connections
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from django.utils import timezone
@@ -59,6 +62,10 @@ def search(request):
             Q(personnel_card__dispatcher_removed_at__isnull=True) |
             Q(pk__in=lodging_residents.values('employee_id'))
         )
+    elif movement_kind == 'ARRIVAL' and search_text:
+        # Dispatcher removal is independent of employment in ZUP. Keep removed
+        # cards out of the default list, but allow an explicit arrival search.
+        query = query.annotate(removed_at=F('personnel_card__dispatcher_removed_at'))
     elif scope != 'assignment':
         query = query.exclude(personnel_card__dispatcher_removed_at__isnull=False)
     position_id=request.GET.get('position','')
@@ -70,14 +77,20 @@ def search(request):
             query=query.filter(Q(position=selected)|Q(zup_position_name__iexact=selected.name)|Q(zup_card__staffing_position__icontains=selected.name))
     elif position_name:
         query=query.filter(Q(position__name__icontains=position_name)|Q(zup_position_name__icontains=position_name)|Q(zup_card__staffing_position__icontains=position_name))
+    fields = ('zup_full_name', 'last_name', 'first_name', 'middle_name', 'employee_number',
+              'position__name', 'zup_position_name', 'zup_card__staffing_position')
+    # SQLite LIKE ignores case only for ASCII. Its REGEXP uses Unicode matching.
+    sqlite = connections[query.db].vendor == 'sqlite'
     for term in search_text.split()[:6]:
-        query = query.filter(
-            Q(zup_full_name__icontains=term) | Q(last_name__icontains=term) | Q(first_name__icontains=term) |
-            Q(middle_name__icontains=term) | Q(employee_number__icontains=term) |
-            Q(position__name__icontains=term) | Q(zup_position_name__icontains=term) |
-            Q(zup_card__staffing_position__icontains=term)
-        )
-    query = query.distinct().order_by('last_name', 'first_name', 'middle_name', 'employee_number', 'pk')
+        lookup, value = ('iregex', re.escape(term)) if sqlite else ('icontains', term)
+        matches = Q()
+        for field in fields:
+            matches |= Q(**{f'{field}__{lookup}': value})
+        query = query.filter(matches)
+    ordering = ['last_name', 'first_name', 'middle_name', 'employee_number', 'pk']
+    if movement_kind == 'ARRIVAL' and search_text:
+        ordering.insert(0, '-is_active')
+    query = query.distinct().order_by(*ordering)
     page = Paginator(query, 50).get_page(request.GET.get('page'))
     resident_by_employee = {}
     if lodging_residents is not None:
@@ -86,6 +99,17 @@ def search(request):
         ).select_related('camp', 'bed__building').order_by('arrived_on', 'pk')
         for stay in residents:
             resident_by_employee.setdefault(stay.employee_id, stay)
+    removed_present = set()
+    removed_ids = [e.pk for e in page.object_list if getattr(e, 'removed_at', None) and e.is_active]
+    if removed_ids:
+        from .housing import present_stays
+        try:
+            day = forms.DateField(required=False).clean(request.GET.get('date')) or timezone.localdate()
+        except forms.ValidationError:
+            day = timezone.localdate()
+        removed_present = set(present_stays(request.user.company, day).filter(
+            person__employee_id__in=removed_ids,
+        ).values_list('person__employee_id', flat=True))
     items = []
     for employee in page.object_list:
         label = employee.display_name
@@ -101,6 +125,12 @@ def search(request):
         if scope == 'movement' and movement_kind == 'ARRIVAL' and not employee.is_active:
             item['text'] += ' · нельзя выбрать для заезда'
             item['disabled'] = True
+        elif movement_kind == 'ARRIVAL' and search_text:
+            if employee.pk in removed_present:
+                item['text'] += ' · заезд уже зарегистрирован'
+                item['disabled'] = True
+            elif employee.removed_at:
+                item['text'] += ' · карточка вернётся в диспетчерскую при фактическом заезде'
         resident = resident_by_employee.get(employee.pk)
         if lodging_kind == 'CHECKIN' and resident:
             item['text'] += f' · уже заселён: {resident.camp} · {resident.bed}'

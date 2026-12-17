@@ -98,3 +98,23 @@ class EmployeeRemoteSearchTests(TestCase):
         self.assertEqual([item['id'] for item in manual],[manual_employee.pk])
         self.assertNotIn('восстановлен',manual[0]['text'])
 
+
+    def test_arrival_search_includes_active_removed_employee_before_archived_namesake(self):
+        active = Employee.objects.create(company=self.company, zup_full_name='БУКИН Владимир',
+                                         employee_number='ARR-1')
+        card = Person.objects.create(company=self.company, employee=active, full_name=active.display_name,
+                                     dispatcher_removed_at=timezone.now(), dispatcher_removed_by=self.user,
+                                     dispatcher_removal_reason=DISPATCHER_BULK_CLEANUP_REASON)
+        other = Employee.objects.create(company=self.company, last_name='Чубукин', is_active=False)
+        url = reverse('personnel:employee_search')
+        for q in ['Букин', 'букин', 'БУКИН']:
+            rows = self.client.get(url, dict(scope='movement', kind='ARRIVAL', q=q)).json()['items']
+            self.assertEqual([r['id'] for r in rows], [active.pk, other.pk])
+            self.assertFalse(rows[0].get('disabled'))
+            self.assertIn('при фактическом заезде', rows[0]['text'])
+            self.assertTrue(rows[1]['disabled'])
+        self.assertEqual(self.client.get(url, dict(scope='movement', kind='ARRIVAL',
+                                                   q='ARR-1')).json()['items'][0]['id'], active.pk)
+        self.assertFalse(self.client.get(url, dict(scope='movement', kind='TRANSFER', q='Букин')).json()['items'])
+        card.refresh_from_db()
+        self.assertIsNotNone(card.dispatcher_removed_at)

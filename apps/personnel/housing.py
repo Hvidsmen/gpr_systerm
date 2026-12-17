@@ -138,6 +138,19 @@ def versions(company,people):
     return result
 
 
+def restore_dispatcher_card(user, person, comment):
+    if person.dispatcher_removed_at:
+        removal={'removed_at':person.dispatcher_removed_at.isoformat(),'removed_by':person.dispatcher_removed_by_id,
+            'reason':person.dispatcher_removal_reason}
+        person.dispatcher_removed_at=None
+        person.dispatcher_removed_by=None
+        person.dispatcher_removal_reason=''
+        person.save(update_fields=['dispatcher_removed_at','dispatcher_removed_by','dispatcher_removal_reason','updated_at'])
+        from apps.audit.models import AuditLog
+        AuditLog.objects.create(user=user,action='UPDATE',entity_type='personnel.Person',entity_id=str(person.pk),
+            old_value=removal,new_value={'dispatcher_removed_at':None},comment=comment)
+
+
 def movement_snapshot(user):
     people=Person.objects.filter(company=user.company)
     return signing.dumps({'user':user.pk,'company':user.company_id,'versions':versions(user.company,people)},salt=SALT,compress=True)
@@ -212,6 +225,8 @@ def move(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=
         if kind=='ARRIVAL':
             if current:raise ValidationError(f'{person}: уже находится в {current.camp}. Используйте перевод.')
             stay=CampStay.objects.create(company=user.company,person=person,camp=camp,arrived_on=day,comment=comment,recorded_by=user)
+            if setup_direct or allow_future:
+                restore_dispatcher_card(user, person, 'Карточка восстановлена при фактическом заезде.')
         else:
             if not current or current.camp_id!=camp.pk:raise ValidationError(f'{person}: на эту дату не находится в выбранном местонахождении.')
             current.departed_on=day;current.save(update_fields=['departed_on','updated_at'])

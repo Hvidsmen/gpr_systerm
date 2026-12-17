@@ -180,7 +180,12 @@ class MovementForm(forms.Form):
         suffix={'ARRIVAL':'заезда','DEPARTURE':'выезда','TRANSFER':'перевода'}.get(kind,'поездки')
         direct=allow_direct and str(self.data.get('direct_fact','')).lower() in {'1','on','true'}
         self.fields['date'].label=('Фактическая' if direct else 'Плановая')+' дата '+suffix
-        employees=Employee.objects.filter(company=company).exclude(personnel_card__dispatcher_removed_at__isnull=False).select_related('position')
+        employees = Employee.objects.filter(company=company).select_related('position')
+        if kind == 'ARRIVAL':
+            present_ids = present_stays(company, day).filter(person__employee_id__isnull=False).values('person__employee_id')
+            employees = employees.exclude(personnel_card__dispatcher_removed_at__isnull=False, pk__in=present_ids)
+        else:
+            employees = employees.exclude(personnel_card__dispatcher_removed_at__isnull=False)
         self.lightweight=lightweight
         self.personal=bool(fixed_employee)
         self.camp=camp;self.company=company
@@ -212,7 +217,9 @@ class MovementForm(forms.Form):
                 if key.startswith(prefix) and key[len(prefix):].isdigit():
                     departure_details.setdefault(key[len(prefix):],{})[field]=value
         self.fields['employees'].widget.attrs['data-departure-details']=json.dumps(departure_details,ensure_ascii=False)
-        selected_values=self.data.getlist('employees') if self.is_bound else self.initial.get('employees',[])
+        selected_values = self.initial.get('employees', [])
+        if self.is_bound:
+            selected_values = self.data.getlist('employees') if hasattr(self.data, 'getlist') else self.data.get('employees', [])
         if not isinstance(selected_values,(list,tuple,set)):selected_values=[selected_values]
         selected_ids=[]
         for value in selected_values:
@@ -226,7 +233,7 @@ class MovementForm(forms.Form):
         for camp_id,employee_id in present_stays(company,day).exclude(person__employee=None).values_list('camp_id','person__employee_id'):
             by_camp.setdefault(str(camp_id),[]).append(str(employee_id))
         self.fields['employees'].widget.attrs['data-present-by-camp']=json.dumps(by_camp)
-        self.fields['employees'].widget.attrs['data-active-employees']=','.join(str(pk) for pk in employees.filter(is_active=True).values_list('pk',flat=True))
+        self.fields['employees'].widget.attrs['data-active-employees']=','.join(str(pk) for pk in Employee.objects.filter(company=company,is_active=True).values_list('pk',flat=True))
         self.fields['employees'].label_from_instance=lambda e:e.display_name+(' · '+e.display_position if e.display_position else '')+(' · № '+e.employee_number if e.employee_number else '')+(' · архивный, находится в местонахождении' if not e.is_active else '')
         if fixed_employee:
             self.initial['employees']=[fixed_employee]
