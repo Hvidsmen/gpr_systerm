@@ -7,7 +7,7 @@
   const form = document.getElementById('sheet-upload');
   if (!form) return;
   const {file, sheet} = form.elements;
-  const button = form.querySelector('button');
+  const button = form.querySelector('button[name="action"][value="preview"]');
   const error = form.querySelector('[role=alert]');
   let version = 0;
   async function loadSheets() {

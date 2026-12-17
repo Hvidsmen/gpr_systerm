@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/smg_meeting.js' %}"></script>
+{% block extra_js %}<script defer src="{% static 'planning/smg_meeting.js' %}?v=preview-2"></script>
 <script defer src="{% static 'planning/suzun_preview.js' %}"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">{% if schedule %}План СМГ из Excel · ред. {{ schedule.revision }}{% else %}Факт за день из Excel{% endif %}</h1>
@@ -16,7 +16,7 @@
   <fieldset><legend class="h6">Разделы</legend>
   {% for kind,label in kinds %}<label class="me-3"><input type="checkbox" name="kinds" value="{{ kind }}" checked> {{ label }}</label>{% endfor %}</fieldset>
   <div>Будут прочитаны только строки «{% if schedule %}план{% else %}факт{% endif %}» за выбранный период. Перед сохранением можно изменить сопоставления и объёмы.</div>
-  <div><button name="action" value="preview" class="btn btn-primary" disabled>Проверить сопоставления</button></div>
+  <div><button type="submit" name="action" value="preview" class="btn btn-primary" disabled>Проверить сопоставления</button></div>
 </form>
 {% else %}
 <p><strong>{{ payload.sheet }}</strong> · <a href="{{ request.get_full_path }}">Выбрать другой лист или файл</a></p>
