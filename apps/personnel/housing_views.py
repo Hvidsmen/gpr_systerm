@@ -329,6 +329,10 @@ def workspace(request, movements=False, movement_page='new'):
         except (ValidationError,IntegrityError) as exc:form.add_error(None,'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Размещение изменилось одновременно с вашим вводом. Обновите список.')
         else:
             count=len(saved)
+            if direct and arrival and saved:
+                from .arrival_assignment import prompt
+                prompt(request, CampStay.objects.filter(company=request.user.company, camp=camp,
+                       arrived_on=form.cleaned_data['date'], cancelled_at=None, person__employee__in=saved))
             if not direct and form.cleaned_data.get('recommendation_scope'):
                 try:recommendation_tokens=signing.loads(form.cleaned_data['recommendation_scope'],salt='personnel-recommendation-draft',max_age=12*3600)
                 except signing.BadSignature:recommendation_tokens=[]
@@ -956,7 +960,11 @@ def movement_review_accept(request,pk):
                     clearance_ready=request.POST.get('clearance_ready')=='1',clearance_document=request.FILES.get('clearance_document'),
                     planned_hub_arrival_date=planned_arrival)
             elif workflow_action=='leave_hub':leave_hub(request.user,row,forms.DateField().clean(request.POST.get('hub_departed_on')))
-            elif workflow_action=='arrive_camp':arrive_camp(request.user,row,forms.DateField().clean(request.POST.get('final_arrived_on')))
+            elif workflow_action=='arrive_camp':
+                from .arrival_assignment import prompt
+                arrive_camp(request.user,row,forms.DateField().clean(request.POST.get('final_arrived_on')))
+                row.refresh_from_db(fields=['event'])
+                prompt(request, CampStay.objects.filter(company=request.user.company, events__pk=row.event_id))
             elif workflow_action=='withholding_received':receive_withholding_statements(request.user,row)
             elif workflow_action=='register_new_employee':
                 registration=NewEmployeeRegistrationForm(request.POST,company=request.user.company)

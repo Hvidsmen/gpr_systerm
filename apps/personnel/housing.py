@@ -188,7 +188,7 @@ def request_object_pair(person,day,camp):
 
 @transaction.atomic
 @with_history_actor
-def move(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',setup_direct=False,allow_future=False):
+def move(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',setup_direct=False,allow_future=False,assign_on_arrival=True):
     if camp.company_id!=user.company_id or target and target.company_id!=user.company_id:raise ValidationError('Местонахождение другой компании.')
     if allow_future:
         pass
@@ -225,14 +225,16 @@ def move(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=
         if kind=='ARRIVAL':
             if current:raise ValidationError(f'{person}: уже находится в {current.camp}. Используйте перевод.')
             stay=CampStay.objects.create(company=user.company,person=person,camp=camp,arrived_on=day,comment=comment,recorded_by=user)
-            if setup_direct or allow_future:
-                restore_dispatcher_card(user, person, 'Карточка восстановлена при фактическом заезде.')
+            restore_dispatcher_card(user, person, 'Карточка восстановлена при фактическом заезде.')
         else:
             if not current or current.camp_id!=camp.pk:raise ValidationError(f'{person}: на эту дату не находится в выбранном местонахождении.')
             current.departed_on=day;current.save(update_fields=['departed_on','updated_at'])
             stay=current
             if kind=='TRANSFER':stay=CampStay.objects.create(company=user.company,person=person,camp=target,arrived_on=day,comment=comment,recorded_by=user)
         HousingEvent.objects.create(company=user.company,person=person,date=day,kind=kind,departure_destination=departure_destination if kind=='DEPARTURE' else 'CAMP' if kind=='TRANSFER' else '',from_camp=camp if kind!='ARRIVAL' else None,to_camp=target if kind=='TRANSFER' else camp if kind=='ARRIVAL' else None,stay=stay,comment=comment,recorded_by=user)
+        if kind == 'ARRIVAL' and assign_on_arrival:
+            from .arrival_assignment import auto_assign
+            auto_assign(user, stay)
     if not setup_direct and not allow_future:require_movement_day(user,day)
     return len(locked)
 

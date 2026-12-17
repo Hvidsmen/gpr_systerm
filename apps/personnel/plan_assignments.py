@@ -256,7 +256,7 @@ def initialize_state(user,row,data,*,enforce_assignment_start=True,allow_correct
             return False
         if state=='MV':
             kind='TRANSFER' if current else 'ARRIVAL'
-            housing.move(user,kind,current.camp if current else row.housing_camp,fact_day,[row.person],target=row.housing_camp if current else None,comment=comment,setup_direct=True)
+            housing.move(user,kind,current.camp if current else row.housing_camp,fact_day,[row.person],target=row.housing_camp if current else None,comment=comment,setup_direct=True,assign_on_arrival=False)
         else:
             housing.move(user,'DEPARTURE',current.camp,fact_day,[row.person],comment=comment,departure_destination='REST',setup_direct=True)
         event=HousingEvent.objects.filter(company=user.company,person=row.person,date=fact_day).order_by('-pk').first()
@@ -340,7 +340,7 @@ class AssignmentForm(forms.Form):
 
 
 @transaction.atomic
-def save_assignment(user,data,row_id=None,initial_state=None,previous=None):
+def save_assignment(user,data,row_id=None,initial_state=None,previous=None,*,from_arrival=False):
     # Serialize competing assignments, including SQLite where row locks are ignored.
     Company.objects.filter(pk=user.company_id).update(name=F('name'))
     employee=Employee.objects.select_for_update().get(company=user.company,pk=data['employee'].pk)
@@ -374,6 +374,11 @@ def save_assignment(user,data,row_id=None,initial_state=None,previous=None):
     board=Board.objects.filter(company=user.company,name='Назначения по плану',import_digest='').order_by('pk').first()
     if board is None:board=Board.objects.create(company=user.company,name='Назначения по плану')
     group=board.groups.filter(position=role.name).first() or StaffingGroup.objects.create(company=user.company,board=board,position=role.name)
+    if from_arrival:
+        schedule = housing.schedule_slot(person)
+        if schedule and not person.schedule_slot_id:
+            person.schedule_slot = schedule
+            person.save(update_fields=['schedule_slot', 'updated_at'])
     pattern=data.get('pattern')
     if pattern:
         pattern=ShiftPattern.objects.get(company=user.company,pk=pattern.pk)
@@ -386,7 +391,8 @@ def save_assignment(user,data,row_id=None,initial_state=None,previous=None):
     row.assigned_from=start;row.assigned_until=end;row.pattern=pattern
     row.save()
     initialize_state(user,row,initial_state,enforce_assignment_start=not bool(row_id),allow_correction=bool(row_id))
-    person.schedule_slot=row;person.save(update_fields=['schedule_slot','updated_at'])
+    if not from_arrival or not person.schedule_slot_id:
+        person.schedule_slot=row;person.save(update_fields=['schedule_slot','updated_at'])
     return row
 
 
@@ -462,6 +468,9 @@ def remove(request,pk):
 @require_http_methods(['GET','POST'])
 def edit(request,pk=None):
     access(request)
+    if pk is None and 'arrival' in request.GET:
+        from .arrival_assignment import choose
+        return choose(request)
     row=get_object_or_404(StaffingSlot.objects.select_related('person'),company=request.user.company,pk=pk,planning_position__isnull=False) if pk else None
     historical=bool(row and (row.replaced_on or row.cancelled_at))
     initial={key:request.GET[key] for key in ('employee','planning_position','construction_object','housing_camp') if key in request.GET}
