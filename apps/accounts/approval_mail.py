@@ -147,6 +147,8 @@ def movement_rows(task,notice=None):
 
 
 def context(notice,task,recipient,cfg):
+    from apps.planning.review_mail import resubmission
+    rework = resubmission(task) if notice.process == 'GPR' else None
     plan_link_only=notice.process in {'GPR','SMG'}
     signed=token(notice,recipient)
     # Approval links belong to the environment that actually produced the
@@ -202,7 +204,7 @@ def context(notice,task,recipient,cfg):
     for row in movement:
         row['approve_url']=action+'?decision=approve&selected='+str(row['pk'])
         row['reject_url']=action+'?decision=reject&selected='+str(row['pk'])
-    return {'notice':notice,'task':task,'recipient':recipient,'process_label':process,'stage_label':stage_label,
+    return {'rework':rework,'notice':notice,'task':task,'recipient':recipient,'process_label':process,'stage_label':stage_label,
         'details':details,'items':items,'movement_rows':movement,
         'action_url':action,
         'approve_url':action+'?decision=approve','reject_url':action+'?decision=reject',

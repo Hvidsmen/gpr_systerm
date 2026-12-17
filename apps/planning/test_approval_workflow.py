@@ -208,6 +208,46 @@ class ApprovalWorkflowTests(TestCase):
         self.assertEqual(current_instance(version, 'GPR').status, 'RETURNED')
         self.assertFalse(WorkTask.objects.filter(review=review, status='OPEN').exists())
 
+    def test_resubmission_email_compares_frozen_rounds_and_lists_all_returns(self):
+        from django.template.loader import render_to_string
+        from apps.accounts.approval_mail import context
+        from apps.accounts.models import ApprovalNotice
+
+        def mail(version):
+            task = version.work_tasks.get(review=current_review(version), key__endswith=':HR')
+            owner = self.approvers['HR_HEAD']
+            notice = ApprovalNotice(company=self.company, process='GPR', task_id=task.pk,
+                                    stage_code='HR', intended_user=owner)
+            return context(notice, task, owner, None)
+
+        version = self.submit()
+        self.assertIsNone(mail(version)['rework'])
+        for code, action, reason in [
+            ('HR_HEAD', 'reject', 'Проверить <состав>'),
+            ('PRODUCTION_HEAD', 'reject', 'Исправить объём'),
+            ('MANAGER', 'approve_project', ''), ('TECH_HEAD', 'approve_tech', ''),
+            ('RMM_SERVICE', 'approve_rmm', ''), ('SECURITY_HEAD', 'approve_security', ''),
+            ('SBO_HEAD', 'approve_sbo', ''),
+        ]:
+            version = GlobalPlanService.transition(version, self.approvers[code], action, reason)
+        row = version.work_allocations.get(month=JAN)
+        row.quantity = 100
+        row.save()
+        estimator_check(version, self.planner)
+        version = GlobalPlanService.transition(version, self.planner, 'submit')
+        ctx = mail(version)
+        self.assertEqual(len(ctx['rework']['reasons']), 2)
+        for extension in ['txt', 'html']:
+            body = render_to_string('accounts/email/approval.' + extension, ctx)
+            for value in ('Проверить', 'Исправить объём', '300', '100', '01.2026', ctx['plan_url'],
+                          self.approvers['HR_HEAD'].username, self.approvers['PRODUCTION_HEAD'].username):
+                self.assertIn(value, body)
+            self.assertNotIn(ctx['approve_url'], body)
+            if extension == 'html':
+                self.assertIn('&lt;состав&gt;', body)
+            else:
+                self.assertIn('<состав>', body)
+
     def test_return_creates_fresh_round_preserving_previous_snapshot(self):
         version = self.submit()
         old = deepcopy(current_review(version).snapshot)

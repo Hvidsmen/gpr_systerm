@@ -4,7 +4,17 @@
 
 {% endif %}{% if plan_link_only %}ТРЕБУЕТСЯ РЕШЕНИЕ ПО ПЛАНУ: {{ task.title }}
 
-Откройте план в портале, проверьте свой раздел и примите решение там:
+{% if rework %}{% autoescape off %}Повторное согласование ГПР · раунд {{ rework.number }}
+Возврат на доработку в раунде {{ rework.previous }}
+{% for actor, section, reason in rework.reasons %}{{ actor }} ({{ section }}) — {{ reason }}
+{% endfor %}
+Изменения после доработки
+{% if not rework.available %}Для сравнения не хватает данных предыдущих согласований.
+{% else %}{% for title, rows in rework.sections %}{{ title }}
+{% for row in rows %}{{ row.period }} · {{ row.name }} · {{ row.before }} → {{ row.after }} {{ row.unit }}
+{% endfor %}{% empty %}Объёмы работ за месяц, численность, количество техники, расход и остатки ГСМ не изменились.
+{% endfor %}{% endif %}
+{% endautoescape %}{% endif %}Откройте план в портале, проверьте свой раздел и примите решение там:
 {{ plan_url }}
 {% elif portal_review_only %}ТРЕБУЕТСЯ ПРОВЕРКА В ПОРТАЛЕ: {{ task.title }}
 
