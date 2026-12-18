@@ -1,0 +1,10 @@
+<!doctype html><html lang="ru"><body style="font:16px Arial,sans-serif;color:#213b55">
+{% if staging %}<strong>ТЕСТОВОЕ ПИСЬМО</strong>{% endif %}
+<h2>{{ route.document_label }}</h2>
+<p>{{ obj }} · Раунд {{ route.round }}</p>
+<p>Разделы согласования — <strong>{{ sections }}</strong></p>
+<p>{% if rework %}План на доработке. Принять решение можно будет после повторного запуска согласования.{% else %}Пожалуйста, проверьте указанные разделы в портале и примите решение.{% endif %}</p>
+<p>Напоминание отправил(а) {{ sender.full_name }}</p>
+{% if comment %}<div style="background:#edf5fc;padding:14px">{{ comment|linebreaksbr }}</div>{% endif %}
+<p><a href="{{ plan_url }}">Открыть план</a></p>
+</body></html>

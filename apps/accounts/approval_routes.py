@@ -569,6 +569,8 @@ def route_block(document, process, user=None):
     if not instance:
         return None
     stages = list(instance.stages.all())
+    from .approval_reminders import form_context
     return {'instance': instance, 'stages': stages,
+        **(form_context(document, instance, user) if user else {}),
         'current': next((stage for stage in stages if stage.status == 'PENDING'), None),
         'can_change': bool(user and can_change_route(user, instance))}

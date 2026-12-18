@@ -440,6 +440,9 @@ def check_route(user, match, method):
         require_roles(user, {'ADMIN'}); return
     if namespace == 'planning' and name in {'workspace_edit','workspace_months'}:
         require_roles(user, READ_ROLES if method in {'GET','HEAD'} else PLAN_ROLES|{'MANAGER','SITE_CHIEF','TECH_HEAD','SBO_HEAD',RMM_SERVICE});return
+    if namespace == 'planning' and name == 'approval_reminder':
+        require_roles(user, PLAN_ROLES | {'MANAGER', 'SITE_CHIEF'})
+        return
     if namespace == 'planning' and name=='smg_meeting_import':
         require_roles(user, PLAN_ROLES);return
     if namespace == 'planning' and name=='daily_schedule_detail':

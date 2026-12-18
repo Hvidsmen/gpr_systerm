@@ -283,3 +283,6 @@ urlpatterns += [
 
 from apps.planning.smg_meeting import import_sheet
 urlpatterns += [path('daily-schedule/<int:pk>/meeting-import/', import_sheet, name='smg_meeting_import')]
+
+from apps.accounts.approval_reminders import remind
+urlpatterns += [path('approval/remind/', remind, name='approval_reminder')]

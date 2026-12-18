@@ -1,0 +1,12 @@
+{% autoescape off %}{% if staging %}ТЕСТОВОЕ ПИСЬМО
+{% endif %}{{ route.document_label }} · {{ obj }} · Раунд {{ route.round }}
+Разделы согласования — {{ sections }}
+
+{% if rework %}План на доработке. Принять решение можно будет после повторного запуска согласования.{% else %}Пожалуйста, проверьте указанные разделы в портале и примите решение.{% endif %}
+
+Напоминание отправил(а) {{ sender.full_name }}
+{% if comment %}{{ comment }}
+{% endif %}
+Открыть план
+{{ plan_url }}
+{% endautoescape %}
