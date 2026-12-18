@@ -23,6 +23,12 @@ KINDS = {'work': 'Работы', 'labor': 'Персонал', 'equipment': 'Те
 COUNT_UNITS = ('шт', 'компл', 'комплекс')
 
 
+def resource_label(kind, item):
+    group = item.group if kind == 'labor' else item.category
+    marker = 'внешняя · ' if item.is_external else ''
+    return f'{item.name} · {marker}{getattr(group, "name", "")} #{item.pk}'
+
+
 def catalogs(user, obj):
     units = aliases(user.company)
 
@@ -63,7 +69,7 @@ def catalogs(user, obj):
             resources = resources.filter(is_external=False)
         for item in resources.select_related(field):
             group = getattr(getattr(item, field), 'name', '')
-            label = f'{item.name} · {group} #{item.pk}'
+            label = resource_label(kind, item)
             choices[kind, ''][label] = (kind, item, group)
     return choices, unit_key
 

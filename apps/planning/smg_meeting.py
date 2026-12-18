@@ -23,6 +23,8 @@ from apps.production.models import (
     DailyFact, LaborFact, EquipmentFact, FactSectionDay, EmployeeActivity, EquipmentActivity,
 )
 from apps.resources.models import Brigade, EquipmentType
+from apps.resources.external_catalog import external_resource
+from apps.resources.position_catalog import position_key
 from apps.works.models import ProjectWork
 from core.fact_edit_window import require_fact_day
 from core.permissions import (
@@ -33,7 +35,7 @@ from .daily_schedule_table import locked, save_table, add_entry
 from .meeting_import import meeting_book, parse_sheet
 from .models import DailySchedule
 from .suzun_excel import UZA, facility
-from .suzun_mapping import review, KINDS
+from .suzun_mapping import review, KINDS, resource_label
 
 SALT = 'smg.sheet.v1'
 SECTIONS = {'work': 'works', 'labor': 'labor', 'equipment': 'mechanization'}
@@ -59,7 +61,7 @@ def read_sheet(sheet, start, end, facts, kinds):
                 if rounded != qty:
                     row['note'] = f'Округлено с {qty}'
         entries.append(row)
-    if len(entries) + 3 * len({r['row'] for r in entries}) > 24000:
+    if len(entries) + 4 * len({r['row'] for r in entries}) > 24000:
         raise ValidationError('Слишком много ячеек. Загрузите разделы по отдельности.')
     if not entries:
         raise ValidationError('На листе нет заполненных данных для выбранных дат и разделов. Проверьте лист и даты.')
@@ -164,6 +166,35 @@ def write_day(request, obj, day, rows, replace):
     return written
 
 
+@transaction.atomic
+def add_external(user, obj, schedule, payload, data, index):
+    entry = next((r for r in payload['entries'] if str(r['row']) == index), None)
+    if not obj.is_external or not entry or entry['kind'] not in ('equipment', 'labor'):
+        raise PermissionDenied
+    if schedule:
+        schedule = locked(user, schedule)
+        if schedule.construction_object_id != obj.pk or schedule.is_archived:
+            raise PermissionDenied
+    get_object_or_404(type(obj).objects.select_for_update(), pk=obj.pk, company=user.company, is_external=True)
+    type(obj.company).objects.select_for_update().get(pk=obj.company_id)
+    kind = entry['kind']
+    model = Brigade if kind == 'labor' else EquipmentType
+    available = model.objects.filter(company=obj.company, is_external=True, is_active=True, merge_source__isnull=True)
+    if kind == 'equipment':
+        available = available.filter(parent=None)
+    item = external_resource(obj.company, model, data.get(f'external_name_{index}', entry['name']), available.in_bulk())
+    label = resource_label(kind, item)
+    # Apply to the clicked row and unmapped duplicates, preserving other explicit decisions.
+    for row in payload['entries']:
+        if row['kind'] != kind or position_key(row['name']) != position_key(entry['name']):
+            continue
+        field = f"map_{row['row']}"
+        if str(row['row']) == index or not (data.get(field) or data.get(f"skip_{row['row']}")):
+            data[field] = label
+    data.pop(f'skip_{index}', None)
+    return item
+
+
 @login_required
 @require_http_methods(['GET', 'POST'])
 def import_sheet(request, pk=None):
@@ -225,9 +256,23 @@ def import_sheet(request, pk=None):
                 if payload['scope'] != scope or any(e['kind'] not in allowed for e in payload['entries']):
                     raise PermissionDenied
                 data = request.POST
+                if (action or '').startswith('external_'):
+                    index = action.removeprefix('external_')
+                    data = data.copy()
+                    ctx['external_index'] = index
+                    try:
+                        item = add_external(user, obj, schedule, payload, data, index)
+                        ctx['external_saved'] = item.name
+                    except ValidationError as exc:
+                        ctx['external_error'] = ' '.join(exc.messages)
+                    except IntegrityError:
+                        ctx['external_error'] = 'Не удалось сохранить ресурс. Проверьте название в справочнике.'
             result = review(user, obj, payload, data)
             dates = sorted({e['month'] for e in payload['entries']})
             for line in result['lines']:
+                if obj.is_external and line['kind'] in ('equipment', 'labor'):
+                    line['external_name'] = request.POST.get(f"external_name_{line['row']}", line['name'])
+                    line['external_current'] = str(line['row']) == ctx.get('external_index')
                 cells = {c['month']: c for c in line['values']}
                 line['cells'] = [cells.get(d) for d in dates]
             replace = request.POST.get('replace') == 'on'

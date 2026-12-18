@@ -23,6 +23,20 @@
       <option value="">Выберите из справочника</option>
       {% if line.selected %}<option selected value="{{ line.selected }}">{{ line.selected }}</option>{% endif %}
     </select>
+    {% if payload.daily and object.is_external and line.kind != 'work' %}
+    <div id="external-{{ line.row }}" style="scroll-margin-top: 8rem">
+      <details class="mt-1" {% if line.external_current and external_error %}open{% endif %}>
+        <summary class="text-primary">+ {% if line.kind == 'equipment' %}Внешняя техника{% else %}Внешняя должность{% endif %}</summary>
+        <label class="d-block mt-1">Название у подрядчика
+          <input class="form-control form-control-sm" name="external_name_{{ line.row }}" maxlength="150" value="{{ line.external_name }}">
+        </label>
+        <small class="d-block my-1">Запись сохранится в справочнике сразу. Совпадающие строки без выбора заполнятся автоматически.</small>
+        <button type="submit" name="action" value="external_{{ line.row }}" formaction="#external-{{ line.row }}" class="btn btn-sm btn-outline-primary">Сохранить и выбрать</button>
+        {% if line.external_current and external_error %}<div role="alert" class="text-danger">{{ external_error }}</div>{% endif %}
+      </details>
+      {% if line.external_current and external_saved %}<small class="text-success" role="status">Выбрано из внешних ресурсов — {{ external_saved }}</small>{% endif %}
+    </div>
+    {% endif %}
     {% if line.count_unit %}
       <label data-set-confirm {% if not line.target_unit %}hidden{% endif %}>
         <input type="checkbox" name="confirm_set_{{ line.row }}" value="{{ line.selected }}" {% if line.confirmed %}checked{% endif %}>

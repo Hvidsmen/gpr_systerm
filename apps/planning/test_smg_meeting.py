@@ -114,3 +114,53 @@ class SheetTests(TestCase):
         menu = detail.content.decode().split('id="smg-more-actions"', 1)[1].split('</div>', 1)[0]
         self.assertIn(f'href="{self.plan}">Загрузить план из Excel</a>', menu)
         self.assertContains(self.client.get(self.plan), 'План СМГ из Excel')
+
+    def test_external_equipment_deduplication_and_edits(self):
+        from django.core import signing
+        from .smg_meeting import SALT
+        from apps.resources.models import EquipmentType
+        self.client.force_login(self.planner)
+        self.obj.is_external = True
+        self.obj.save()
+        data = self.preview(self.plan)
+        payload = signing.loads(data['preview_token'], salt=SALT)
+        source = next(r for r in payload['entries'] if r['row']==10 and r['column']==1)
+        payload['entries'] = [dict(source, row=i, name='КТМ-10В',quantity=str(q))
+                              for i,q in [(30,3),(32,1),(34,1),(36,1),(38,1)]]
+        data.update(action='external_30',preview_token=signing.dumps(payload,salt=SALT),
+                    external_name_30=' КТМ-10В ',skip_36='on',map_38=data['map_10'],amount_30_1='4')
+        response = self.client.post(self.plan,data)
+        self.assertContains(response,'Внешняя техника')
+        self.assertFalse(self.schedule.entries.exists())
+        self.assertEqual(response.context['issues'],0)
+        lines = list(response.context['lines'])
+        self.assertTrue(all(line['selected']==lines[0]['selected'] for line in lines[:3]))
+        self.assertTrue(lines[3]['skip'])
+        self.assertEqual(lines[4]['selected'],data['map_10'])
+        self.assertEqual(Decimal(response.context['resolved'][0]['quantity']),6)
+        self.client.post(self.plan,data)
+        self.assertIsNone(EquipmentType.objects.get(company=self.company,name='КТМ-10В',is_external=True).parent)
+        data.update(action='apply',amount_30_1='3',skip_38='on')
+        for line in lines[:3]:
+            data[f"map_{line['row']}"]=line['selected']
+        self.assertEqual(self.client.post(self.plan,data).status_code,302)
+        self.assertEqual(Decimal(self.schedule.entries.get().rows[0]['planned_count']),5)
+
+    def test_external_labor_and_internal_guard(self):
+        from apps.resources.models import Brigade
+        self.client.force_login(self.admin)
+        data = self.preview(self.plan)
+        data.update(action='external_7',external_name_7='Мастер подрядчика')
+        self.assertEqual(self.client.post(self.plan,data).status_code,403)
+        self.obj.is_external = True
+        self.obj.save()
+        data = self.preview(self.day)
+        data.update(action='external_5')
+        self.assertEqual(self.client.post(self.day,data).status_code,403)
+        data.update(action='external_8',external_name_8='Мастер подрядчика')
+        result = self.client.post(self.day,data)
+        self.assertContains(result,'Внешняя должность')
+        self.assertFalse(LaborFact.objects.exists())
+        data.update(action='apply',map_8=next(r['selected'] for r in result.context['lines'] if r['row']==8))
+        self.assertEqual(self.client.post(self.day,data).status_code,302)
+        self.assertEqual(LaborFact.objects.get().brigade,Brigade.objects.get(name='Мастер подрядчика',is_external=True))

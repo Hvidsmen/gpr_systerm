@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from apps.resources.models import Brigade, EquipmentType
 from apps.resources.position_catalog import position_key
+from apps.resources.external_catalog import external_resource
 from .dispatch import plans, record_section_change
 from .models import EmployeeActivity, EquipmentActivity, LaborFact, EquipmentFact, FactSectionDay
 
@@ -92,19 +93,7 @@ def resource_day(request, context, obj, day, section, bound):
                         continue
                     pk = row['resource']
                     if pk is None:
-                        name = ' '.join(row['name'].split())
-                        matches = [r for r in available.values() if r.is_external and position_key(r.name) == position_key(name)]
-                        if len(matches) > 1:
-                            raise ValidationError('Есть несколько внешних позиций с таким названием. Выберите из списка.')
-                        if not matches and any(
-                            position_key(existing) == position_key(name)
-                            for existing in model.objects.filter(company=obj.company, is_external=True, is_active=False)
-                            .values_list('name', flat=True)
-                        ):
-                            raise ValidationError('Такая внешняя позиция неактивна или на проверке. Проверьте справочник.')
-                        item = matches[0] if matches else model.objects.create(company=obj.company, name=name, is_external=True)
-                        pk = item.pk
-                        available[pk] = item
+                        pk = external_resource(obj.company, model, row['name'], available).pk
                     if pk not in available or pk in values:
                         raise ValidationError('Позиция уже введена или недоступна. Проверьте список.')
                     values[pk] = row['count']
