@@ -26,7 +26,7 @@ class RevenueProductivityTests(TestCase):
             company=cls.company, construction_object=cls.obj, month=fixtures.JAN,
             revision=1, status="APPLIED", created_by=cls.planner,
         )
-        # The simple work costs 10 ₽ per unit. The third day is still in progress.
+        # The simple work costs 10 ₽ per unit. Work facts cover the first two days.
         DailyScheduleEntry.objects.create(
             schedule=cls.schedule, key=f"work:{cls.simple.pk}", kind="work",
             label=cls.simple.name, metadata=work_specification(cls.simple),
@@ -35,7 +35,7 @@ class RevenueProductivityTests(TestCase):
                 for day, qty in zip(cls.days, (12, 48, 92))
             ],
         )
-        for day, qty in zip(cls.days, (10, 30, 40)):
+        for day, qty in zip(cls.days[:2], (10, 30)):
             DailyFact.objects.create(
                 company=cls.company, project_work=cls.simple, date=day, actual_quantity=qty,
             )
@@ -101,7 +101,27 @@ class RevenueProductivityTests(TestCase):
         self.assertEqual(rows[0], ("Весь персонал", 12, 10, 50, 40, 80, -10))
         self.assertEqual(rows[1], ("Без ИТР и вспомогательного персонала", 6, 4, 100, 100, 100, 0))
 
+    def test_today_with_work_fact_uses_today_for_revenue_resources_and_rates(self):
+        DailyFact.objects.create(
+            company=self.company, project_work=self.simple, date=self.days[-1], actual_quantity=40,
+        )
+        self.workers(self.brigade, (1, 5, 9), (2, 2, 6))
+        report = build_dashboard(
+            self.planner, {"start": self.days[0], "end": self.days[-1], "mode": "smg"},
+            today=self.days[-1],
+        )
+        self.assertEqual(report["cutoff"], self.days[-1])
+        self.assertEqual(report["resource_cutoff"], self.days[-1])
+        self.assertEqual(report["resources"]["labor"]["fact"], 6)
+        rate = report["productivity"]["all"]
+        self.assertEqual((rate["plan_days"], rate["fact_days"]), (15, 10))
+        self.assertEqual((rate["plan_revenue"], rate["fact_revenue"]), (1520, 800))
+        self.assertEqual(rate["fact"], 80)
+
     def test_closed_period_uses_the_selected_days_including_the_last_day(self):
+        DailyFact.objects.create(
+            company=self.company, project_work=self.simple, date=self.days[-1], actual_quantity=40,
+        )
         self.workers(self.brigade, (1, 5, 9), (2, 2, 6))
         result = self.productivity(today=fixtures.FEB, start=self.days[1])["direct"]
         self.assertEqual((result["plan_days"], result["fact_days"]), (14, 8))

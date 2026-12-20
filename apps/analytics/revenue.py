@@ -202,14 +202,28 @@ def productivity(daily, resource_objects, cutoff):
     return {"all": rates(labor), "direct": rates(direct)}
 
 
+def comparison_cutoff(report, start, end, today):
+    """Use today's plan only after a fact was entered for a work in this report."""
+    if not start <= today <= end:
+        return min(today, end)
+    index = (today - start).days
+    # The daily matrix already applies permissions, work filters and rollups.
+    # A recorded zero (including an unfinished package) counts as a fact.
+    if any(
+        row["cells"][index]["fact"] is not None
+        for obj in report["objects"]
+        for row in rows_in(obj["sections"][0]["groups"])
+    ):
+        return today
+    return today - timedelta(days=1)
+
+
 def build_dashboard(user, filters, today=None):
     started = perf_counter()
     log = logging.getLogger("gpr.report")
     log.warning("GPR revenue: work matrix %s — %s", filters["start"], filters["end"])
     start, end = filters["start"], filters["end"]
     current_day = today or timezone.localdate()
-    cutoff = min(current_day, end)
-    resource_cutoff = min(current_day - timedelta(days=1), end) if (start.year, start.month) == (current_day.year, current_day.month) else cutoff
     days = days_between(start, end)
     smg = filters.get("mode", "smg") == "smg"
     overrides = None
@@ -224,6 +238,7 @@ def build_dashboard(user, filters, today=None):
         source_overrides=overrides,
     )
     log.warning("GPR revenue: work matrix ready %.1fs", perf_counter()-started)
+    cutoff = comparison_cutoff(report, start, end, current_day)
     work_ids = {int(row["key"].split("-w")[1]) for obj in report["objects"]
                 for row in rows_in(obj["sections"][0]["groups"])}
     catalog = {
@@ -367,7 +382,8 @@ def build_dashboard(user, filters, today=None):
         "start": start,
         "end": end,
         "cutoff": cutoff,
-        "future": cutoff < start,
+        "future": current_day < start,
+        "waiting_for_today": start <= current_day <= end and cutoff < current_day,
         "daily": total_daily,
         **metrics(total_daily, cutoff),
     }
@@ -376,14 +392,14 @@ def build_dashboard(user, filters, today=None):
     log.warning("GPR revenue: work metrics ready %.1fs; works=%s", perf_counter()-started, len(all_rows))
     # Snapshot values, never sum headcounts or fuel balance across dates.
     resource_objects = []
-    data["resource_cutoff"] = resource_cutoff
-    if cutoff >= start:
+    data["resource_cutoff"] = cutoff
+    if current_day >= start:
         resource_report = build_matrix(
             user, {**filters, "start": start, "end": end, "daily": True,
                    "month": None, "dashboard_compact": True, "sections": ["labor", "equipment", "fuel"]},
             source_overrides=overrides,
         )
-        cutoff_index = (resource_cutoff - start).days
+        cutoff_index = (cutoff - start).days
         for original in resource_report["objects"]:
             obj = {**original, "sections": [section for section in original["sections"] if section["kind"] != "works"]}
             for section in obj["sections"]:
@@ -426,8 +442,8 @@ def build_dashboard(user, filters, today=None):
     data["resources"] = resource_totals(
         [r for obj in resource_objects for r in obj["rows"]]
     )
-    data["productivity"] = productivity(total_daily, resource_objects, resource_cutoff)
-    data["resource_sections"] = resource_sections(resource_objects, data["resources"], days, resource_cutoff, smg=smg)
+    data["productivity"] = productivity(total_daily, resource_objects, cutoff)
+    data["resource_sections"] = resource_sections(resource_objects, data["resources"], days, cutoff, smg=smg)
     log.warning("GPR revenue: dashboard data ready %.1fs", perf_counter()-started)
     return data
 

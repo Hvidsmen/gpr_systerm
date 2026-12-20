@@ -190,7 +190,7 @@ class RevenueTests(TestCase):
         self.assertEqual(row["volume_plan"], D(300))
         self.assertEqual(row["volume_fact"], D(4))
         self.assertEqual(row["volume_deviation"], row["volume_fact"] - row["volume_plan_to_date"])
-        self.assertEqual(row["volume_plan_to_date"], sum((cell["plan_quantity"] or 0 for cell in row["daily"] if cell["date"] <= date(2026, 1, 15)), D(0)))
+        self.assertEqual(row["volume_plan_to_date"], sum((cell["plan_quantity"] or 0 for cell in row["daily"] if cell["date"] <= date(2026, 1, 14)), D(0)))
         self.assertEqual(row["group"], work.section.name)
         self.assertEqual(list(report["objects"][0]["groups"]), [work.section.name])
         self.assertEqual(report["percent_date"], D(80) / report["plan_to_date"] * 100)
@@ -201,6 +201,17 @@ class RevenueTests(TestCase):
         workspace.baseline_version.refresh_from_db()
         self.assertEqual(workspace.baseline_version.snapshot, frozen)
         self.assertEqual(work.price_history.count(), 2)
+
+    def test_gpr_plan_to_date_excludes_today_without_fact_but_keeps_full_period(self):
+        self.approve(self.create([self.simple]).baseline_version)
+        report = build_dashboard(self.planner, self.data(), today=JAN.replace(day=6))
+        work = report["works"][0]
+        self.assertGreater(work["daily"][5]["plan"], 0)
+        through_yesterday = sum(day["plan"] or 0 for day in work["daily"][:5])
+        self.assertGreater(through_yesterday, 0)
+        self.assertEqual(report["plan_to_date"], through_yesterday)
+        self.assertEqual(work["plan_to_date"], through_yesterday)
+        self.assertEqual(report["plan"], sum(day["plan"] or 0 for day in work["daily"]))
 
     def test_composite_is_counted_once_and_uses_prior_history(self):
         workspace = self.create([self.composite])
@@ -275,7 +286,7 @@ class RevenueTests(TestCase):
         self.assertEqual(sections["labor"]["objects"][0]["groups"][0]["total"]["plan"], D(10))
         current = build_dashboard(self.planner, self.data(), today=JAN.replace(day=15))
         self.assertEqual(current["resource_cutoff"], JAN.replace(day=14))
-        self.assertEqual(current["cutoff"], JAN.replace(day=15))
+        self.assertEqual(current["cutoff"], JAN.replace(day=14))
         self.assertEqual(current["resources"]["labor"]["plan"], D(10))
         self.assertIsNone(current["resources"]["labor"]["fact"])
         partial_period = build_dashboard(self.planner, self.data(), today=JAN)

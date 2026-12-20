@@ -3,7 +3,7 @@
 {% block extra_css %}<link href="{% static 'analytics/revenue.css' %}?v=tree19" rel="stylesheet">{% endblock %}
 {% block content %}
 <div class="revenue-dashboard">
-<header class="d-flex justify-content-between align-items-center mb-3"><h1 class="h3 mb-0">План/Факт дашборд</h1><button type="button" class="btn btn-outline-secondary btn-sm" data-dashboard-print>Печать / PDF</button>{% if cutoff %}<span class="text-muted">Дата среза: <strong>{{ cutoff|date:'d.m.Y' }}</strong></span>{% endif %}</header>
+<header class="d-flex justify-content-between align-items-center mb-3"><h1 class="h3 mb-0">План/Факт дашборд</h1><button type="button" class="btn btn-outline-secondary btn-sm" data-dashboard-print>Печать / PDF</button>{% if cutoff and cutoff >= start %}<span class="text-muted">Дата среза: <strong>{{ cutoff|date:'d.m.Y' }}</strong></span>{% endif %}</header>
 <form method="get" class="card p-3 mb-3" id="revenue-filters">
 <input type="hidden" name="layout" value="{{ layout }}">
 <input type="hidden" name="staff" value="direct"{% if request.GET.staff != 'direct' %} disabled{% endif %}>
@@ -19,11 +19,12 @@
 <details class="mt-2"><summary>Фильтры работ и ресурсов</summary><div class="revenue-filters mt-2">{% for field in form %}{% if field.name == 'works_q' or field.name == 'work_group' or field.name == 'work_kind' or field.name == 'labor_q' or field.name == 'macro_group' or field.name == 'brigade_group' or field.name == 'equipment_q' or field.name == 'equipment_category' or field.name == 'fuel_type' %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div></details>{{ form.non_field_errors }}
 </form>
 {% if form.errors %}<div class="alert alert-danger">Исправьте фильтры, чтобы построить дашборд.</div>{% else %}
-{% if future %}<div class="alert alert-info">Выбранный период ещё не начался. Факт за него отсутствует; ресурсы на будущую дату не показываются.</div>{% endif %}
+{% if future %}<div class="alert alert-info">Выбранный период ещё не начался. Факт и ресурсы за будущие дни не показываются.</div>
+{% elif waiting_for_today %}<p class="small text-muted">По выбранным работам пока нет факта за сегодня. {% if cutoff >= start %}План и факт сравниваются по {{ cutoff|date:'d.m.Y' }} включительно.{% else %}Сравнение появится после ввода факта.{% endif %}</p>{% endif %}
 <div class="revenue-kpis">
 <div class="revenue-kpi"><span>План всего периода</span><strong>{% if smg and plan == None %}Нет СМГ{% else %}{{ plan|money }} ₽{% endif %}</strong><small>{{ start|date:'d.m.Y' }} — {{ end|date:'d.m.Y' }}</small></div>
-<div class="revenue-kpi"><span>План на дату</span><strong>{% if smg and plan_to_date == None and not future %}Нет СМГ{% else %}{{ plan_to_date|money }} ₽{% endif %}</strong><small>До {{ cutoff|date:'d.m.Y' }} включительно</small></div>
-<div class="revenue-kpi teal"><span>Факт на дату</span><strong>{{ fact|money }} ₽</strong><small>С начала выбранного периода</small></div>
+<div class="revenue-kpi"><span>План на дату</span><strong>{% if cutoff < start %}—{% elif smg and plan_to_date == None %}Нет СМГ{% else %}{{ plan_to_date|money }} ₽{% endif %}</strong><small>{% if cutoff >= start %}По {{ cutoff|date:'d.m.Y' }} включительно{% else %}Нет дней для сравнения{% endif %}</small></div>
+<div class="revenue-kpi teal"><span>Факт на дату</span><strong>{% if cutoff < start %}—{% else %}{{ fact|money }} ₽{% endif %}</strong><small>С начала выбранного периода</small></div>
 <div class="revenue-kpi teal"><span>Выполнение на дату</span><strong>{{ percent_date|percent }}</strong><small>Факт / план на дату</small></div>
 <div class="revenue-kpi purple"><span>Выполнение всего периода</span><strong>{{ percent_full|percent }}</strong><small>Факт / план всего периода</small></div>
 <div class="revenue-kpi"><span>Отклонение на дату</span><strong class="{% if delta < 0 %}text-danger{% endif %}">{{ delta|money }}{% if delta != None %} ₽{% endif %}</strong><small>Факт − план на дату</small></div>
