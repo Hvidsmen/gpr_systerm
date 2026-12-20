@@ -15,6 +15,7 @@ from apps.works.unit_aliases import aliases
 from core.excel_mapping import matches_name, name_key
 from .gpr_excel import number
 from .models import WorkMonthAllocation
+from .smg_mapping_memory import load_choices, source_key
 from .suzun_excel import facility
 
 KINDS = {'work': 'Работы', 'labor': 'Персонал', 'equipment': 'Техника для планирования'}
@@ -99,6 +100,7 @@ def auto_choice(row, options):
 
 def review(user, obj, payload, data=None, *, inherited=None):
     choices, unit_key = catalogs(user, obj, inherited=inherited)
+    previous = load_choices(user, obj) if payload.get('daily') else {}
     if payload.get('daily'):
         # Daily cells belong to individual work items, never to their subtotal.
         for key, options in choices.items():
@@ -135,11 +137,20 @@ def review(user, obj, payload, data=None, *, inherited=None):
         options = choices[key]
         manual = manual_choices.get(key, {})
         if index not in lines:
-            matches = auto_choice(entry, options)
-            suggested = matches[0] if len(matches) == 1 else ''
+            source = source_key(entry, key[1]) if payload.get('daily') else None
+            if source in previous:
+                # Resolve IDs against today's permitted choices only. A stale
+                # assignment must not silently switch to a similar name.
+                matches = []
+                suggested = next((label for group in (options, manual)
+                                  for label, (model, item, _) in group.items()
+                                  if previous[source] == [model, item.pk]), '')
+            else:
+                matches = auto_choice(entry, options)
+                suggested = matches[0] if len(matches) == 1 else ''
             selected = data.get(f'map_{index}', '') if data is not None else suggested
-            if kind == 'work' and payload.get('daily') and selected not in options and selected not in manual:
-                # Never echo a stale or out-of-scope work as a selected option.
+            if payload.get('daily') and selected not in options and selected not in manual:
+                # Never echo a stale or out-of-scope choice as a selected option.
                 selected = ''
             if kind == 'equipment' and selected not in options:
                 selected = ''
@@ -147,13 +158,19 @@ def review(user, obj, payload, data=None, *, inherited=None):
             list_id = 'work-directory' if kind == 'work' else lists.setdefault(key, f'catalog-{len(lists)}')
             line = lines[index] = dict(entry, selected=selected, skip=skip, catalog=list_id, unit_key=key[1],
                                       count_unit=key in manual_choices, values=[], errors=[], suggested=suggested, label=KINDS[kind])
+            if payload.get('daily'):
+                line['source_key'] = source
+                line['remembered'] = source in previous and bool(suggested) and selected == suggested
             if selected in manual:
                 line['target_unit'] = manual[selected][1].unit
-                line['confirmed'] = data.get(f'confirm_set_{index}') == selected
+                line['confirmed'] = data is not None and data.get(f'confirm_set_{index}') == selected
                 if not skip and not line['confirmed']:
                     line['errors'].append(f'Подтвердите объёмы в «{line["target_unit"]}».')
             elif not skip and selected not in options:
-                if not options and manual:
+                if source in previous and not suggested:
+                    reason = ('Ранее выбраны разные позиции. Уточните соответствие.'
+                              if previous[source] is None else 'Прошлый выбор недоступен. Выберите другую позицию.')
+                elif not options and manual:
                     reason = 'Выберите работу и проверьте объёмы в единицах справочника.'
                 elif not options and kind == 'work':
                     if not directory:
@@ -190,6 +207,8 @@ def review(user, obj, payload, data=None, *, inherited=None):
         if (not quantity and not payload.get('daily')) or line['selected'] not in options:
             continue
         target_type, target, _ = options[line['selected']]
+        if payload.get('daily'):
+            line['matched_target'] = target_type, target.pk
         identity = target_type, target.pk, col
         if kind in ('equipment', 'labor') and identity in resources:
             resource = resources[identity]

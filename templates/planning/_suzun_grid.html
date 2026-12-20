@@ -23,6 +23,7 @@
       <option value="">Выберите из справочника</option>
       {% if line.selected %}<option selected value="{{ line.selected }}">{{ line.selected }}</option>{% endif %}
     </select>
+    {% if line.remembered %}<small class="text-success" data-remembered-match>Выбрано ранее</small>{% endif %}
     {% if payload.daily and object.is_external and line.kind != 'work' %}
     <div id="external-{{ line.row }}" style="scroll-margin-top: 8rem">
       <details class="mt-1" {% if line.external_current and external_error %}open{% endif %}>

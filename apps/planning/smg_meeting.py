@@ -36,6 +36,7 @@ from .daily_schedule import bounds
 from .daily_schedule_table import locked, save_table, add_entry
 from .meeting_import import meeting_book, parse_sheet
 from .models import DailySchedule, DailyScheduleEntry, SubobjectWorkOrigin
+from .smg_mapping_memory import remember_choices
 from .suzun_excel import UZA, facility
 from .suzun_mapping import review, KINDS, resource_label
 
@@ -213,6 +214,7 @@ def write_day(request, obj, day, rows, replace):
         model, lookup, field = fact_identity(obj, row)
         fact = model.objects.select_for_update().filter(company=user.company, **lookup).first()
         if fact and not replace:
+            row['kept'] = True
             continue
         if not fact:
             fact = model(company=user.company, **lookup)
@@ -414,6 +416,7 @@ def import_sheet(request, pk=None):
                         count = len(rows)
                     else:
                         count = write_period(request, obj, rows, replace)
+                    remember_choices(user, obj, result['lines'], rows)
                 message = f'Лист «{payload["sheet"]}». Записано значений — {count} из {len(rows)}.'
                 if not schedule:
                     # A sheet may end before the requested period. Open a day

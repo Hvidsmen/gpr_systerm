@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/smg_meeting.js' %}?v=period-3"></script>
+{% block extra_js %}<script defer src="{% static 'planning/smg_meeting.js' %}?v=choices-1"></script>
 <script defer src="{% static 'planning/suzun_preview.js' %}"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">{% if schedule %}План СМГ из Excel · ред. {{ schedule.revision }}{% else %}Факт из Excel за день или период{% endif %}</h1>
@@ -64,7 +64,7 @@
   {% endif %}
 </div>
 {% endif %}
-<p>Выберите соответствие в справочнике или пропустите строку. Одинаковые должности и виды техники суммируются за каждый день. Пустые ячейки пропускаются, явный ноль учитывается.</p>
+<p>После загрузки ваш выбор запомнится для плана и факта этого объекта. Сопоставления можно изменить или пропустить строку. Одинаковые должности и виды техники суммируются за каждый день. Пустые ячейки пропускаются, явный ноль учитывается.</p>
 {% if schedule %}
 <p>В черновике обновятся заполненные дни. Недостающие позиции из справочника добавятся в СМГ.</p>
 {% else %}

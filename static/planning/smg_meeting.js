@@ -1,4 +1,9 @@
 (() => {
+  for (const note of document.querySelectorAll('[data-remembered-match]')) {
+    const select = note.closest('td').querySelector('select');
+    const initial = select.value;
+    select.addEventListener('change', () => { note.hidden = select.value !== initial; });
+  }
   for (const claim of document.querySelectorAll('input[data-workspace][data-day]')) {
     const {workspace, object, day} = claim.dataset;
     claim.value = sessionStorage.getItem(`production-session:${workspace}:${object}:${day}`) || '';

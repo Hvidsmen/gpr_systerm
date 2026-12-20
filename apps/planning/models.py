@@ -1244,6 +1244,23 @@ class WorkCarryover(BaseCompanyModel):
         constraints = [models.UniqueConstraint(fields=['version','month','work'], name='unique_work_carryover_month')]
 
 
+class SmgImportChoices(BaseCompanyModel):
+    """Last confirmed Excel matches, shared by a user's plan and fact imports."""
+
+    user = models.ForeignKey('accounts.User', on_delete=models.CASCADE)
+    project = models.ForeignKey('projects.Project', on_delete=models.CASCADE)
+    construction_object = models.ForeignKey('projects.ConstructionObject', on_delete=models.CASCADE)
+    choices = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'user', 'project', 'construction_object'],
+                name='unique_smg_import_choices',
+            ),
+        ]
+
+
 class DailySchedule(BaseCompanyModel):
     name = models.CharField('Название варианта', max_length=150, blank=True)
     is_archived = models.BooleanField('В архиве списка', default=False, db_index=True)
