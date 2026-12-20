@@ -1,0 +1,28 @@
+{% load revenue_tags l10n %}
+<details class="resource-site mb-2">
+  <summary data-resource-plan="{{ position.total.plan|default_if_none:''|unlocalize }}"
+           data-resource-fact="{{ position.total.fact|default_if_none:''|unlocalize }}"
+           data-resource-select="{{ position.trend }}" data-resource-label="{{ position.label }} · {{ position.group }}">
+    <strong>{{ position.label }}</strong>
+    <small class="text-muted">{{ position.group }} · {{ position.unit }}</small>
+    <span class="resource-summary">
+      План {{ position.total.plan|resource_number:section.kind }} · Факт {{ position.total.fact|resource_number:section.kind }} ·
+      <span class="{% if position.total.delta < 0 %}text-danger{% elif position.total.delta > 0 %}text-success{% endif %}">Δ {{ position.total.delta|resource_number:section.kind }}</span>
+    </span>
+  </summary>
+  <div class="resource-sites" data-position-sites>
+    {% for site in position.sites %}
+    <div class="resource-position">
+      <button type="button" class="resource-position-values resource-select-row" data-resource-select="{{ site.trend }}"
+              data-resource-label="{{ position.label }} · {{ position.group }} · {{ site.label }}" data-share-label="{{ site.label }}"
+              data-resource-plan="{{ site.total.plan|default_if_none:''|unlocalize }}"
+              data-resource-fact="{{ site.total.fact|default_if_none:''|unlocalize }}">
+        <strong>{{ site.label }}</strong><span>{{ position.unit }}</span>
+        <span>План {{ site.total.plan|resource_number:section.kind }}</span>
+        <span>Факт {{ site.total.fact|resource_number:section.kind }}</span>
+        <span class="{% if site.total.delta < 0 %}text-danger{% elif site.total.delta > 0 %}text-success{% endif %}">Δ {{ site.total.delta|resource_number:section.kind }}</span>
+      </button>
+    </div>
+    {% endfor %}
+  </div>
+</details>

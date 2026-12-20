@@ -1,24 +1,36 @@
 {% if resource_sections %}
-{% with layout=request.GET.resource_layout %}
-<section aria-label="Ресурсы за период" id="revenue-resources">
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+{% with layout=resource_layout|default:"project" %}
+<section class="card p-3 mb-3" aria-label="Ресурсы за период" id="revenue-resources">
+  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
     <h2 class="h5 mb-0">Ресурсы</h2>
+    <a class="btn btn-sm btn-outline-primary" href="{{ resource_export_url }}" data-resource-export>Экспорт Excel</a>
+  </div>
+  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
     <div class="btn-group btn-group-sm" role="group" aria-label="Вид ресурсов">
-      <button type="button" class="btn {% if layout == 'group' %}btn-outline-primary{% else %}btn-primary{% endif %}"
-              data-resource-layout="project" aria-pressed="{% if layout == 'group' %}false{% else %}true{% endif %}">По проектам</button>
-      <button type="button" class="btn {% if layout == 'group' %}btn-primary{% else %}btn-outline-primary{% endif %}"
-              data-resource-layout="group" aria-pressed="{% if layout == 'group' %}true{% else %}false{% endif %}">Без проекта</button>
+      {% for value,option in resource_layouts.items %}
+      <button type="button" class="btn {% if layout == value %}btn-primary{% else %}btn-outline-primary{% endif %}"
+              data-resource-layout="{{ value }}" title="{{ option.1 }}" data-reset="{{ option.2 }}" data-shares="{{ option.3 }}"
+              aria-pressed="{% if layout == value %}true{% else %}false{% endif %}">{{ option.0 }}</button>
+      {% endfor %}
+    </div>
+    <div class="d-flex gap-2">
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-expand>Развернуть всё</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-collapse>Свернуть всё</button>
     </div>
   </div>
-  <p class="text-muted small">Динамика за выбранный период. Карточки и итоги — на {{ resource_cutoff|date:'d.m.Y' }}. План — линия, факт — столбцы.</p>
+  <p class="small text-muted mt-2 mb-1" data-resource-path aria-live="polite">{{ resource_path }}</p>
+  <p class="small text-muted mb-3">Динамика за выбранный период. Карточки и итоги — на {{ resource_cutoff|date:'d.m.Y' }}. План — линия, факт — столбцы.</p>
   {% for section in resource_sections %}
-  <section class="card p-3 mb-3 resource-section" data-resource-kind="{{ section.kind }}" data-resource-cutoff="{{ resource_cutoff|date:'d.m.Y' }}">
-    <h3 class="h4">{{ section.label }}</h3>
+  <section class="resource-section border-top pt-3 mb-3" data-resource-kind="{{ section.kind }}" data-resource-cutoff="{{ resource_cutoff|date:'d.m.Y' }}">
+    <h3 class="h6">{{ section.label }}</h3>
     <div class="resource-content-layout">
       <div class="resource-details-layout mt-3">
         <div class="resource-table-total">{% include 'analytics/resource_card.html' with label=section.label cell=section.total kind=section.kind %}</div>
-        <div class="resource-sites" data-resource-view="project"{% if layout == 'group' %} hidden{% endif %}>
+        <div class="resource-sites" data-resource-view="project"{% if layout != 'project' %} hidden{% endif %}>
           {% for obj in section.objects %}{% include 'analytics/resource_site.html' %}{% endfor %}
+        </div>
+        <div data-resource-view="resource"{% if layout != 'resource' %} hidden{% endif %}>
+          {% for position in section.positions %}{% include 'analytics/resource_position.html' %}{% endfor %}
         </div>
         <div data-resource-view="group"{% if layout != 'group' %} hidden{% endif %}>
           {% for group in section.groups %}{% include 'analytics/resource_group.html' with group=group section=section obj=None only %}{% endfor %}
@@ -26,14 +38,14 @@
       </div>
       <div class="resource-sticky-header">
         <div class="d-flex justify-content-between align-items-center mb-2">
-          <span class="small text-muted" data-resource-caption>{{ section.label }} · {% if layout == 'group' %}Все группы{% else %}Все объекты{% endif %}</span>
-          <button type="button" class="btn btn-sm btn-outline-primary" data-resource-reset>{% if layout == 'group' %}Все группы{% else %}Все объекты{% endif %}</button>
+          <span class="small text-muted" data-resource-caption>{{ section.label }} · {{ resource_reset }}</span>
+          <button type="button" class="btn btn-sm btn-outline-primary" data-resource-reset>{{ resource_reset }}</button>
         </div>
         <div class="resource-overview">
           <div class="resource-graphs">
             <div class="resource-trend" data-resource-trend="{{ section.trend }}" aria-label="Динамика: {{ section.label }}"></div>
             <aside class="resource-share-panel">
-              <h4 class="h6" data-resource-share-title>{% if layout == 'group' %}Доли по группам{% else %}Доли по объектам{% endif %}</h4>
+              <h4 class="h6" data-resource-share-title>{{ resource_shares }}</h4>
               <p class="small text-muted">На {{ resource_cutoff|date:'d.m.Y' }}</p>
               <div class="btn-group btn-group-sm mb-3" aria-label="Доли ресурсов">
                 <button type="button" class="btn btn-primary" data-resource-share-mode="plan" aria-pressed="true">План</button>

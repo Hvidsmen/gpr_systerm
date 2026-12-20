@@ -511,34 +511,47 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
         total = resource_totals([{"kind": kind, "cell": row["total"]} for row in rows])[kind]
         return {"total": total, "trend": trend(rows)}
 
-    def combined_groups(nodes, kind):
-        # Merge matching paths in the filtered matrix, before site subtotals.
-        # The equipment label includes its number when tracked individually.
+    def combined_groups(nodes, kind, positions, path=()):
+        # Build both layouts from the same raw site rows, before any parent
+        # subtotals. Numbered machines already include the number in the label.
         by_name = defaultdict(list)
 
         def clean(text):
             return " ".join((text or "").split())
 
-        for node in nodes:
-            by_name[clean(node["label"]).casefold()].append(node)
+        for pk, node in nodes:
+            by_name[clean(node["label"]).casefold()].append((pk, node))
         result = []
         for matches in by_name.values():
+            label = clean(matches[0][1]["label"])
+            names = (*path, label)
             children = combined_groups(
-                [child for node in matches for child in node["children"]], kind,
+                [(pk, child) for pk, node in matches for child in node["children"]],
+                kind, positions, names,
             )
-            positions = defaultdict(list)
-            for node in matches:
+            by_resource = defaultdict(lambda: defaultdict(list))
+            for pk, node in matches:
                 for row in node["rows"]:
                     key = clean(row["label"]).casefold(), clean(row["unit"]).casefold()
-                    positions[key].append(row)
-            rows = [
-                {"label": clean(parts[0]["label"]), "unit": clean(parts[0]["unit"]), **summary(parts, kind)}
-                for _, parts in sorted(positions.items()) if any(active(part) for part in parts)
-            ]
+                    by_resource[key][pk].append(row)
+            rows = []
+            for _, by_site in sorted(by_resource.items()):
+                parts = [part for site_rows in by_site.values() for part in site_rows]
+                if not any(active(part) for part in parts):
+                    continue
+                values = summary(parts, kind)
+                item = {"label": clean(parts[0]["label"]), "unit": clean(parts[0]["unit"]), **values}
+                rows.append(item)
+                sites = [
+                    {"label": site_names[pk], **(values if len(by_site) == 1 else summary(site_rows, kind))}
+                    for pk, site_rows in by_site.items()
+                ]
+                sites.sort(key=lambda site: site["label"].casefold())
+                positions.append({**item, "group": " → ".join(names), "sites": sites})
             if rows or children:
                 result.append({
-                    "label": clean(matches[0]["label"]), "children": children, "rows": rows,
-                    **summary(rows_in(matches), kind),
+                    "label": label, "children": children, "rows": rows,
+                    **summary(rows_in([node for _, node in matches]), kind),
                 })
         return result
 
@@ -575,14 +588,18 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
         return sites, all_rows
 
     roots = object_tree(objects) if smg else objects
+    site_names = {obj["object"].pk: obj["name"] for obj in objects}
     sections = []
     for kind, label in [("labor", "Должность"), ("equipment", "Техника"), ("fuel", "ГСМ: остаток")]:
         sites, all_rows = resource_sites(roots, kind)
         if not sites:
             continue
-        source_groups = [group for obj in objects for section in obj["groups"]
+        source_groups = [(obj["object"].pk, group) for obj in objects for section in obj["groups"]
                          if section["kind"] == kind for group in section["groups"]]
+        positions = []
+        merged = combined_groups(source_groups, kind, positions)
+        positions.sort(key=lambda row: (row["label"].casefold(), row["group"].casefold(), row["unit"].casefold()))
         sections.append({"kind": kind, "label": label, "total": totals[kind],
                          "trend": trend(all_rows), "objects": sites,
-                         "groups": combined_groups(source_groups, kind)})
+                         "groups": merged, "positions": positions})
     return sections

@@ -32,9 +32,9 @@
       };
       const report = update(new URL(location.href));
       history.replaceState(history.state, '', report);
-      document.querySelectorAll('.revenue-table a[href],a[data-layout],a[data-revenue-export],.revenue-dashboard a[href*="return_to="]').forEach(link => {
+      document.querySelectorAll('.revenue-table a[href],a[data-layout],a[data-revenue-export],a[data-resource-export],.revenue-dashboard a[href*="return_to="]').forEach(link => {
         const url = new URL(link.href);
-        if (url.pathname === report.pathname || link.hasAttribute('data-revenue-export')) {
+        if (url.pathname === report.pathname || link.matches('[data-revenue-export],[data-resource-export]')) {
           link.href = update(url);
         } else if (url.searchParams.has('return_to')) {
           url.searchParams.set('return_to', report.pathname + report.search);
@@ -51,10 +51,12 @@
         item.classList.toggle('btn-outline-primary', item !== button);
         item.setAttribute('aria-pressed', String(item === button));
       });
-      filters.elements.resource_layout.disabled = layout !== 'group';
-      setReportOption('resource_layout', layout === 'group' ? layout : null);
+      filters.elements.resource_layout.value = layout;
+      filters.elements.resource_layout.disabled = layout === 'project';
+      document.querySelector('[data-resource-path]').textContent = button.title;
+      setReportOption('resource_layout', layout === 'project' ? null : layout);
       document.querySelectorAll('.resource-section').forEach(section => {
-        section.dispatchEvent(new CustomEvent('resource-layout-change', {detail: layout}));
+        section.dispatchEvent(new CustomEvent('resource-layout-change', {detail: button.dataset}));
       });
     }));
     const support = document.querySelector('[data-include-support]');

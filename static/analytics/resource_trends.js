@@ -39,12 +39,22 @@
     });
   }
   window.addEventListener('beforeprint',()=>document.querySelectorAll('[data-resource-trend]').forEach(draw));
+  const resources=document.getElementById('revenue-resources');
+  resources?.addEventListener('click',event=>{
+    const control=event.target.closest('[data-resource-expand],[data-resource-collapse]');
+    if(!control)return;
+    const open=control.hasAttribute('data-resource-expand');
+    resources.querySelectorAll('.resource-section').forEach(section=>{
+      section.dispatchEvent(new CustomEvent('resource-expand-all',{detail:open}));
+    });
+  });
   document.querySelectorAll('.resource-section').forEach(section=>{
     const target=section.querySelector('[data-resource-trend]');
     if(!target)return;
     const overall=target.dataset.resourceTrend;
     const reset=section.querySelector('[data-resource-reset]');
     const shareTitle=section.querySelector('[data-resource-share-title]');
+    let rootTitle=shareTitle.textContent;
     const totalFields=[...section.querySelectorAll('[data-resource-total]')];
     const totalLabel=section.querySelector('[data-resource-total-label]');
     const originalTotals=totalFields.map(field=>({field,text:field.textContent,negative:field.classList.contains('text-danger'),positive:field.classList.contains('text-success')}));
@@ -82,8 +92,7 @@
         delete target.dataset.rendered;
         draw(target);
       }
-      // The grouped view always compares top-level groups. A site may instead
-      // show the next level of its own project tree.
+      // When a resource is selected compare its sites, not unrelated resources.
       const site=selected?.closest('.resource-site');
       const level=site?.querySelector(':scope > .resource-sites')||site?.closest('.resource-sites')||rootSites;
       if(level!==shareSites){
@@ -97,8 +106,9 @@
       shareMode=mode;
       shareTarget.replaceChildren();
       const colors=['#087cff','#18b7a5','#8247fa','#ff9800','#26bdf5','#e76588','#718399'];
-      const rows=[...shareSites.querySelectorAll(':scope > details > summary[data-resource-select]')].map(summary=>({
-        summary,name:summary.dataset.resourceLabel,
+      shareTitle.textContent=shareSites.hasAttribute('data-position-sites')?'Доли по проектам':rootTitle;
+      const rows=[...shareSites.querySelectorAll(':scope > details > summary[data-resource-select],:scope > .resource-position > [data-resource-select]')].map(summary=>({
+        summary,name:summary.dataset.shareLabel||summary.dataset.resourceLabel,
         value:Number(mode==='plan'?summary.dataset.resourcePlan:summary.dataset.resourceFact)
       })).filter(row=>Number.isFinite(row.value)&&row.value>0).sort((a,b)=>b.value-a.value);
       const total=rows.reduce((sum,row)=>sum+row.value,0);
@@ -108,7 +118,7 @@
       const legend=document.createElement('div');legend.className='resource-share-legend';
       rows.forEach((row,index)=>{
         const share=row.value/total,color=colors[index%colors.length];
-        const choose=()=>{row.summary.parentElement.open=true;select(row.summary);};
+        const choose=()=>{row.summary.closest('details').open=true;select(row.summary);};
         const segment=node('circle',{cx:110,cy:110,r:76,fill:'none',stroke:color,'stroke-width':32,'stroke-dasharray':`${share*circumference} ${circumference}`,'stroke-dashoffset':-offset*circumference,transform:'rotate(-90 110 110)',tabindex:0,role:'button','aria-label':row.name});
         segment.setAttribute('data-chart-tooltip',`${row.name}\n${mode==='plan'?'План':'Факт'}: ${format(row.value)}\nДоля: ${format(share*100)}%`);
         segment.addEventListener('click',choose);segment.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();choose();}});chart.append(segment);offset+=share;
@@ -126,14 +136,26 @@
     }));
     shares('plan');
     section.addEventListener('resource-layout-change',event=>{
-      const grouped=event.detail==='group';
+      const {resourceLayout,shares,reset:resetLabel}=event.detail;
       section.querySelectorAll('[data-resource-view]').forEach(view=>{
-        view.hidden=view.dataset.resourceView!==event.detail;
+        view.hidden=view.dataset.resourceView!==resourceLayout;
         if(!view.hidden)rootSites=view;
       });
-      shareTitle.textContent=grouped?'Доли по группам':'Доли по объектам';
-      reset.textContent=grouped?'Все группы':'Все объекты';
+      rootTitle=shares;
+      reset.textContent=resetLabel;
       select(null);
+    });
+    // Programmatic <details> toggles dispatch async events. Expanding the
+    // whole tree must not select the last opened resource or redraw every chart.
+    const bulkToggles=new WeakSet();
+    section.addEventListener('resource-expand-all',event=>{
+      const open=event.detail;
+      rootSites.querySelectorAll('details').forEach(details=>{
+        if(details.open===open)return;
+        bulkToggles.add(details);
+        details.open=open;
+      });
+      if(!open)select(null);
     });
     section.addEventListener('click',event=>{
       if(event.target.closest('[data-resource-reset]')){select(null);return;}
@@ -142,7 +164,7 @@
     });
     section.addEventListener('toggle',event=>{
       const details=event.target;
-      if(details.tagName!=='DETAILS'||!rootSites.contains(details))return;
+      if(details.tagName!=='DETAILS'||bulkToggles.delete(details)||!rootSites.contains(details))return;
       const summary=details.querySelector(':scope > summary[data-resource-select]');
       if(!summary)return;
       if(details.open){select(summary);return;}

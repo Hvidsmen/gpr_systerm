@@ -57,6 +57,14 @@
   #gpr-print-document .revenue-node { min-width:0; }
 }
 [data-resource-view="group"] > .resource-group{margin:0 0 10px!important}
+#revenue-resources .resource-section:last-child{margin-bottom:0!important}
+#revenue-resources [data-resource-caption],#revenue-resources .resource-site{overflow-wrap:anywhere}
+#revenue-resources [data-resource-reset]{flex-shrink:0;margin-left:10px}
+#revenue-resources [data-resource-view="resource"] summary>strong{min-width:0;margin-right:8px}
+@media(max-width:480px){
+  #revenue-resources .btn-group[aria-label="Вид ресурсов"]{width:100%}
+  #revenue-resources [data-resource-layout]{padding:6px 4px;line-height:1.2}
+}
 
 @media screen {
   [data-revenue-sticky-header] > thead {

@@ -17,6 +17,13 @@ from .revenue_detail import work_detail
 from .revenue_layout import LAYOUTS, layout_rows
 
 
+RESOURCE_LAYOUTS = {
+    "project": ("По проектам", "Проект → Группа → Ресурс", "Все объекты", "Доли по объектам"),
+    "resource": ("По ресурсам", "Ресурс → Проект", "Все ресурсы", "Доли по ресурсам"),
+    "group": ("Без проекта", "Группа → Ресурс", "Все группы", "Доли по группам"),
+}
+
+
 def default_dashboard_objects(objects):
     roots = [obj for obj in objects if obj.parent_id is None and obj.name.strip().casefold() == "ктп"]
     if len(roots) != 1:
@@ -33,6 +40,9 @@ def default_dashboard_objects(objects):
 
 def dashboard_form(request):
     params = request.GET.copy()
+    params.pop("export", None)
+    if params.get("resource_layout") not in RESOURCE_LAYOUTS:
+        params.pop("resource_layout", None)
     if "objects" in params:
         params.setlist("objects", [value for value in params.getlist("objects") if value])
     # Older saved links can identify a GPR solely by its version.
@@ -59,7 +69,7 @@ def dashboard_form(request):
     params.pop("month", None)
     params.setlist("sections", ["works", "labor", "equipment", "fuel"])
     form = MatrixReportForm(params, user=request.user)
-    if set(request.GET) <= {"layout", "resource_layout", "staff"}:
+    if set(request.GET) <= {"layout", "resource_layout", "staff", "export"}:
         defaults = default_dashboard_objects(form.fields["objects"].queryset)
         if defaults:
             params.setlist("objects", defaults)
@@ -115,6 +125,10 @@ class RevenueDashboard(View):
         context = {"form": form, "versions": [form[n] for n in form.version_fields]}
         layout = selected_layout(params)
         context["layout"] = layout
+        resource_layout = params.get("resource_layout", "project")
+        context["resource_layout"] = resource_layout
+        context["resource_layouts"] = RESOURCE_LAYOUTS
+        context["resource_path"], context["resource_reset"], context["resource_shares"] = RESOURCE_LAYOUTS[resource_layout][1:]
         context["layout_path"] = LAYOUTS[layout][1]
         context["layouts"] = []
         for value, (label, path) in LAYOUTS.items():
@@ -217,9 +231,10 @@ class RevenueDashboard(View):
             context["chart"] = chart
             export = params.copy()
             export.pop("work", None)
-            context["export_url"] = (
-                reverse("dashboard:revenue_export") + "?" + export.urlencode()
-            )
+            export_path = reverse("dashboard:revenue_export") + "?"
+            context["export_url"] = export_path + export.urlencode()
+            export["export"] = "resources"
+            context["resource_export_url"] = export_path + export.urlencode()
         # Never expose source snapshots/daily calculation graphs to Django's
         # template resolver: missing optional keys can stringify their entire repr.
         def display_row(row):
@@ -242,20 +257,11 @@ class RevenueDashboard(View):
 
 
 class RevenueExport(View):
-    def get(self, request):
-        require_roles(request.user, READ_ROLES)
-        params, form = dashboard_form(request)
-        if not form.is_valid():
-            return HttpResponse("Неверные фильтры", status=400)
-        from openpyxl import Workbook
+    @staticmethod
+    def write_revenue(sheet, data, layout):
         from openpyxl.styles import Alignment, Font
-        from io import BytesIO
 
-        data = build_dashboard(request.user, form.cleaned_data)
         prepare_objects(data)
-        layout = selected_layout(params)
-        workbook = Workbook()
-        sheet = workbook.active
         sheet.title = "Выручка"
         sheet.append(
             [
@@ -308,11 +314,28 @@ class RevenueExport(View):
             sheet.column_dimensions[column].width = 23
         for column in "IPQRS":
             sheet.column_dimensions[column].width = 32
+        sheet.column_dimensions["O"].width = 45
         sheet.sheet_properties.outlinePr.summaryBelow = False
-        resources = workbook.create_sheet("Ресурсы")
-        resources.append(["Дата среза", str(data["resource_cutoff"]), "План",
-                          dict(form.fields["mode"].choices)[form.cleaned_data["mode"]]])
-        if params.get("resource_layout") == "group":
+
+    @staticmethod
+    def write_resources(resources, data, layout, plan):
+        resources.title = "Ресурсы"
+        resources.append(["Дата среза", str(data["resource_cutoff"]), "План", plan])
+        if layout == "resource":
+            resources.append(["Вид ресурса", "Ресурс", "Группа", "Проект", "План", "Факт", "Отклонение", "Единица"])
+            for column in "CD":
+                resources.column_dimensions[column].width = 40
+            for column in "EFG":
+                resources.column_dimensions[column].width = 16
+            for section in data["resource_sections"]:
+                for position in section["positions"]:
+                    for site in position["sites"]:
+                        total = site["total"]
+                        resources.append([
+                            section["label"], position["label"], position["group"], site["label"],
+                            total["plan"], total["fact"], total["delta"], position["unit"],
+                        ])
+        elif layout == "group":
             resources.append(["Вид ресурса", "Группа", "Ресурс", "План", "Факт", "Отклонение", "Единица"])
             resources.column_dimensions["C"].width = 40
             for column in "DEF":
@@ -347,23 +370,43 @@ class RevenueExport(View):
                         ]
                     )
         # Both headcount options are available for comparison in the workbook.
-        sheet.column_dimensions["O"].width = 45
-        resources["H1"] = "Выработка, ₽/чел.-день"
-        resources["I1"] = str(data["start"])
-        resources["J1"] = str(data["resource_cutoff"]) if data["resource_cutoff"] >= data["start"] else "—"
+        first = max(8, resources.max_column + 1)
+        resources.cell(1, first, "Выработка, ₽/чел.-день")
+        resources.cell(1, first + 1, str(data["start"]))
+        resources.cell(1, first + 2, str(data["resource_cutoff"]) if data["resource_cutoff"] >= data["start"] else "—")
         for column, heading in enumerate([
             "Персонал", "План, чел.-дн.", "Факт, чел.-дн.", "Выработка по плану",
             "Выработка по факту", "Выполнение, %", "Отклонение",
-        ], start=8):
+        ], start=first):
             cell = resources.cell(2, column, heading)
-            resources.column_dimensions[cell.column_letter].width = 36 if column == 8 else 23
+            resources.column_dimensions[cell.column_letter].width = 36 if column == first else 23
         for index, (key, label) in enumerate([
             ("all", "Весь персонал"), ("direct", "Без ИТР и вспомогательного персонала"),
         ], start=3):
-            resources.cell(index, 8, label)
-            for column, field in enumerate(["plan_days", "fact_days", "plan", "fact", "percent", "delta"], start=9):
+            resources.cell(index, first, label)
+            for column, field in enumerate(["plan_days", "fact_days", "plan", "fact", "percent", "delta"], start=first + 1):
                 cell = resources.cell(index, column, data["productivity"][key][field])
                 cell.number_format = "#,##0.00"
+
+    def get(self, request):
+        require_roles(request.user, READ_ROLES)
+        params, form = dashboard_form(request)
+        if not form.is_valid():
+            return HttpResponse("Неверные фильтры", status=400)
+        from openpyxl import Workbook
+        from io import BytesIO
+
+        data = build_dashboard(request.user, form.cleaned_data)
+        resources_only = request.GET.get("export") == "resources"
+        workbook = Workbook()
+        if resources_only:
+            resources = workbook.active
+        else:
+            self.write_revenue(workbook.active, data, selected_layout(params))
+            resources = workbook.create_sheet()
+        plan = dict(form.fields["mode"].choices)[form.cleaned_data["mode"]]
+        self.write_resources(resources, data, params.get("resource_layout", "project"), plan)
+
         # Spreadsheet text remains literal even when user names begin with '='.
         for sheet in workbook:
             sheet.freeze_panes = "C3"
@@ -379,5 +422,6 @@ class RevenueExport(View):
             stream.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        response["Content-Disposition"] = 'attachment; filename="revenue.xlsx"'
+        filename = "resources.xlsx" if resources_only else "revenue.xlsx"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
