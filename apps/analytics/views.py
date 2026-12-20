@@ -7,5 +7,5 @@ def dashboard_view(request):
     if role_code(request.user) in {'RECRUITER','RECRUITMENT_HEAD'}:
         from django.shortcuts import redirect
         return redirect('personnel:recruitment_list')
-    from apps.planning.report_views import OverviewReport
-    return OverviewReport.as_view()(request)
+    from .revenue_views import RevenueDashboard
+    return RevenueDashboard.as_view()(request)

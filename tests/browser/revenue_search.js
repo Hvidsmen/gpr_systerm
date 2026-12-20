@@ -1,6 +1,79 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 
+async function checkDashboardFilters(page, config) {
+  const form = page.locator('#revenue-filters');
+  const details = form.locator('details[data-revenue-filters]');
+  const popup = page.locator('.search-select-popup:visible');
+  const select = name => form.locator(`select[multiple][name="${name}"]`);
+  const selected = name => select(name).evaluate(el => [...el.selectedOptions].map(o => o.value).sort());
+  const submit = async () => {
+    await Promise.all([page.waitForNavigation(), form.getByRole('button', {name: 'Применить'}).click()]);
+    assert.equal(new URL(page.url()).pathname, '/dashboard/');
+    assert.equal(await page.locator('h1').innerText(), 'Обзор показателей');
+    assert.equal(await form.locator('.errorlist').count(), 0);
+  };
+  async function search(name, ...queries) {
+    await form.locator(`select[multiple][name="${name}"] + .search-select-shell button`).click();
+    const field = popup.getByRole('searchbox');
+    // The construction-object tree also shows ancestors of matching sites.
+    const options = popup.getByRole('option', name === 'objects' ? {name: 'КТП-1'} : {});
+    for (const query of queries) {
+      await field.fill(query);
+      assert.equal(await options.count(), 1, `${name}: ${query}, ${await options.allTextContents()}`);
+      await options.click();
+    }
+    await field.press('Escape');
+  }
+  const available = name => select(name).evaluate(el =>
+    [...el.options].filter(o => o.value && !o.hidden && !o.disabled).map(o => o.value).sort());
+
+  assert.equal(new URL(page.url()).pathname, '/dashboard/');
+  assert.equal(await page.locator('h1').innerText(), 'Обзор показателей');
+  await search('objects', 'КТП-1');
+  assert.deepEqual(await selected('objects'), [String(config.site)]);
+  await page.waitForFunction(ids => {
+    const options = document.querySelectorAll('#revenue-filters select[name=work_sections] option');
+    const available = [...options].filter(o => o.value && !o.hidden && !o.disabled);
+    return available.length === ids.length && available.every(o => ids.includes(o.value));
+  }, config.filters.work_sections.map(String));
+  await details.locator(':scope > summary').click();
+  // Both construction objects have a section called УЗА. Only КТП-1 should remain.
+  assert.deepEqual(await available('work_sections'), config.filters.work_sections.map(String).sort());
+  await search('work_sections', 'узА');
+  assert.deepEqual(await available('complex_objects'), [String(config.filters.complex_objects[0])]);
+  await search('work_sections', 'трас');
+  await search('complex_objects', 'УЗА 32', 'пикет');
+  await search('packages', 'линии');
+  assert.equal((await available('work_items')).length, 2);
+  await search('packages', 'земляные');
+  await search('work_items', 'кабеля', 'траншеи');
+  await search('brigade_group', 'монтаж', 'водител');
+  await search('equipment_category', 'краны', 'ЭКСК');
+  await submit();
+  const applied = new URL(page.url()).searchParams;
+  for (const [name, ids] of Object.entries(config.filters)) {
+    const expected = ids.map(String).sort();
+    assert.deepEqual(applied.getAll(name).sort(), expected, name);
+    assert.deepEqual(await selected(name), expected, name);
+  }
+  const labels = await page.locator('[data-revenue-select]').allTextContents();
+  assert(labels.includes('Прокладка кабеля') && labels.includes('Разработка траншеи'));
+  assert(!labels.includes('Подключение') && !labels.includes('Монтаж знаков'));
+  assert(await details.evaluate(el => el.open));
+  await search('work_sections', 'трас');
+  for (const name of ['complex_objects', 'packages', 'work_items']) {
+    assert.deepEqual(await selected(name), [String(config.filters[name][0])], name);
+  }
+  await details.locator('[data-reset-revenue-filters]').click();
+  for (const name of Object.keys(config.filters)) assert.deepEqual(await selected(name), [], name);
+  await submit();
+  const reset = new URL(page.url()).searchParams;
+  for (const name of Object.keys(config.filters)) assert(!reset.has(name), name);
+  assert.deepEqual(reset.getAll('objects'), [String(config.site)]);
+  assert((await page.locator('[data-revenue-select]').allTextContents()).includes('Монтаж знаков'));
+}
+
 (async () => {
   const config = JSON.parse(process.env.REVENUE_SEARCH_CONFIG);
   const browser = await chromium.launch({executablePath: config.chromium, headless: true});
@@ -14,6 +87,11 @@ const {chromium} = require('playwright');
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(5000);
     await page.goto(config.base + config.report);
+    if (config.filters) {
+      await checkDashboardFilters(page, config);
+      assert.deepEqual(errors, []);
+      return;
+    }
 
     const work = page.locator('[data-work-search]');
     const section = kind => page.locator(`.resource-section[data-resource-kind="${kind}"]`);

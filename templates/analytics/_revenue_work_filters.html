@@ -1,0 +1,4 @@
+{% if include_objects %}{{ form.objects }}{% endif %}
+{% for field in form.work_fields %}
+<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+{% endfor %}

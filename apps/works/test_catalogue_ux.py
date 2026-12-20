@@ -311,6 +311,17 @@ class CatalogueUXTests(TestCase):
         self.assertContains(response,'Есть ГПР',count=1)
         self.assertContains(response,'Есть СМГ',count=1)
 
+    def test_work_detail_returns_to_the_original_overview_with_filters(self):
+        detail = reverse('works:work_detail', args=[self.composite.pk])
+        for route in ('dashboard:index', 'dashboard:revenue'):
+            target = reverse(route) + '?mode=smg&objects=6&objects=7'
+            page = self.client.get(detail, {'return_to': target})
+            self.assertTrue(page.context['return_to_revenue'])
+            self.assertEqual(page.context['catalogue_return'], target)
+        page = self.client.get(detail, {'return_to': '//example.org/dashboard/'})
+        self.assertFalse(page.context['return_to_revenue'])
+        self.assertEqual(page.context['catalogue_return'], reverse('works:work_list'))
+
     def test_archived_object_allows_only_confirmed_shares_and_preserves_dashboard(self):
         from urllib.parse import parse_qs, urlsplit
         from .cost_shares import revision

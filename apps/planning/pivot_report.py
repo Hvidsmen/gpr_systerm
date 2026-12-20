@@ -85,6 +85,8 @@ class PivotReport(View):
             kind=request.GET.get('plan_type','gpr')
             model={'gpr':GlobalPlanVersion,'smg':DailySchedule}.get(kind)
             selected=scope_queryset(model.objects.all(),request.user).filter(pk=request.GET['plan_version']).first() if model else None
+            if kind == 'smg' and selected and selected.status != 'APPLIED':
+                selected = None
             if selected:
                 a=selected.start_date if kind=='gpr' else selected.month
                 b=selected.end_date if kind=='gpr' else a.replace(day=monthrange(a.year,a.month)[1])
@@ -132,12 +134,22 @@ class PivotReport(View):
                     source_note=''
                     if self.source_kind=='plan_fact':
                         from .pivot_sources import sources
-                        overrides=sources(request.user,filters)
+                        if filters['plan_type'] == 'smg':
+                            # An empty subset must not fall back to every accessible site.
+                            filters['applied_smg_only'] = True
+                            overrides = sources(request.user, filters) if filters['objects'] else {}
+                        else:
+                            overrides=sources(request.user,filters)
                         selected=filters.get('selected_plan')
                         source_note=(dict(form.fields['plan_type'].choices)[filters['plan_type']]+' · '+str(selected)+(' · '+selected.get_status_display() if hasattr(selected,'get_status_display') else '')) if selected else dict(form.fields['plan_type'].choices)[filters['plan_type']]+' · актуальные версии по объектам'
+                        if filters['plan_type'] == 'smg' and not selected:
+                            source_note = 'Применённые СМГ по объектам за выбранный период'
                     if self.source_kind=='facts':
                         from .journal_services import journal_matrix
                         report=journal_matrix(request.user,filters,'facts')
+                    elif filters.get('applied_smg_only') and not overrides:
+                        report = {'objects': [], 'columns': []}
+                        context['no_applied_smg'] = True
                     else:report=build_matrix(request.user,filters,source_overrides=overrides,plan_only=bool(owner))
                     data=records(report)
                     if self.source_kind=='plan_fact' and filters.get('plan_type')=='object':

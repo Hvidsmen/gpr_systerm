@@ -225,7 +225,16 @@ class RevenueLayoutTests(TestCase):
                 response = self.client.get(reverse("dashboard:revenue"), params)
                 rows = response.context["tree_rows"]
                 parts = [row for row in rows if row["level"] == "work"]
-                self.assertCountEqual([(row["name"], row["plan"]) for row in parts], [("A", 12000), ("B", 18000)])
-                self.assertEqual(sum(r["plan"] for r in rows if not r["parent"]), 30000)
+                # The selected GPR belongs to the parent. Subprojects contribute
+                # their own facts, never their monthly SMG plans.
+                copies = 1 if layout == "work" else 2
+                self.assertCountEqual(
+                    [(row["name"], row["plan"]) for row in parts],
+                    [("A", 12000), ("B", 18000), ("Монтаж знаков", None)]
+                    + [("Подключение", None), ("Прокладка кабеля", None)] * copies,
+                )
+                roots = [r for r in rows if not r["parent"]]
+                self.assertEqual(sum(r["plan"] or 0 for r in roots), 30000)
+                self.assertEqual(sum(r["fact"] or 0 for r in roots), 1500)
                 for option in response.context["layouts"]:
                     self.assertIn(f"{version_key}={version.pk}", option["url"])

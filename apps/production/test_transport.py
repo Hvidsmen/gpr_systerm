@@ -231,9 +231,11 @@ class TransportTests(TestCase):
         self.assertEqual(sidebar.count(f'href="{catalogue_url}"'),1)
         self.assertIn('Справочник техники',sidebar)
         smg_url=reverse('production:equipment_report')
-        self.assertEqual(sidebar.count(f'href="{smg_url}"'),2)
+        self.assertIn(f'href="{smg_url}"',fact_group)
+        self.assertEqual(sidebar.count(f'href="{smg_url}"'),1)
         plan_fact_group=sidebar.split('<span>План и факт</span>',1)[1].split('</details>',1)[0]
-        self.assertIn(f'href="{smg_url}"',plan_fact_group)
+        self.assertIn(f'href="{smg_url}?menu=plan"',plan_fact_group)
+        self.assertEqual(sidebar.count(f'href="{smg_url}?menu=plan"'),1)
         self.assertNotIn('Транспорт · Местонахождение',sidebar)
 
     def test_board_post_validates_optional_target_and_roles_csrf(self):

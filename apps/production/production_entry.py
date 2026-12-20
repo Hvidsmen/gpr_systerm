@@ -89,9 +89,9 @@ def target_tokens(activity):
     return [token(activity.work_id,activity.work_item_id)] if activity.work_id else []
 
 
-def work_catalogue(obj):
+def work_catalogue(obj, *, sites=None):
     choices = []
-    works = ProjectWork.objects.filter(company=obj.company, section__construction_object=obj,
+    works = ProjectWork.objects.filter(company=obj.company, section__construction_object__in=sites if sites is not None else [obj],
         merged_source__isnull=True,is_archived=False).filter(
             Q(complex_object__isnull=True)|Q(complex_object__is_archived=False)
         ).select_related('section','complex_object').prefetch_related(
@@ -308,9 +308,14 @@ def report_data(obj,day,work_ids=None,people_ids=None):
         works.append({**{name:getattr(row,name) for name in ('id','project_work_id','work_item_id','operational_name','operational_unit','actual_quantity','actuation_type','actuation_reason','actuation_reason_ids','comment')},
             'reported_by__username':row.reported_by.username if row.reported_by_id else None,
             'owner':(row.reported_by.get_full_name() or row.reported_by.username) if row.reported_by_id else 'Общий ввод'})
-    people=[]
     people_rows=EmployeeActivity.objects.filter(company=obj.company,construction_object=obj,date=day)
     if people_ids is not None:people_rows=people_rows.filter(pk__in=people_ids)
+    return {'works':works,'people':report_people(people_rows)}
+
+
+def report_people(people_rows, *, include_site=False):
+    """Resolve positions and assignments for a scoped set of activities in one batch."""
+    people=[]
     for row in people_rows.select_related(
             'employee__position__planning_mapping__brigade__group','position__planning_mapping__brigade__group','planning_position__planning_mapping__brigade__group','reported_by').prefetch_related(Prefetch('work_links',to_attr='_prefetched_work_links')):
         role=row.planning_position or row.position
@@ -325,4 +330,6 @@ def report_data(obj,day,work_ids=None,people_ids=None):
             'role':row.planning_position_id or row.position_id,'shift':row.shift,'general':row.general,'reviewed':row.assignment_reviewed,'constant':is_general_employee(row.employee),
             'links_revision':row.links_revision,'direction':row.entry_direction,'targets':target_tokens(row),
             'owner':(row.reported_by.get_full_name() or row.reported_by.username) if row.reported_by_id else 'Общий ввод'})
-    return {'works':works,'people':people}
+        if include_site:
+            people[-1]['site_id'] = row.construction_object_id
+    return people

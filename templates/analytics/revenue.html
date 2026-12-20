@@ -1,9 +1,9 @@
 {% extends 'base.html' %}{% load static revenue_tags %}
-{% block title %}План/Факт дашборд{% endblock %}
-{% block extra_css %}<link href="{% static 'analytics/revenue.css' %}?v=tree23" rel="stylesheet">{% endblock %}
+{% block title %}Обзор показателей{% endblock %}
+{% block extra_css %}<link href="{% static 'analytics/revenue.css' %}?v=tree24" rel="stylesheet">{% endblock %}
 {% block content %}
 <div class="revenue-dashboard">
-<header class="d-flex justify-content-between align-items-center mb-3"><h1 class="h3 mb-0">План/Факт дашборд</h1><button type="button" class="btn btn-outline-secondary btn-sm" data-dashboard-print>Печать / PDF</button>{% if cutoff and cutoff >= start %}<span class="text-muted">Дата среза: <strong>{{ cutoff|date:'d.m.Y' }}</strong></span>{% endif %}</header>
+<header class="d-flex justify-content-between align-items-center mb-3"><h1 class="h3 mb-0">Обзор показателей</h1><button type="button" class="btn btn-outline-secondary btn-sm" data-dashboard-print>Печать / PDF</button>{% if cutoff and cutoff >= start %}<span class="text-muted">Дата среза: <strong>{{ cutoff|date:'d.m.Y' }}</strong></span>{% endif %}</header>
 <form method="get" class="card p-3 mb-3" id="revenue-filters">
 <input type="hidden" name="layout" value="{{ layout }}">
 <input type="hidden" name="resource_layout" value="{{ resource_layout }}"{% if resource_layout == 'project' %} disabled{% endif %}>
@@ -20,7 +20,23 @@
     {% for field in versions %}<div data-version-object="{{ field.name|slice:'8:' }}">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
   </div>
 </fieldset>
-<details class="mt-2"><summary>Фильтры работ и ресурсов</summary><div class="revenue-filters mt-2">{% for field in form %}{% if field.name == 'works_q' or field.name == 'work_group' or field.name == 'work_kind' or field.name == 'labor_q' or field.name == 'macro_group' or field.name == 'brigade_group' or field.name == 'equipment_q' or field.name == 'equipment_category' or field.name == 'fuel_type' %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div></details>{{ form.non_field_errors }}
+<details class="mt-2" data-revenue-filters{% if form.filters_active or form.errors %} open{% endif %}>
+  <summary>Фильтры работ и ресурсов</summary>
+  <div class="revenue-filters revenue-multiple-filters mt-2">
+    {% include "analytics/_revenue_work_filters.html" %}
+    {% for field in form.resource_fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+  </div>
+  <div role="status" class="small text-danger" data-filter-error></div>
+  <div class="d-flex align-items-start gap-2 mt-2">
+    <details class="flex-grow-1" data-extra-filters{% if form.extra_active %} open{% endif %}>
+      <summary class="small">Дополнительные фильтры</summary>
+      <div class="revenue-filters mt-2">
+        {% for field in form.extra_fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+      </div>
+    </details>
+    <button class="btn btn-sm btn-outline-secondary" type="button" data-reset-revenue-filters>Сбросить фильтры</button>
+  </div>
+</details>{{ form.non_field_errors }}
 </form>
 {% if form.errors %}<div class="alert alert-danger">Исправьте фильтры, чтобы построить дашборд.</div>{% else %}
 {% if future %}<div class="alert alert-info">Выбранный период ещё не начался. Факт и ресурсы за будущие дни не показываются.</div>
@@ -87,7 +103,7 @@
 {% block extra_js %}
 <script src="{% static 'analytics/chart_tooltips.js' %}?v=1" defer></script>
 <script src="{% static 'analytics/revenue_search.js' %}?v=2" defer></script>
-<script src="{% static 'analytics/revenue.js' %}?v=tree13" defer></script>
+<script src="{% static 'analytics/revenue.js' %}?v=tree14" defer></script>
 <script src="{% static 'analytics/resource_trends.js' %}?v=15" defer></script>
 <script src="{% static 'analytics/print_dashboard.js' %}?v=8" defer></script>
 {% endblock %}

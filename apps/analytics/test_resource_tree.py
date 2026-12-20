@@ -63,8 +63,12 @@ class ResourceTreeTests(SimpleTestCase):
         self.assertLess(html.index('<details class="resource-site mb-2" open>'), html.index("<strong>КТП</strong>"))
         self.assertNotIn("children", sites[0])
 
-    def test_gpr_preserves_flat_resource_list(self):
+    def test_gpr_groups_child_resources_and_keeps_own_values(self):
         sites = [self.site(1, "КТП", plan=10, fact=9), self.site(2, "КТП-1", parent=1, plan=4, fact=3)]
         section = self.section(sites, smg=False)
-        self.assertEqual([obj["name"] for obj in section["objects"]], ["КТП", "КТП-1"])
-        self.assertEqual(section["objects"][0]["total"]["fact"], 9)
+        root, = section["objects"]
+        self.assertEqual(root["name"], "КТП")
+        self.assertEqual([child["name"] for child in root["children"]], ["КТП-1"])
+        self.assertEqual(root["own"]["total"]["fact"], 9)
+        self.assertEqual(root["total"]["plan"], 14)
+        self.assertEqual(root["total"]["fact"], 12)

@@ -89,3 +89,9 @@
     overflow-anchor:none;
   }
 }
+
+.revenue-multiple-filters {grid-template-columns: repeat(6,minmax(0,1fr))}
+.revenue-multiple-filters > div {min-width:0;display:flex;flex-direction:column;justify-content:flex-end}
+@media (max-width:1520px) {.revenue-multiple-filters {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:900px) {.revenue-multiple-filters {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:540px) {.revenue-multiple-filters {grid-template-columns:minmax(0,1fr)}}

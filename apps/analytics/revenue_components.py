@@ -6,6 +6,7 @@ from apps.planning.plan_workbench import duplicate_package_label
 
 
 ZERO = Decimal(0)
+AMOUNTS = ("plan", "fact", "volume_delta", "price_delta")
 
 
 def _quantity(daily, field, until=None):
@@ -14,6 +15,12 @@ def _quantity(daily, field, until=None):
         if cell[field] is not None and (until is None or cell["date"] <= until)
     ]
     return sum(values, ZERO) if values else None
+
+
+def _allocate(target, parent, share):
+    for field in AMOUNTS:
+        amount = parent.get(field)
+        target[field] = amount * share if amount is not None and share is not None else None
 
 
 def _component(item, entry, share, cutoff):
@@ -27,9 +34,7 @@ def _component(item, entry, share, cutoff):
         }
         # A component has its own physical volume, but revenue is recognized
         # on completed packages. Do not price these quantities a second time.
-        for field in ("plan", "fact", "volume_delta", "price_delta"):
-            amount = parent.get(field)
-            cell[field] = amount * share if amount is not None and share is not None else None
+        _allocate(cell, parent, share)
         daily.append(cell)
     plan_to_date = _quantity(daily, "plan_quantity", cutoff)
     fact = _quantity(daily, "fact_quantity")
@@ -47,7 +52,7 @@ def _component(item, entry, share, cutoff):
     }
 
 
-def attach_components(entry, matrix_row, cutoff):
+def attach_components(entry, matrix_row, cutoff, work_items=None):
     dims = matrix_row["decomposition"]
     entry.update(
         facility=dims.get("complex_object_name") or "",
@@ -66,7 +71,24 @@ def attach_components(entry, matrix_row, cutoff):
     weights = [Decimal(str(item["weight"])) for item in items]
     allocated = matrix_row["weight_total"] == 100 and sum(weights, ZERO) == 100
     entry["collapse_package"] = collapsed
-    entry["unallocated"] = not (collapsed or allocated)
+    entry["unallocated"] = not work_items and not (collapsed or allocated)
+    selected_weight = ZERO
     for item, weight in zip(items, weights):
-        share = Decimal(1) if collapsed else weight / 100 if allocated else None
+        if work_items and item["id"] not in work_items:
+            continue
+        selected_weight += weight
+        share = weight / 100 if allocated else None
+        if collapsed and not work_items:
+            share = Decimal(1)
         entry["components"].append(_component(item, entry, share, cutoff))
+
+    if work_items:
+        # Validate against the full package, then restrict each subtotal once.
+        # An incomplete split cannot be assigned to the selected items.
+        share = selected_weight / 100 if allocated else None
+        entry["unallocated_amount"] = not allocated
+        entry["has_price"] = entry["has_price"] and allocated
+        for cell in entry["daily"]:
+            _allocate(cell, cell, share)
+            if not allocated:
+                cell["unallocated_amount"] = True

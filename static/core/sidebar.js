@@ -3,17 +3,22 @@ document.addEventListener('DOMContentLoaded', function () {
   const sidebar = document.getElementById('sidebar');
   if (!sidebar) return;
   const currentPath = window.location.pathname;
+  const currentMenu = new URLSearchParams(window.location.search).get('menu');
   let activeLink = null;
   let bestMatch = 0;
   sidebar.querySelectorAll('.nav-link').forEach(function (link) {
     const target = new URL(link.href, window.location.origin);
     if (target.origin !== window.location.origin) return;
+    // A report can be linked from several groups. Only the menu parameter
+    // disambiguates equal paths; filters and dates are irrelevant here.
+    const menu = target.searchParams.get('menu');
+    if (menu && menu !== currentMenu) return;
     const href = target.pathname;
     const paths = [href, ...(link.dataset.paths || '').split(/\s+/).filter(Boolean)];
     paths.forEach(function (path) {
       // Match whole path segments, with the home page matching only itself.
       const nested = path !== '/' && currentPath.startsWith(path.endsWith('/') ? path : path + '/');
-      if ((currentPath === path || nested) && path.length > bestMatch) {
+      if ((currentPath === path || nested) && (path.length > bestMatch || (path.length === bestMatch && menu))) {
         activeLink = link;
         bestMatch = path.length;
       }

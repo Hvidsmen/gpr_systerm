@@ -3,6 +3,7 @@ from collections import defaultdict
 from decimal import Decimal
 from django import forms
 from django.db.models import Sum
+from core.object_tree import selected_branch_ids
 from core.permissions import scope_queryset
 from .models import GlobalPlanVersion,DailySchedule,ObjectWorkPlan
 from .report_forms import MatrixReportForm
@@ -32,7 +33,27 @@ class PivotSourceForm(MatrixReportForm):
         if model==GlobalPlanVersion:versions=versions.exclude(workspace__is_archived=True).defer('snapshot')
         project=self.data.get('project');objects=self.data.getlist('objects') if hasattr(self.data,'getlist') else self.data.get('objects',[])
         if str(project or '').isdigit():versions=versions.filter(construction_object__project_id=project)
-        if objects and all(str(v).isdigit() for v in objects):versions=versions.filter(construction_object_id__in=objects)
+        if kind == 'smg':
+            versions = versions.filter(status='APPLIED')
+            try:
+                start = self.fields['start'].to_python(self.data.get('start'))
+                end = self.fields['end'].to_python(self.data.get('end'))
+            except forms.ValidationError:
+                versions = versions.none()  # Date fields will report the input errors.
+            else:
+                if start and end:
+                    versions = versions.filter(month__range=(start.replace(day=1), end))
+            available = self.fields['objects'].queryset
+            self.smg_objects = available.filter(pk__in=versions.values('construction_object_id'))
+            self.smg_branch = None
+            if objects and all(str(v).isdigit() for v in objects):
+                self.smg_branch = selected_branch_ids(available, map(int, objects))
+                versions = versions.filter(construction_object_id__in=self.smg_branch)
+            self.fields['plan_version'].error_messages['invalid_choice'] = (
+                'За выбранный период эта редакция СМГ не применена или недоступна. Выберите другую редакцию.'
+            )
+        elif objects and all(str(v).isdigit() for v in objects):
+            versions=versions.filter(construction_object_id__in=objects)
         self.versions={str(v.pk):v for v in versions.order_by('construction_object__name','-updated_at','-pk')}
         def label(v):
             if kind=='gpr':suffix=f'{v.title or "ГПР"} · v{v.version_number} · {v.get_status_display()} · {v.start_date:%m.%Y}–{v.end_date:%m.%Y}'
@@ -51,6 +72,24 @@ class PivotSourceForm(MatrixReportForm):
         for name in ['plan_type','plan_version']:self.fields[name].widget.attrs.update({'class':'form-select','data-native-select':''})
     def clean(self):
         values=super().clean()
+        if values.get('plan_type') == 'smg':
+            # Validate submitted IDs against the user's full scope before narrowing
+            # the picker. A selection carried over from GPR can have no applied SMG.
+            self.fields['objects'].queryset = self.smg_objects
+            sites = self.smg_objects
+            if self.smg_branch is not None:
+                sites = sites.filter(pk__in=self.smg_branch)
+                # The macro-object itself may have no schedule. Keep the actual
+                # selection visible and scoped on the next form submission.
+                if 'objects' in values:
+                    ids = [str(site.pk) for site in sites]
+                    self.data = self.data.copy()
+                    if hasattr(self.data, 'setlist'):
+                        self.data.setlist('objects', ids)
+                    else:
+                        self.data['objects'] = ids
+            values['objects'] = sites
+            values['mode'] = 'smg'
         value=values.get('plan_version')
         values['selected_plan']=self.versions.get(value) if value else None
         return values

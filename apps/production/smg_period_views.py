@@ -11,6 +11,7 @@ from django.views.decorators.http import require_GET
 from django.views.decorators.cache import never_cache
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from core.object_tree import selected_branch_ids
 from core.permissions import READ_ROLES, require_roles, role_code
 from .forms import ObjectDateForm
 from .entry_concurrency import sqlite_serialized
@@ -18,14 +19,21 @@ from .smg_period_report import build
 from .report_grouping import work_display_rows, resource_display_rows, day_matrix
 
 
-def day_people(obj,day):
-    from .production_entry import report_data,work_catalogue
-    catalogue={row['token']:row['label'] for row in work_catalogue(obj)}
+def day_people(obj, day, sites):
+    from .models import EmployeeActivity
+    from .production_entry import report_people, work_catalogue
+    activities = EmployeeActivity.objects.filter(company=obj.company, construction_object__in=sites, date=day)
+    people = report_people(activities, include_site=True)
+    if not people:
+        return []
+    names = {site.pk: site.name for site in sites}
+    catalogue={row['token']:row['label'] for row in work_catalogue(obj, sites=sites)}
     groups={}
-    for person in report_data(obj,day)['people']:
+    for person in people:
         person['assignment']='Связи не проверены' if not person['reviewed'] else 'Работал без привязки к работе' if person['general'] else '; '.join(catalogue.get(target,target) for target in person['targets'])
-        key=person['group']
-        group=groups.setdefault(key,{'label':key,'order':person['group_order'],'people':[]})
+        key = (person['site_id'], person['group'])
+        label = f"{names[person['site_id']]} · {person['group']}" if len(sites) > 1 else person['group']
+        group=groups.setdefault(key,{'label':label,'order':person['group_order'],'people':[]})
         group['people'].append(person)
     for group in groups.values():
         group['people'].sort(key=lambda person:(person['position'],person['name'],person['shift']))
@@ -33,16 +41,40 @@ def day_people(obj,day):
     return sorted(groups.values(),key=lambda group:(group['order'],group['label']))
 
 
+def selected_report(selector, query, *, branch, day_only, equipment_only, include_fuel):
+    obj = selector.cleaned_data['construction_object']
+    sites = [obj]
+    # The editor and pinned revisions stay local. The standalone report and
+    # its export expand only the sites available through this user's selector.
+    if branch and not query.get('schedule'):
+        available = list(selector.fields['construction_object'].queryset.filter(
+            project_id=obj.project_id, company_id=obj.company_id,
+        ).order_by('name', 'pk'))
+        ids = selected_branch_ids(available, [obj.pk])
+        sites.extend(site for site in available if site.pk in ids and site.pk != obj.pk)
+    report = build(obj, selector.cleaned_data['date'], query.get('schedule'), sites=sites,
+                   day_only=day_only, equipment_only=equipment_only, include_fuel=include_fuel)
+    if len(sites) > 1:
+        report['branch'] = True
+        report['schedule_count'] = sum(1 for site, schedule in report['site_schedules'] if schedule)
+    report['show_days'] = not day_only and query.get('by_day') == '1'
+    if report['show_days']:
+        report['day_matrix'] = day_matrix(report)
+    if day_only and not equipment_only:
+        report['people_details_groups'] = day_people(obj, report['day'], sites)
+    return report
+
+
 def report_for(request):
     require_roles(request.user, READ_ROLES | {'DISPATCHER', 'ALL_FACT_DISPATCHER','MECHANIZATION_DISPATCHER'})
     selector = ObjectDateForm(request.GET, user=request.user,production_scope=True)
     if not selector.is_valid():
         return None
-    report = build(selector.cleaned_data['construction_object'], selector.cleaned_data['date'], request.GET.get('schedule'), day_only=request.GET.get('scope')=='day', equipment_only=request.GET.get('equipment_only')=='1',include_fuel=role_code(request.user)!='MECHANIZATION_DISPATCHER' and request.GET.get('include_fuel')!='0')
-    report['show_days'] = request.GET.get('by_day') == '1'
-    if report['show_days']:report['day_matrix']=day_matrix(report)
-    if report['day_only'] and not report['equipment_only']:report['people_details_groups']=day_people(report['object'],report['day'])
-    return report
+    return selected_report(
+        selector, request.GET, branch=request.GET.get('branch') == '1',
+        day_only=request.GET.get('scope') == 'day', equipment_only=request.GET.get('equipment_only') == '1',
+        include_fuel=role_code(request.user) != 'MECHANIZATION_DISPATCHER' and request.GET.get('include_fuel') != '0',
+    )
 
 
 @login_required
@@ -55,9 +87,10 @@ def detail(request):
         return JsonResponse({'error': 'Выберите доступный объект и дату.'}, status=400)
     query = {'construction_object': report['object'].pk, 'date': report['day'].isoformat()}
     if report['day_only']:query['scope']='day'
-    if report['schedule']:
+    if report.get('branch'):
+        query['branch'] = '1'
+    elif report['schedule']:
         query['schedule'] = report['schedule'].pk
-    report['show_days'] = request.GET.get('by_day') == '1'
     if report['show_days']:query['by_day'] = '1'
     if report['equipment_only']:query['equipment_only']='1'
     if not report['include_fuel']:query['include_fuel']='0'
@@ -71,6 +104,11 @@ def workbook(report):
     book.remove(book.active)
     source = (f'СМГ · версия {report["schedule"].revision} · {report["schedule"].get_status_display()}'
         if report['schedule'] else 'Нет действующего СМГ. План не определён.')
+    if report.get('branch'):
+        source = ' · '.join(
+            f'{site.name} (ред. {schedule.revision})' if schedule else f'{site.name} (без СМГ)'
+            for site, schedule in report['site_schedules']
+        )
 
     def sheet(title, headers, records, fields, note):
         page = book.create_sheet(title)
@@ -184,18 +222,19 @@ def equipment_page(request):
     day_only=request.GET.get('scope','period')=='day'
     initial_day=request.GET.get('date') or timezone.localdate().isoformat()
     selector=ObjectDateForm(request.GET if 'construction_object' in request.GET else None,user=request.user,production_scope=True,initial={'date':initial_day})
-    context={'selector':selector,'day_only':day_only}
+    from_plan = request.GET.get('menu') == 'plan'
+    context={'selector':selector,'day_only':day_only, 'from_plan':from_plan}
     if selector.is_bound and selector.is_valid():
-        report=build(selector.cleaned_data['construction_object'],selector.cleaned_data['date'],request.GET.get('schedule'),day_only=day_only,include_fuel=role_code(request.user)!='MECHANIZATION_DISPATCHER')
-        report['show_days']=not day_only and request.GET.get('by_day')=='1'
-        if report['show_days']:report['day_matrix']=day_matrix(report)
+        report=selected_report(selector, request.GET, branch=True, day_only=day_only, equipment_only=False,
+                               include_fuel=role_code(request.user)!='MECHANIZATION_DISPATCHER')
         query={'construction_object':report['object'].pk,'date':report['day'].isoformat(),'include_fuel':'1' if report['include_fuel'] else '0','scope':'day' if day_only else 'period'}
-        if report['schedule']:query['schedule']=report['schedule'].pk
+        if report.get('branch'):query['branch']='1'
+        elif report['schedule']:query['schedule']=report['schedule'].pk
         if report['show_days']:query['by_day']='1'
         report['export_url']=reverse('production:smg_period_export')+'?'+urlencode(query)
         context.update(report)
         context['period_label']='за день' if day_only else 'за период'
-        if day_only:context['people_details_groups']=day_people(report['object'],report['day'])
+        if from_plan:query['menu']='plan'
         context['day_url']='?'+urlencode({**query,'scope':'day','by_day':'0'})
         context['period_url']='?'+urlencode({**query,'scope':'period','by_day':'0'})
     return render(request,'production/equipment_report.html',context)

@@ -7,12 +7,13 @@ from datetime import date, timedelta
 import json
 from decimal import Decimal
 from django.utils import timezone
+from core.object_tree import selected_branch_ids
 from apps.planning.report_services import build_matrix, days_between, select_sources, selected_objects
 from apps.planning.workspace_services import months_between
 from apps.resources.group_order import normalized
 from apps.works.models import ProjectWork, WorkPrice
 from apps.works.prices import rate_on
-from .revenue_components import attach_components
+from .revenue_components import AMOUNTS, attach_components
 
 ZERO = Decimal(0)
 
@@ -29,6 +30,8 @@ def metrics(daily, cutoff):
     pd = [r["plan"] for r in to_date if r["plan"] is not None]
     f = sum((r["fact"] or ZERO for r in to_date), ZERO)
     full, current = (sum(p, ZERO) if p else None), (sum(pd, ZERO) if pd else None)
+    if not p and any(r.get("unallocated_amount") for r in daily) and all(r["fact"] is None for r in to_date):
+        f = None
     return {
         "plan": full,
         "plan_to_date": current,
@@ -42,7 +45,7 @@ def metrics(daily, cutoff):
 
 
 def combined_daily(rows, dates, *, quantities=False):
-    fields = ("plan", "fact", "volume_delta", "price_delta")
+    fields = AMOUNTS
     if quantities:
         fields += ("plan_quantity", "fact_quantity")
     index = defaultdict(list)
@@ -57,15 +60,10 @@ def combined_daily(rows, dates, *, quantities=False):
             values = [c[key] for c in cells if c.get(key) is not None]
             return sum(values, ZERO) if values else None
 
-        result.append(
-            {
-                "date": day,
-                **{
-                    key: total(key)
-                    for key in fields
-                },
-            }
-        )
+        summary = {"date": day, **{key: total(key) for key in fields}}
+        if summary["plan"] is None and any(cell.get("unallocated_amount") for cell in cells):
+            summary["unallocated_amount"] = True
+        result.append(summary)
     return result
 
 
@@ -89,29 +87,23 @@ def walk_objects(objects):
         yield from walk_objects(obj.get("children", []))
 
 
-def smg_filters(user, filters):
-    """A selected macro-object includes its accessible sites, even without its own SMG."""
-    result = {**filters, "mode": "smg", "flat_objects": True, "consolidated": None}
+def branch_filters(user, filters):
+    """Expand a selected macro-object without changing the GPR's source rules."""
+    result = dict(filters)
+    if filters.get("mode", "smg") == "smg":
+        result.update(mode="smg", flat_objects=True, consolidated=None)
     if not filters.get("objects"):
         return result
-    available = selected_objects(user, {**result, "objects": None})
-    children = defaultdict(list)
-    for site in available:
-        children[site.parent_id].append(site.pk)
-    selected = {obj.pk for obj in filters["objects"]}
-    # Explicitly selected branches narrow a macro-object to those branches.
-    pending = [pk for pk in selected if not selected.intersection(children[pk])]
-    while pending:
-        for pk in children[pending.pop()]:
-            if pk not in selected:
-                selected.add(pk)
-                pending.append(pk)
+    # Enumerate every site here. At matrix construction GPR subplans already
+    # accounted for by their parent are excluded by selected_objects as usual.
+    available = selected_objects(user, {**result, "objects": None, "flat_objects": True})
+    selected = selected_branch_ids(available, (obj.pk for obj in filters["objects"]))
     from apps.projects.models import ConstructionObject
     result["objects"] = ConstructionObject.objects.filter(pk__in=selected, company=user.company)
     return result
 
 
-def revenue_tree(objects, days, cutoff):
+def revenue_tree(objects, days, cutoff, *, smg, only_with_works=False):
     """Compute each subtotal from its own daily values and immediate children."""
     roots = object_tree(objects)
 
@@ -119,18 +111,22 @@ def revenue_tree(objects, days, cutoff):
         for node in nodes:
             node["depth"] = depth
             children = node["children"]
+            if children:
+                roll_up(children, depth + 1)
             if not children:
                 continue
-            roll_up(children, depth + 1)
             daily = combined_daily([node, *children], days)
             node.update(metrics(daily, cutoff), daily=daily)
             node["missing_smg"] = [
                 month for month in node["missing_smg"]
                 if all(month in child["missing_smg"] for child in children)
             ]
-            node["plan_label"] = "Макрообъект"
+            if smg or not node["plan_label"]:
+                node["plan_label"] = "Макрообъект"
             if node["missing_smg"]:
                 node["plan_label"] += " · Нет СМГ за " + ", ".join(node["missing_smg"])
+        if only_with_works:
+            nodes[:] = [node for node in nodes if node["rows"] or node["children"]]
         nodes.sort(key=lambda obj: (obj["plan"] is None, -(obj["plan"] or ZERO), obj["name"].casefold()))
 
     roll_up(roots)
@@ -202,15 +198,23 @@ def productivity(daily, resource_objects, cutoff):
     return {"all": rates(labor), "direct": rates(direct)}
 
 
-def comparison_cutoff(report, start, end, today):
+def comparison_cutoff(report, start, end, today, work_items=None):
     """Use today's plan only after a fact was entered for a work in this report."""
     if not start <= today <= end:
         return min(today, end)
     index = (today - start).days
     # The daily matrix already applies permissions, work filters and rollups.
     # A recorded zero (including an unfinished package) counts as a fact.
+    def has_fact(row):
+        if not work_items:
+            return row["cells"][index]["fact"] is not None
+        return any(
+            item["id"] in work_items and item["fact"].get(today) is not None
+            for item in row.get("component_items", [])
+        )
+
     if any(
-        row["cells"][index]["fact"] is not None
+        has_fact(row)
         for obj in report["objects"]
         for row in rows_in(obj["sections"][0]["groups"])
     ):
@@ -226,11 +230,11 @@ def build_dashboard(user, filters, today=None):
     current_day = today or timezone.localdate()
     days = days_between(start, end)
     smg = filters.get("mode", "smg") == "smg"
+    filters = branch_filters(user, filters)
     overrides = None
     if smg:
         # Use the same applied schedules for both matrices, including standalone
         # schedules on subobjects. An empty mapping deliberately means no plan.
-        filters = smg_filters(user, filters)
         overrides = select_sources(user, filters, selected_objects(user, filters))
     months = months_between(start, end) if smg else []
     report = build_matrix(
@@ -238,7 +242,9 @@ def build_dashboard(user, filters, today=None):
         source_overrides=overrides,
     )
     log.warning("GPR revenue: work matrix ready %.1fs", perf_counter()-started)
-    cutoff = comparison_cutoff(report, start, end, current_day)
+    work_items = filters.get("work_items")
+    work_filters = any(filters.get(key) for key in ("work_sections", "complex_objects", "packages", "work_items"))
+    cutoff = comparison_cutoff(report, start, end, current_day, work_items)
     work_ids = {int(row["key"].split("-w")[1]) for obj in report["objects"]
                 for row in rows_in(obj["sections"][0]["groups"])}
     catalog = {
@@ -333,18 +339,20 @@ def build_dashboard(user, filters, today=None):
                 "has_price": any(cell["plan_rate"] > ZERO or cell["fact_rate"] > ZERO for cell in daily),
                 "children": row["children"],
                 "sources": sources,
-                **metrics(daily, cutoff),
             }
             entry["volume_deviation"] = (
                 entry["volume_fact"] - entry["volume_plan_to_date"]
                 if entry["volume_fact"] is not None and entry["volume_plan_to_date"] is not None else None
             )
-            attach_components(entry, row, cutoff)
+            attach_components(entry, row, cutoff, work_items)
+            if work_items and not entry["components"]:
+                continue
+            entry.update(metrics(daily, cutoff))
             rows.append(entry)
             all_rows.append(entry)
         daily = combined_daily(rows, days)
         # A resource-only approved snapshot still has a known zero work plan.
-        if not rows:
+        if not rows and not work_filters:
             for cell in daily:
                 cell["plan"] = ZERO if chosen[cell["date"]] else None
         rows.sort(key=lambda row: (row["plan"] is None, -(row["plan"] or ZERO), row["name"].casefold()))
@@ -367,10 +375,7 @@ def build_dashboard(user, filters, today=None):
                 **metrics(daily, cutoff),
             }
         )
-    if smg:
-        objects = revenue_tree(objects, days, cutoff)
-    else:
-        objects.sort(key=lambda obj: (obj["plan"] is None, -(obj["plan"] or ZERO), obj["name"].casefold()))
+    objects = revenue_tree(objects, days, cutoff, smg=smg, only_with_works=work_filters)
     all_rows.sort(key=lambda row: (row["plan"] is None, -(row["plan"] or ZERO), row["name"].casefold()))
     total_daily = combined_daily(objects, days)
     data = {
@@ -561,7 +566,7 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
             section = next((section for section in obj["groups"] if section["kind"] == kind), None)
             original = section["groups"] if section else []
             visible = visible_groups(original)
-            children, nested_rows = resource_sites(obj["children"], kind) if smg and obj["children"] else ([], [])
+            children, nested_rows = resource_sites(obj["children"], kind) if obj["children"] else ([], [])
             own_rows = rows_in(original)
             # Only pass raw rows up the tree. Reusing the displayed subtotals
             # would count grandchildren twice and lose missing vs zero values.
@@ -587,7 +592,7 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
                 sites.append(own)
         return sites, all_rows
 
-    roots = object_tree(objects) if smg else objects
+    roots = object_tree(objects)
     site_names = {obj["object"].pk: obj["name"] for obj in objects}
     sections = []
     for kind, label in [("labor", "Должность"), ("equipment", "Техника"), ("fuel", "ГСМ: остаток")]:

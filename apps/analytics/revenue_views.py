@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.views import View
 from core.object_tree import options_for
 from core.permissions import READ_ROLES, require_roles
-from apps.planning.report_forms import MatrixReportForm
+from .revenue_filters import RevenueFilterForm
 from apps.planning.models import ProjectPlanVersion
 from .revenue import build_dashboard, combined_daily, metrics, walk_objects
 from .revenue_detail import work_detail
@@ -85,7 +85,7 @@ def dashboard_form(request):
     params.setdefault("end", default_end.isoformat())
     params.pop("month", None)
     params.setlist("sections", ["works", "labor", "equipment", "fuel"])
-    form = MatrixReportForm(params, user=request.user)
+    form = RevenueFilterForm(params, user=request.user)
     if set(request.GET) <= {"layout", "staff", "export"} | SEARCH_PARAMS | LAYOUT_PARAMS:
         defaults = default_dashboard_objects(form.fields["objects"].queryset)
         if defaults:
@@ -95,6 +95,7 @@ def dashboard_form(request):
         ("gpr", "ГПР"),
         ("baseline", "Базовый ГПР"),
     ]
+    form.configure_filters()
     return params, form
 
 
@@ -138,6 +139,8 @@ class RevenueDashboard(View):
         started = perf_counter()
         logging.getLogger("gpr.report").warning("GPR revenue: preparing filters")
         params, form = dashboard_form(request)
+        if request.GET.get("filter_options") == "1":
+            return render(request, "analytics/_revenue_work_filters.html", {"form": form, "include_objects": True})
         logging.getLogger("gpr.report").warning("GPR revenue: filters ready %.1fs", perf_counter()-started)
         context = {"form": form, "versions": [form[n] for n in form.version_fields]}
         layout = selected_layout(params)
@@ -161,12 +164,12 @@ class RevenueDashboard(View):
                 drill = params.copy()
                 drill.setlist("objects", [str(site["object"].pk) for site in walk_objects([obj])])
                 drill.pop("work", None)
-                obj["url"] = reverse("dashboard:revenue") + "?" + drill.urlencode()
+                obj["url"] = request.path + "?" + drill.urlencode()
                 for row in obj["rows"]:
                     query = params.copy()
                     query["work"] = str(row["id"])
                     row["url"] = (
-                        reverse("dashboard:revenue")
+                        request.path
                         + "?"
                         + query.urlencode()
                         + "#work-detail"
@@ -198,7 +201,7 @@ class RevenueDashboard(View):
                     f += float(cell["fact"])
                 chart["plan"].append(p if cell["plan"] is not None else None)
                 chart["fact"].append(
-                    f if cell["date"] <= data["cutoff"] and not data["future"] else None
+                    f if data["fact"] is not None and cell["date"] <= data["cutoff"] and not data["future"] else None
                 )
 
             def selection(node):
@@ -317,7 +320,7 @@ class RevenueExport(View):
             depth = node["depth"]
             path = path[:depth] + [node]
             names = {part["level"]: part["name"] for part in path}
-            source = next((part["plan_label"] for part in reversed(path) if part["plan_label"]), "")
+            source = next((part["plan_label"] for part in reversed(path) if part["level"] == "project"), "")
             sheet.append([
                 names.get("project"), node["name"], *(node[key] for key in money_fields),
                 names.get("section"), node["unit"], node.get("volume_plan"), node.get("volume_plan_to_date"),

@@ -1,6 +1,25 @@
 """Present only allowed object choices, with non-selectable ancestor context."""
 import json
+from collections import defaultdict
 from apps.projects.models import ConstructionObject
+
+
+def selected_branch_ids(available, selected_ids):
+    """Include accessible descendants. Explicit child selections narrow a parent."""
+    children = defaultdict(list)
+    selected_ids = set(selected_ids)
+    selected = set()
+    for obj in available:
+        children[obj.parent_id].append(obj.pk)
+        if obj.pk in selected_ids:
+            selected.add(obj.pk)
+    pending = [pk for pk in selected if not selected.intersection(children[pk])]
+    while pending:
+        for pk in children[pending.pop()]:
+            if pk not in selected:
+                selected.add(pk)
+                pending.append(pk)
+    return selected
 
 
 def tree_options(options):

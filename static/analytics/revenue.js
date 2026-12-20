@@ -24,6 +24,73 @@
     for (const field of [mode, objects, consolidated]) field.addEventListener('change', syncVersions);
     window.addEventListener('pageshow', syncVersions);
     syncVersions();
+    const hierarchy = [filters.elements.work_sections, filters.elements.complex_objects,
+      filters.elements.packages, filters.elements.work_items];
+    const errors = filters.querySelector('[data-filter-error]');
+    const selectedIds = field => new Set(Array.from(field.selectedOptions, option => option.value));
+    function syncHierarchy() {
+      const parents = {};
+      hierarchy.forEach((field, index) => {
+        let changed = false;
+        for (const option of field.options) {
+          const hidden = Object.entries(parents).some(([level, ids]) =>
+            ids.size && !ids.has(option.dataset[level]));
+          if (option.hidden !== hidden) option.hidden = hidden;
+          if (hidden && option.selected) {
+            option.selected = false;
+            changed = true;
+          }
+        }
+        if (changed) field.dispatchEvent(new Event('work-options-updated'));
+        if (index < 3) parents[['section', 'facility', 'package'][index]] = selectedIds(field);
+      });
+    }
+    let loading;
+    async function reloadHierarchy() {
+      loading?.abort();
+      const request = loading = new AbortController();
+      const params = new URLSearchParams({filter_options:'1', project:project.value, mode:mode.value});
+      for (const id of selectedIds(objects)) params.append('objects', id);
+      const submit = filters.querySelector('button.btn-primary');
+      submit.disabled = true;
+      for (const field of hierarchy) field.disabled = true;
+      errors.textContent = '';
+      try {
+        const response = await fetch('?' + params, {signal:request.signal});
+        if (!response.ok) throw new Error();
+        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+        if (request.signal.aborted) return;
+        for (const field of [objects, ...hierarchy]) {
+          const next = page.getElementById(field.id);
+          const selected = selectedIds(field);
+          for (const option of next.options) option.selected = selected.has(option.value);
+          field.replaceChildren(...next.children);
+        }
+        syncVersions();
+        syncHierarchy();
+      } catch (error) {
+        if (request.signal.aborted) return;
+        errors.textContent = 'Не удалось обновить списки работ. Нажмите «Применить», чтобы загрузить их заново.';
+        for (const field of hierarchy) field.replaceChildren();
+      } finally {
+        if (!request.signal.aborted) {
+          submit.disabled = false;
+          for (const field of hierarchy) field.disabled = false;
+        }
+      }
+    }
+    for (const field of [mode, objects]) field.addEventListener('change', reloadHierarchy);
+    for (const field of hierarchy.slice(0, -1)) field.addEventListener('change', syncHierarchy);
+    window.addEventListener('pageshow', syncHierarchy);
+    syncHierarchy();
+    filters.querySelector('[data-reset-revenue-filters]').addEventListener('click', () => {
+      for (const field of filters.querySelectorAll('[data-revenue-filters] select, [data-revenue-filters] input')) {
+        if (field.multiple) field.selectedIndex = -1;
+        else field.value = '';
+        field.dispatchEvent(new Event('change', {bubbles:true}));
+      }
+      syncHierarchy();
+    });
     function setReportOption(key, value) {
       const update = url => {
         if (value) url.searchParams.set(key, value);

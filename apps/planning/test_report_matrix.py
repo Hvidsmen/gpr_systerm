@@ -26,40 +26,49 @@ def rows_in(nodes):
 
 
 class MatrixReportTests(TestCase):
-    def test_overview_has_only_money_and_resource_group_totals(self):
-        from unittest.mock import patch
-        self.resource_plan()
+    def test_matrix_still_opens_directly_without_a_sidebar_entry(self):
         self.client.force_login(self.planner)
-        with patch("apps.planning.report_views.timezone.localdate", return_value=date(2026, 1, 7)):
-            response = self.client.get(reverse("dashboard:index"))
+        url = reverse("planning:report_matrix")
+        response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
-        entries = response.context["objects"]
-        self.assertTrue(entries[0]["overview_total"])
-        self.assertEqual(len(response.context["overview_tables"]), 4)
-        self.assertContains(response, 'overview-table-section', count=4)
-        self.assertContains(response, 'data-overview-toggle')
-        self.assertNotContains(response, '<summary class="h5')
-        self.assertEqual(entries[0]["sections"][0]["kind"], "money")
-        for entry in entries:
-            for section in entry["sections"]:
-                for node in section["groups"]:
-                    self.assertFalse(node["children"])
-                    if section["kind"] != "money":
-                        self.assertFalse(node["rows"] if not entry.get("overview_total") else [])
-        self.assertNotContains(response, self.simple.name)
+        self.assertTemplateUsed(response, "planning/report_matrix.html")
+        sidebar = response.content.decode().split('<aside class="sidebar"', 1)[1].split("</aside>", 1)[0]
+        self.assertNotIn("Таблица план и факт", sidebar)
+        self.assertNotIn(f'href="{url}"', sidebar)
+        group = sidebar.split("<span>План и факт</span>", 1)[1].split("</details>", 1)[0]
+        for route in ["dashboard:revenue", "planning:pivot_report_list"]:
+            self.assertIn(f'href="{reverse(route)}"', group)
+        self.assertIn(f'href="{reverse("production:equipment_report")}?menu=plan"', group)
 
-    def test_overview_is_daily_table_for_seven_days_across_month_boundary(self):
+    def test_overview_uses_the_same_indicators_and_month_as_plan_fact(self):
         from unittest.mock import patch
+        self.client.force_login(self.planner)
+        with patch("apps.analytics.revenue_views.timezone.localdate", return_value=date(2026, 2, 3)):
+            for route in ("dashboard:index", "dashboard:revenue"):
+                with self.subTest(route=route):
+                    response = self.client.get(reverse(route))
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTemplateUsed(response, "analytics/revenue.html")
+                    self.assertContains(response, ">Обзор показателей</h1>")
+                    self.assertNotContains(response, "за последние 7 дней")
+                    self.assertEqual(response.context["form"]["mode"].value(), "smg")
+                    self.assertEqual(response.context["start"], FEB)
+                    self.assertEqual(response.context["end"], date(2026, 2, 28))
+                    self.assertTrue(response.context["export_url"].startswith(reverse("dashboard:revenue_export")))
+
+    def test_overview_preserves_filters_and_route_for_drilldown(self):
         self.approve(self.create([self.simple]).baseline_version)
         self.client.force_login(self.planner)
-        with patch("apps.planning.report_views.timezone.localdate", return_value=date(2026, 2, 3)):
-            response = self.client.get(reverse("dashboard:index"), {"start": "2020-01-01", "month": "2026-02-01"})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["start"], date(2026, 1, 28))
-        self.assertEqual(response.context["end"], date(2026, 2, 3))
-        self.assertEqual(len(response.context["columns"]), 7)
-        self.assertTrue(response.context["daily"])
-        self.assertIn('/dashboard/?', response.context["export_url"])
+        for route in ("dashboard:index", "dashboard:revenue"):
+            url = reverse(route)
+            response = self.client.get(url, {"start": str(JAN), "end": "2026-01-31", "mode": "gpr"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.context["start"], JAN)
+            self.assertEqual(response.context["end"], date(2026, 1, 31))
+            obj = response.context["objects"][0]
+            self.assertTrue(obj["url"].startswith(url + "?"))
+            self.assertTrue(obj["rows"][0]["url"].startswith(url + "?"))
+            self.assertIn("mode=gpr", obj["rows"][0]["url"])
 
     def test_plan_journal_supports_approved_status_and_filters_drafts(self):
         self.approve(self.create([self.simple]).baseline_version)

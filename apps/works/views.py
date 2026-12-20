@@ -244,7 +244,7 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
         context['merge_sources']=self.object.items.filter(merge_origin__isnull=False).select_related('merge_origin__source_work')
         context['merge_plans']=self.object.merge_plan_revisions.select_related('target_version','source_version')
         work = self.object
-        from .navigation import return_path
+        from .navigation import is_revenue_path, return_path
         catalogue_return=return_path(self.request)
         mode = self.composition_mode()
         context['archive_mode'] = mode != 'active'
@@ -292,7 +292,7 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
             cost_shares_form=shares_form,
             structure_form=structure_form,
             catalogue_return=catalogue_return,
-            return_to_revenue=catalogue_return.partition("?")[0] == reverse_lazy("dashboard:revenue"),
+            return_to_revenue=is_revenue_path(catalogue_return),
         )
         return context
 

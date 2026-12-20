@@ -266,11 +266,18 @@ def grouped(rows):
     return finish(root)
 
 
-def work_matches(spec, filters):
+def work_matches(spec, filters, work=None):
     query = filters.get("works_q", "").casefold().strip()
     text = " ".join([spec["name"], *[i["name"] for i in spec.get("items", [])]])
     return (
         (not query or query in text.casefold())
+        and (not filters.get("work_sections") or (work and work.section_id in filters["work_sections"]))
+        and (not filters.get("complex_objects") or (spec.get("complex_object_id") or
+             (work and work.complex_object_id)) in filters["complex_objects"])
+        and (not filters.get("packages") or spec["id"] in filters["packages"])
+        and (not filters.get("work_items") or any(
+            item["id"] in filters["work_items"] for item in spec.get("items", [])
+        ))
         and (not filters.get("work_kind") or filters["work_kind"] == spec["kind"])
         and (
             not filters.get("work_group")
@@ -352,7 +359,15 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             for object_id, entries in source_overrides.items()
         }
     from .macro_history import history_coverage
-    history_owned = history_coverage(objects,sources,all_days)
+    suppressed_days = history_coverage(objects,sources,all_days)
+    if filters.get("applied_smg_only"):
+        # A pivot can span several months. Only compare actuals in months
+        # covered by the applied schedule of this particular site.
+        for obj in objects:
+            months = {source.version.month for source in sources.get(obj.pk, [])}
+            suppressed_days.setdefault(obj.pk, set()).update(
+                day for day in all_days if day.replace(day=1) not in months
+            )
     history_objects = {link['object_id'] for entries in sources.values() for source in entries for link in source.snapshot.get('macro_history_sources',[])}
     fact_object_ids = {obj.pk for obj in objects} | history_objects
     from apps.resources.equipment_merge import equipment_aliases, normalize_equipment_snapshot
@@ -453,11 +468,14 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
         from .macro_history import rollup_history_resources
         rollup_history_resources(user,sources,start,end,resource_facts)
     for kind, values in resource_facts.items():
-        for key, by_day in values.items():
-            for day in history_owned.get(key[0],set()):by_day.pop(day,None)
+        for key, by_day in list(values.items()):
+            for day in suppressed_days.get(key[0], ()):
+                by_day.pop(day, None)
+            if filters.get("applied_smg_only") and not by_day:
+                del values[key]
     result = []
     for obj in objects:
-        suppressed = history_owned.get(obj.pk,set())
+        suppressed = suppressed_days.get(obj.pk,set())
         if set(all_days)<=suppressed:continue
         available = sources.get(obj.pk, [])
         chosen = {
@@ -587,6 +605,13 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             for work_id, stored in work_specs.items():
                 spec = dict(stored)
                 work = work_catalog.get(work_id)
+                if "group_name" not in spec:
+                    spec.update(
+                        group_id=work.work_group_id if work else None,
+                        group_name=work.work_group.name if work and work.work_group_id else "Без группы",
+                    )
+                if not work_matches(spec, filters, work):
+                    continue
                 if spec['kind']=='COMPOSITE' and Decimal(str(spec.get('unit_price') or 0))>0 and share_total(spec) != 100:
                     percent = format(share_total(spec), '.2f').replace('.', ',')
                     valuation_warnings.append({
@@ -598,17 +623,6 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                             work.complex_object.name if work and work.complex_object_id else ''),
                         'work_id':work_id,
                     })
-                if "group_name" not in spec:
-                    spec.update(
-                        group_id=work.work_group_id if work else None,
-                        group_name=(
-                            work.work_group.name
-                            if work and work.work_group_id
-                            else "Без группы"
-                        ),
-                    )
-                if not work_matches(spec, filters):
-                    continue
                 actual_rows = work_facts[work_id]
                 actual_by_item = defaultdict(dict)
                 actual_days = set()
@@ -705,7 +719,7 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                     row["component_items"] = [
                         {**item, "plan": item_plans[item_id], "fact": actual_by_item[item_id]}
                         for item_id, item in items.items()
-                        if item_plans[item_id] or actual_by_item[item_id]
+                        if filters.get("work_items") or item_plans[item_id] or actual_by_item[item_id]
                         or (has_revenue and Decimal(str(item["weight"])) > 0)
                     ]
                     row["catalog_item_count"] = len(work.items.all()) if work else len(items)
@@ -816,6 +830,8 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                         and filters["macro_group"].pk != meta.get("macro_group_id")
                         or filters.get("brigade_group")
                         and filters["brigade_group"].pk != meta.get("group_id")
+                        or filters.get("brigade_group_ids")
+                        and meta.get("group_id") not in filters["brigade_group_ids"]
                     ):
                         continue
                     path = [meta.get("group_name") or "Без группы"]
@@ -853,6 +869,8 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                     if query not in row_label.casefold() and query not in original_label.casefold():
                         continue
                     if filters.get("equipment_category") and filters["equipment_category"].pk != meta.get("category_id"):
+                        continue
+                    if filters.get("equipment_category_ids") and meta.get("category_id") not in filters["equipment_category_ids"]:
                         continue
                     path, identity = [meta.get("category_name") or "Без группы"], (
                         obj.pk,

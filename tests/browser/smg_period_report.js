@@ -69,7 +69,10 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  const initialBands=await bandSamples(grid);checkBands(initialBands);
  const columns=await grid.locator('thead th').count();assert(columns>=31&&columns<=34);
  const geometry=()=>grid.evaluate(el=>{const rect=node=>{const r=node.getBoundingClientRect();return{x:r.x,y:r.y}};return{header:rect(el.querySelector('thead')),label:rect(el.querySelector('[data-day-label]')),metric:rect(el.querySelector('tbody .report-day-metric')),total:rect(el.querySelector('tbody .report-day-period')),totalHeader:rect(el.querySelector('thead .report-day-period')),left:el.scrollLeft,top:el.scrollTop}});
- await grid.scrollIntoViewIfNeeded();const before=await geometry();
+ await grid.scrollIntoViewIfNeeded();
+ // The current date can put the initial scroll position beyond our 800px target.
+ await grid.evaluate(el=>{el.scrollLeft=0;el.scrollTop=0;});
+ const before=await geometry();
  const labelBox=await grid.locator('thead .report-day-label').boundingBox(),metricBox=await grid.locator('thead .report-day-metric').boundingBox(),totalBox=await grid.locator('thead .report-day-period').boundingBox();assert(Math.abs(labelBox.x+labelBox.width-metricBox.x)<2);assert(Math.abs(metricBox.x+metricBox.width-totalBox.x)<2);
  const top=panel.locator('[data-period-panel="works"] [data-report-top-scroll]');assert(await top.isVisible());
  await top.evaluate(el=>el.scrollLeft=600);await page.waitForTimeout(150);assert.equal(await grid.evaluate(el=>el.scrollLeft),await top.evaluate(el=>el.scrollLeft));
@@ -114,11 +117,19 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  const downloaded=page.waitForEvent('download');await panel.locator('[data-period-export]').click();const file=await downloaded;
  assert(file.suggestedFilename().endsWith('.xlsx'));assert(fs.statSync(await file.path()).size>1000);
  await page.locator('[data-step="5"]').click();assert(await page.locator('[data-entry-step="5"]').isVisible());assert(await panel.isHidden());
- await page.waitForFunction(()=>document.querySelector('[data-daily-equipment-status]').textContent.includes('обновлена'));
- assert((await page.locator('[data-report-people] summary').first().innerText()).includes(c.group));
- await page.locator('[data-production-report]').scrollIntoViewIfNeeded();await page.screenshot({path:'/tmp/production-grouped-day-desktop.png',animations:'disabled'});
- const dayCamera=page.locator('[data-report-works] [data-work-total]').filter({hasText:'Установка камеры'});
- assert.equal((await dayCamera.locator('td').nth(1).innerText()).trim(),'3');
+ await page.waitForFunction(()=>document.querySelector('[data-daily-summary-state]')?.textContent.includes('Обновлено'));
+ const daily=page.locator('[data-daily-summary-content]');
+ await daily.locator('[data-period-tab="labor"]').click();
+ // The employee has a staff position but no assigned SMG position. Their
+ // catalogue group is shown as a subgroup in the daily labor table.
+ const dayGroup=daily.locator('[data-period-panel="labor"] [data-resource-group] .production-report-group-role').filter({hasText:c.group});
+ assert(await dayGroup.isVisible());
+ assert.equal((await dayGroup.locator('[data-report-measure="actual"]').innerText()).trim(),'1');
+ await daily.locator('[data-period-tab="works"]').click();
+ await daily.scrollIntoViewIfNeeded();await page.screenshot({path:'/tmp/production-grouped-day-desktop.png',animations:'disabled'});
+ const dayCamera=daily.locator('[data-period-panel="works"] [data-work-total]').filter({hasText:'Установка камеры'});
+ assert.equal((await dayCamera.locator('[data-report-measure="plan"]').innerText()).trim(),'5');
+ assert.equal((await dayCamera.locator('[data-report-measure="actual"]').innerText()).trim(),'3');
  await dayCamera.locator('[data-report-toggle]').click();assert.equal(await dayCamera.locator('[data-report-toggle]').getAttribute('aria-expanded'),'false');
  await page.locator('[data-step-next]').click();await page.waitForFunction(()=>document.querySelector('[data-period-state]').textContent.includes('Обновлено'));assert(await panel.isVisible());assert(await page.locator('[data-step-next]').isHidden());
  // A failed refresh retains the last report with an explicit warning.
@@ -133,7 +144,9 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  await page.locator('[data-step-previous]').click();assert(await page.locator('[data-entry-step="5"]').isVisible());
  await page.goto(c.base+c.path+'&entry_step=6&report_section=labor');await page.waitForFunction(()=>document.querySelector('[data-period-state]').textContent.includes('Обновлено'));
  assert(await page.locator('[data-smg-period]').isVisible());assert(await panel.locator('[data-period-panel="labor"]').isVisible());
- await page.goto(c.base+c.readonly_path);await page.waitForFunction(()=>document.querySelector('[data-period-state]').textContent.includes('Обновлено'));
+ await page.goto(c.base+c.readonly_path);
+ await page.locator('[data-step="6"]').click();
+ await page.waitForFunction(()=>document.querySelector('[data-period-state]').textContent.includes('Обновлено'));
  assert(await page.locator('[data-period-refresh]').isEnabled());
  for(const byDay of ['0','1']){
   await page.goto(c.base+c.standalone_path+'&by_day='+byDay);
@@ -150,5 +163,5 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  assert(await page.locator('[data-report-collapse]:visible').isVisible());
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
  await page.screenshot({path:'/tmp/planfact-fold-buttons-mobile.png',animations:'disabled'});
- assert.deepEqual(errors,[]);await browser.close();console.log('PASS: fifth tab, save before report, period totals, Excel, failed refresh, mobile, direct link');
+ assert.deepEqual(errors,[]);await browser.close();console.log('PASS: daily and SMG tabs, save before report, period totals, Excel, failed refresh, mobile, direct link');
 })().catch(error=>{console.error(error);process.exit(1);});
