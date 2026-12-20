@@ -8,14 +8,14 @@
  let active=null,activePerson=null,activePersonRow=null,activeCrew=null,contextFocus=null,step=1,scheduled=false,workCards=new Map(),personCards=new Map(),crewCards=new Map();const undoLinks=[],openCrewIds=new Set();
  const external=form.hasAttribute('data-external');
  const visibleStep=next=>external && next>=2 && next<=4 ? (step===1 ? 5 : 1) : next;
- function showStep(next){next=visibleStep(next);step=Math.max(1,Math.min(6,next));const currentUrl=new URL(location.href);currentUrl.searchParams.set('entry_step',step);history.replaceState(null,'',currentUrl);document.querySelectorAll('[data-entry-step]').forEach(p=>{p.hidden=Number(p.dataset.entryStep)!==step;});form.querySelectorAll('[data-step]').forEach(b=>{b.setAttribute('aria-current',Number(b.dataset.step)===step?'step':'false');});const nextButton=form.querySelector('[data-step-next]'),confirmButton=form.querySelector('[data-confirm-production]');const previousButton=form.querySelector('[data-step-previous]');if(previousButton)previousButton.hidden=step===1;if(nextButton){nextButton.hidden=step===6;nextButton.textContent=({1:external?'К сводному отчёту →':'К сотрудникам →',2:'К бригадам →',3:'К связям →',4:'К сводному отчёту →',5:'К плану / факту СМГ →'})[step]||'Далее';}if(confirmButton)confirmButton.hidden=step!==5;if(step===4)render();form.dispatchEvent(new CustomEvent('production-step-change',{detail:step}));}
+ function showStep(next){next=visibleStep(next);step=Math.max(1,Math.min(6,next));const currentUrl=new URL(location.href);currentUrl.searchParams.set('entry_step',step);history.replaceState(null,'',currentUrl);document.querySelectorAll('[data-entry-step]').forEach(p=>{p.hidden=Number(p.dataset.entryStep)!==step;});form.querySelectorAll('[data-step]').forEach(b=>{b.setAttribute('aria-current',Number(b.dataset.step)===step?'step':'false');});const nextButton=form.querySelector('[data-step-next]'),confirmButton=form.querySelector('[data-confirm-production]');const previousButton=form.querySelector('[data-step-previous]');if(previousButton)previousButton.hidden=step===1;if(nextButton){nextButton.hidden=step===6;nextButton.textContent=({1:'К сотрудникам →',2:'К бригадам →',3:'К связям →',4:'К сводному отчёту →',5:'К плану / факту СМГ →'})[step]||'Далее';}if(confirmButton)confirmButton.hidden=step!==5;if(step===4)render();form.dispatchEvent(new CustomEvent('production-step-change',{detail:step}));}
  form.addEventListener('production-show-step',event=>showStep(Number(event.detail||1)));
  async function navigate(next){
   next=visibleStep(next);
   if(window.productionAutoSave?.pending&&!await window.productionAutoSave.flush()){
    // Keep the validation warning, but never trap the user on its tab. The
    // shared fact error summary returns to the exact row when needed.
-   showStep(next);
+   if(!external)showStep(next);
    return;
   }
   const label=({1:'Работы',2:'Люди',3:'Бригады',4:'Связи',5:'Сводный отчёт',6:'План / факт СМГ'})[next]||'вкладку';form.productionStatus?.start('Загружаем вкладку «'+label+'»…');showStep(next);if(next===4)await form.productionRefreshFull?.();if(![5,6].includes(next))form.productionStatus?.done('Вкладка «'+label+'» загружена');

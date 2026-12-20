@@ -1,7 +1,17 @@
-<nav class="d-flex align-items-center gap-2 mb-3 flex-wrap" aria-label="Направления факта">
+{% load static %}
+<div class="d-flex align-items-center gap-2 flex-wrap">
   <strong>Внешний объект</strong>
-  {% for code,label in tabs %}
-    <a class="btn btn-sm {% if section == code %}btn-primary{% else %}btn-outline-primary{% endif %}"
-       href="?construction_object={{ object.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;section={{ code }}">{{ label }}</a>
+  {% if editable and external_steps|length > 1 %}
+    <span class="small text-muted">При переходе на другой шаг изменения сохранятся в черновик.{% if status.confirmed_at %} После изменений потребуется повторное подтверждение.{% endif %}</span>
+  {% endif %}
+</div>
+<nav class="production-steps" aria-label="Вкладки ввода факта" data-external-steps>
+  {% for code,tab in external_steps.items %}
+    {% if section == 'works' and tab.panel %}
+      <button type="button" data-step="{{ tab.panel }}" data-label="{{ tab.label }}"{% if code == section %} aria-current="step"{% endif %}>{{ forloop.counter }}. {{ tab.label }}</button>
+    {% else %}
+      <a href="{{ tab.url }}" data-target-step="{{ code }}" data-label="{{ tab.label }}"{% if code == section %} aria-current="step"{% endif %}>{{ forloop.counter }}. {{ tab.label }}</a>
+    {% endif %}
   {% endfor %}
 </nav>
+<script src="{% static 'production/external_navigation.js' %}" defer></script>

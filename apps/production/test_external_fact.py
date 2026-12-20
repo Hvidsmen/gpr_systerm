@@ -80,6 +80,51 @@ class ExternalFactTests(TestCase):
         response = self.client.get(self.url, data)
         self.assertNotContains(response, 'data-step="2"')
         self.assertNotContains(response, 'name="labor-TOTAL_FORMS"')
+        self.assertNotContains(response, 'Бригады (необязательно)')
+        self.assertContains(response, 'data-step="5"')
+        self.assertContains(response, 'data-step="6"')
+        for section in ('works', 'labor', 'mechanization'):
+            page = self.client.get(self.url, {**data, 'section': section})
+            self.assertContains(page, 'data-external-steps', count=1)
+            for label in ('1. Работы', '2. Люди', '3. Техника', '4. Сводный отчёт', '5. План / факт СМГ'):
+                self.assertContains(page, label)
+            self.assertContains(page, 'изменения сохранятся в черновик')
+            self.assertContains(page, 'data-external-next')
+            self.assertContains(page, 'data-external-previous')
+            for code in ('labor', 'mechanization'):
+                self.assertContains(page, f'{self.url}?construction_object={self.obj.pk}&amp;date={self.day}&amp;section={code}')
+
+    def test_resource_step_saves_draft_before_leaving(self):
+        data = {**self.payload(), 'form-0-resource': self.brigade.pk, 'form-0-count': 4,
+                'next_step': 'mechanization'}
+        del data['action']
+        url = f'{self.url}?construction_object={self.obj.pk}&date={self.day}&section='
+        self.assertRedirects(self.client.post(self.url, data), url + 'mechanization')
+        self.assertEqual(LaborFact.objects.get().actual_workers, 4)
+        self.assertIsNone(FactSectionDay.objects.get(section='labor').confirmed_at)
+        data = {**self.payload('mechanization'), 'form-0-resource': self.type.pk, 'form-0-count': 3,
+                'next_step': 'summary'}
+        del data['action']
+        self.assertRedirects(self.client.post(self.url, data), url + 'works&entry_step=5')
+        self.assertEqual(EquipmentFact.objects.get().actual_count, 3)
+        self.assertIsNone(FactSectionDay.objects.get(section='mechanization').confirmed_at)
+        self.assertFalse(EmployeeActivity.objects.exists())
+        self.assertFalse(EquipmentActivity.objects.exists())
+
+    def test_bad_values_and_disallowed_steps(self):
+        data = {**self.payload(), 'form-0-resource': self.brigade.pk, 'form-0-count': -1,
+                'next_step': 'works', 'action': 'save'}
+        response = self.client.post(self.url, data)
+        self.assertContains(response, 'data-rejected', status_code=400)
+        self.assertFalse(LaborFact.objects.exists())
+        self.client.force_login(self.users['PERSONNEL_DISPATCHER'])
+        page = self.client.get(self.url, data)
+        self.assertContains(page, '1. Люди')
+        self.assertNotContains(page, 'data-target-step="mechanization"')
+        self.assertNotContains(page, 'data-target-step="works"')
+        self.assertNotContains(page, 'data-target-step="summary"')
+        self.assertRedirects(self.client.post(self.url, {**data, 'form-0-count': 1}),
+                             f'{self.url}?construction_object={self.obj.pk}&date={self.day}&section=labor')
 
     def test_save_works(self):
         data = fixtures.DispatcherTests.payload(self, 'DISPATCHER', 'works')

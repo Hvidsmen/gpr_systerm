@@ -370,6 +370,9 @@ class DispatcherDayView(CompanyRequiredMixin,View):
         context={'selector':selector,'section':section,'tabs':[(s,LABELS[s]) for s in allowed],'editable':role_code(request.user) in FACT_ROLES}
         if not selector.is_bound or not selector.is_valid():return dispatcher_response(request,context,status=400 if bound else 200)
         obj=selector.cleaned_data['construction_object'];day=selector.cleaned_data['date']
+        if obj.is_external:
+            from .external_navigation import external_steps
+            context['external_steps'] = external_steps(obj, day, allowed)
         if bound and section=='works':
             from .edit_lock import require_available
             try:require_available(request.user,obj,day,request.POST)

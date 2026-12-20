@@ -176,6 +176,9 @@ def rebase(user,obj,day,signed,rows,keep):
     baseline=signing.loads(signed,salt=SALT,max_age=12*3600)
     if any(baseline.get(k)!=v for k,v in {'user':user.pk,'company':obj.company_id,'object':obj.pk,'day':day.isoformat()}.items()):raise ValidationError('Форма другого пользователя, объекта или дня.')
     for prefix,records in rows.items():
+        # External staffing is entered separately by position, outside the work form.
+        if prefix == 'labor' and obj.is_external:
+            continue
         old=baseline['rows'][prefix]
         fresh={f"pk:{row['id']}":{'version':row['version'],'values':row['values']} for row in records if row['key'] not in keep}
         def protected_key(values):

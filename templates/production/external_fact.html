@@ -1,18 +1,20 @@
 {% extends 'base.html' %}
+{% load static %}
 {% block title %}Факт за день · {{ object.name }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'production/production_entry.css' %}?v=20261220-external-steps">{% endblock %}
 {% block content %}
 <h1>Факт за день</h1>
 {% if editable and object.is_external %}<a class="btn btn-outline-primary mb-2" href="{% url 'production:day_meeting_import' %}?construction_object={{ object.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;section={{ section }}">Загрузить факт из Excel</a>{% endif %}
-<form method="get" class="card card-body mb-3">
+<form method="get" data-fact-selector class="card card-body mb-3">
   {% include 'forms/fields.html' with form=selector %}
   <input type="hidden" name="section" value="{{ section }}"><button class="btn btn-primary">Открыть день</button>
 </form>
-{% include 'production/_external_tabs.html' %}
 {% include 'core/_fact_context.html' with scope_label='Объект' scope_name=object.name can_edit=editable save_mode='manual' %}
+{% include 'production/_external_tabs.html' %}
 <h2 class="h5">{% if labor %}Численность по должностям{% else %}Количество техники по видам{% endif %} · {{ object.name }} · {{ day|date:'d.m.Y' }}</h2>
 {% if status.confirmed_at %}<p class="text-success">Подтверждено {{ status.confirmed_at }}</p>{% endif %}
 {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
-<form method="post" class="card card-body">
+<form method="post" class="card card-body" data-fact-entry data-fact-manual data-external-resource{% if request.method == 'POST' %} data-rejected{% endif %}>
   {% csrf_token %}
   <input type="hidden" name="construction_object" value="{{ object.pk }}">
   <input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}">
@@ -35,11 +37,15 @@
     {% endif %}
     <label for="comment">Причина отклонения от СМГ</label>
     <textarea id="comment" name="deviation_comment" class="form-control mb-3" maxlength="4000">{{ comment }}</textarea>
+  </fieldset>
+  <div class="d-flex gap-2 flex-wrap">
     {% if editable %}
       <button name="action" value="save" class="btn btn-outline-primary">Сохранить черновик</button>
       <button name="action" value="confirm" class="btn btn-primary">Сохранить и подтвердить</button>
+      <button type="submit" name="next_step" hidden></button>
     {% endif %}
-  </fieldset>
+    {% include 'production/_external_actions.html' %}
+  </div>
 </form>
 <script>
 document.getElementById('add-resource')?.addEventListener('click', () => {

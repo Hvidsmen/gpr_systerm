@@ -1,5 +1,4 @@
 """Quantity-only resource entry for external construction objects."""
-from urllib.parse import urlencode
 
 from django import forms
 from django.contrib import messages
@@ -7,7 +6,6 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.shortcuts import redirect, render
-from django.urls import reverse
 from django.utils import timezone
 
 from apps.resources.models import Brigade, EquipmentType
@@ -115,8 +113,8 @@ def resource_day(request, context, obj, day, section, bound):
                     {key: pk, amount: value} for pk, value in previous.items()
                 ])
             messages.success(request, 'Факт подтверждён.' if confirm else 'Черновик сохранён.')
-            query = urlencode(dict(construction_object=obj.pk, date=day.isoformat(), section=section))
-            return redirect(reverse('production:fact_day_workspace') + '?' + query)
+            steps = context['external_steps']
+            return redirect(steps.get(request.POST.get('next_step'), steps[section])['url'])
         except ValidationError as exc:
             context['error'] = ' '.join(exc.messages)
         except IntegrityError:
