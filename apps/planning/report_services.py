@@ -1,11 +1,13 @@
 """Plan/fact matrices. Calendar averages and cumulative composite completion."""
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from calendar import monthrange
 from django.urls import reverse
+from apps.accounts.uat_sync import UNCLASSIFIED
 from apps.projects.models import ConstructionObject
 from apps.works.models import ProjectWork, WorkPrice
 from apps.works.progress import work_specification, cumulative_fact_series, quantity_from_totals
@@ -17,6 +19,7 @@ from .workspace_services import months_between
 from .valuation import add_valuations, current_cost_shares, share_total
 
 ZERO = Decimal(0)
+UAT_WAYBILL_NUMBER = re.compile(r"UAT-(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})", re.I)
 
 
 def days_between(start, end):
@@ -278,6 +281,16 @@ def work_matches(spec, filters):
 
 def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
     from .resource_catalogue_links import catalogue_links
+
+    def equipment_number(row):
+        number = row.get("equipment_number", "")
+        number = "" if number is None else str(number)
+        # A UAT waybill ID substitutes for a missing plate/inventory number/VIN.
+        # It changes between trips and must not create one dashboard row per trip.
+        if filters.get("dashboard_compact") and UAT_WAYBILL_NUMBER.fullmatch(number.strip()):
+            return ""
+        return number
+
     start, end = filters["start"], filters["end"]
     if filters.get("month"):
         month = filters["month"]
@@ -420,7 +433,7 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             (
                 row["construction_object_id"],
                 row["equipment_type_id"],
-                row["equipment_number"],
+                equipment_number(row),
             )
         ][row["date"]] += Decimal(row["actual_count"])
     for row in (FuelFact.objects.none() if plan_only else FuelFact.objects.filter(
@@ -502,7 +515,7 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                         row["brigade_id"]
                         if kind == "labor"
                         else (
-                            (row["equipment_type_id"], row.get("equipment_number", ""))
+                            (row["equipment_type_id"], equipment_number(row))
                             if kind == "equipment"
                             else row["fuel_type"]
                         )
@@ -532,7 +545,7 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                             else (
                                 (
                                     row["equipment_type_id"],
-                                    row.get("equipment_number", ""),
+                                    equipment_number(row),
                                 )
                                 if kind == "equipment"
                                 else row["fuel_type"]
@@ -829,15 +842,17 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                         from apps.resources.equipment_catalogue import category_for
                         category=category_for(row,user.company)
                         meta.update(category_id=category.pk if category else None,category_name=category.name if category else 'Без группы')
-                    row_label, unit = (meta["name"] + " " + number).strip(), meta.get(
+                    display_name = meta["name"]
+                    if filters.get("dashboard_compact") and display_name == UNCLASSIFIED:
+                        display_name = "Техника УАТ без категории"
+                    row_label, unit = (display_name + " " + number).strip(), meta.get(
                         "unit", "ед."
                     )
-                    if (
-                        filters.get("equipment_q", "").casefold().strip()
-                        not in row_label.casefold()
-                        or filters.get("equipment_category")
-                        and filters["equipment_category"].pk != meta.get("category_id")
-                    ):
+                    query = filters.get("equipment_q", "").casefold().strip()
+                    original_label = (meta["name"] + " " + number).strip()
+                    if query not in row_label.casefold() and query not in original_label.casefold():
+                        continue
+                    if filters.get("equipment_category") and filters["equipment_category"].pk != meta.get("category_id"):
                         continue
                     path, identity = [meta.get("category_name") or "Без группы"], (
                         obj.pk,
