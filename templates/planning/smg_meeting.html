@@ -1,15 +1,25 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/smg_meeting.js' %}?v=preview-2"></script>
+{% block extra_js %}<script defer src="{% static 'planning/smg_meeting.js' %}?v=period-3"></script>
 <script defer src="{% static 'planning/suzun_preview.js' %}"></script>{% endblock %}
 {% block content %}
-<h1 class="h3">{% if schedule %}План СМГ из Excel · ред. {{ schedule.revision }}{% else %}Факт за день из Excel{% endif %}</h1>
-<p>{{ object }} · {{ start|date:'d.m.Y' }}{% if schedule %} — {{ end|date:'d.m.Y' }}{% endif %} · <a href="{{ back }}">Вернуться без загрузки</a></p>
+<h1 class="h3">{% if schedule %}План СМГ из Excel · ред. {{ schedule.revision }}{% else %}Факт из Excel за день или период{% endif %}</h1>
+<p>{{ object }}{% if schedule or payload %} · {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}{% endif %} · <a href="{{ back }}">Вернуться без загрузки</a></p>
 {% for error in errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
 {% if not payload %}
 <form method="post" enctype="multipart/form-data" id="sheet-upload" class="card card-body d-grid gap-3">
   {% csrf_token %}
+  {% if not schedule %}
+  <fieldset>
+    <legend class="h6">Период загрузки</legend>
+    <div class="d-flex flex-wrap gap-3">
+      <label>С<input type="date" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control" required></label>
+      <label>По включительно<input type="date" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control" required></label>
+    </div>
+    <div class="form-text">Для одного дня укажите одинаковые даты. Каждое значение сохранится на дату из заголовка Excel.</div>
+  </fieldset>
+  {% endif %}
   <label>Файл к совещанию (.xlsx до 8 МБ)<input type="file" name="file" class="form-control" accept=".xlsx" required></label>
   <label>Лист Excel<select name="sheet" class="form-select" required disabled><option value="">Сначала выберите файл</option></select></label>
   <div role="alert" class="text-danger" hidden></div>
@@ -19,11 +29,24 @@
   <div><button type="submit" name="action" value="preview" class="btn btn-primary" disabled>Проверить сопоставления</button></div>
 </form>
 {% else %}
-<p><strong>{{ payload.sheet }}</strong> · <a href="{{ request.get_full_path }}">Выбрать другой лист или файл</a></p>
+<p><strong>{{ payload.sheet }}</strong> ·
+  {% if schedule %}
+    <a href="{{ request.get_full_path }}">Выбрать другой лист или файл</a>
+  {% else %}
+    Дней с данными — {{ headers|length }}{% if start != end %} · Последняя дата с фактом — {% with last_day=headers|last %}{{ last_day.label }}{% endwith %}{% endif %} ·
+    <a href="{{ restart_url }}">Изменить период, лист или файл</a>
+  {% endif %}
+</p>
 <details class="alert alert-warning" open><summary>Проверка файла</summary>
 {% for warning in payload.warnings %}<div>{{ warning }}</div>{% endfor %}</details>
 <form class="suzun-preview" method="post">{% csrf_token %}
-{% if not schedule %}<input type="hidden" name="claim_session" data-workspace="{% url 'production:fact_day_workspace' %}" data-object="{{ object.pk }}" data-day="{{ start|date:'Y-m-d' }}">{% endif %}
+{% if not schedule %}
+  <input type="hidden" name="start" value="{{ start|date:'Y-m-d' }}">
+  <input type="hidden" name="end" value="{{ end|date:'Y-m-d' }}">
+  {% for day in work_dates %}
+  <input type="hidden" name="claim_session_{{ day }}" data-workspace="{% url 'production:fact_day_workspace' %}" data-object="{{ object.pk }}" data-day="{{ day }}" disabled>
+  {% endfor %}
+{% endif %}
 <input type="hidden" name="preview_token"  value="{{ token }}">
 {% include 'planning/_suzun_options.html' %}
 <p>Выберите соответствие в справочнике или пропустите строку. Одинаковые должности и виды техники суммируются за каждый день. Пустые ячейки пропускаются, явный ноль учитывается.</p>
@@ -31,12 +54,12 @@
 <p>В черновике обновятся заполненные дни. Недостающие позиции из справочника добавятся в СМГ.</p>
 {% else %}
 <p>Люди и техника загружаются количеством без ФИО и номеров машин. При наличии детального учёта пропустите соответствующий раздел. Изменённые разделы потребуется подтвердить заново.</p>
-<label><input name="replace" type="checkbox" {% if replace %}checked{% endif %}> Заменить существующий факт по совпадающим позициям за {{ start|date:'d.m.Y' }}</label>
+<label><input name="replace" type="checkbox" {% if replace %}checked{% endif %}> Заменить существующий факт по совпадающим позициям и датам за {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}</label>
 {% endif %}
 <div class="sticky-top bg-white py-2 d-flex align-items-center gap-2">
 {% if issues %}<a class="text-danger" href="#first-issue">Требуют проверки — {{ issues }}</a>{% else %}Проверено значений — {{ resolved|length }}{% endif %}
 <button name="action" value="check" class="btn btn-outline-primary">Проверить ещё раз</button>
-<button name="action" value="apply" class="btn btn-primary">Загрузить {% if schedule %}план СМГ{% else %}факт за день{% endif %}</button>
+<button name="action" value="apply" class="btn btn-primary">Загрузить {% if schedule %}план СМГ{% elif start == end %}факт за день{% else %}факт за период{% endif %}</button>
 </div>
 {% include 'planning/_suzun_grid.html' %}
 </form>

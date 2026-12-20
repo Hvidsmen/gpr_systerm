@@ -1,12 +1,22 @@
 (() => {
-  const claim = document.querySelector('input[name=claim_session][data-workspace]');
-  if (claim) {
+  for (const claim of document.querySelectorAll('input[data-workspace][data-day]')) {
     const {workspace, object, day} = claim.dataset;
     claim.value = sessionStorage.getItem(`production-session:${workspace}:${object}:${day}`) || '';
+    claim.disabled = !claim.value;
   }
   const form = document.getElementById('sheet-upload');
   if (!form) return;
   const {file, sheet} = form.elements;
+  const {start, end} = form.elements;
+  if (start && end) {
+    const validate = () => {
+      end.setCustomValidity(start.value && end.value && end.value < start.value
+        ? 'Конец периода не может быть раньше начала.' : '');
+    };
+    start.addEventListener('input', validate);
+    end.addEventListener('input', validate);
+    validate();
+  }
   const button = form.querySelector('button[name="action"][value="preview"]');
   const error = form.querySelector('[role=alert]');
   let version = 0;

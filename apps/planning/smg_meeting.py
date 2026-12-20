@@ -1,4 +1,5 @@
-"""One meeting sheet, either a draft schedule month or an object fact day."""
+"""One meeting sheet, either a draft schedule month or dated external facts."""
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
@@ -8,6 +9,7 @@ from django.contrib import messages
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import F
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -41,6 +43,25 @@ SALT = 'smg.sheet.v1'
 SECTIONS = {'work': 'works', 'labor': 'labor', 'equipment': 'mechanization'}
 
 
+def fact_url(obj, day, section):
+    return reverse('production:fact_day_workspace') + '?' + urlencode(dict(
+        construction_object=obj.pk, date=day, section=section,
+    ))
+
+
+def fact_period(data, default_day):
+    if 'start' not in data and 'end' not in data:
+        return default_day, default_day
+    try:
+        start = date.fromisoformat(data.get('start', ''))
+        end = date.fromisoformat(data.get('end', ''))
+    except ValueError:
+        raise ValidationError('Укажите начало и конец периода загрузки факта.')
+    if end < start:
+        raise ValidationError('Конец периода не может быть раньше начала.')
+    return start, end
+
+
 def read_sheet(sheet, start, end, facts, kinds):
     result = parse_sheet(sheet, start, end, 'maximum', facts=facts, daily=True)
     if result['errors']:
@@ -49,7 +70,10 @@ def read_sheet(sheet, start, end, facts, kinds):
     for row in result['entries']:
         if row['kind'] not in kinds:
             continue
-        row.update(column=date.fromisoformat(row['month']).day, note='', equipment_number='')
+        # A row's field names and aggregation keys must distinguish e.g. 01.01
+        # and 01.02. Retain the existing day numbers for a single month.
+        column = (date.fromisoformat(row['month']) - start.replace(day=1)).days + 1
+        row.update(column=column, note='', equipment_number='')
         if row['kind'] == 'work':
             if UZA.fullmatch(row['name']) and row['section']:
                 place = facility(row['name'])
@@ -68,14 +92,22 @@ def read_sheet(sheet, start, end, facts, kinds):
     return dict(daily=True, facts=facts, sheet=sheet.title, entries=entries, warnings=result['warnings'])
 
 
-def stamp(obj, day, schedule):
+def stamp(obj, dates, schedule):
     if schedule:
         data = [schedule.locked_before, list(schedule.entries.order_by('pk').values_list('pk','revision'))]
     else:
-        scope = dict(company=obj.company, construction_object=obj, date=day)
-        sets = [DailyFact.objects.filter(company=obj.company, project_work__section__construction_object=obj, date=day)]
-        sets.extend(model.objects.filter(**scope) for model in (LaborFact, EquipmentFact, FactSectionDay))
-        data = [list(q.order_by('pk').values_list('pk','updated_at')) for q in sets]
+        scope = dict(company=obj.company, construction_object=obj, date__in=dates)
+        works = DailyFact.objects.filter(
+            company=obj.company, project_work__section__construction_object=obj, date__in=dates,
+        )
+        sets = [
+            (works, 'actual_quantity'),
+            (LaborFact.objects.filter(**scope), 'actual_workers'),
+            (EquipmentFact.objects.filter(**scope), 'actual_count'),
+            (FactSectionDay.objects.filter(**scope), 'revision'),
+            (ProductionEntryDay.objects.filter(**scope), 'revision'),
+        ]
+        data = [list(q.order_by('pk').values_list('pk', 'date', 'updated_at', field)) for q, field in sets]
     return sha256(repr(data).encode()).hexdigest()
 
 
@@ -121,7 +153,8 @@ def write_day(request, obj, day, rows, replace):
     scope = dict(company=user.company, construction_object=obj, date=day)
     kinds = {r['kind'] for r in rows}
     if 'work' in kinds:
-        require_available(user, obj, day, request.POST)
+        claim = request.POST.get(f'claim_session_{day.isoformat()}')
+        require_available(user, obj, day, {'claim_session': claim} if claim else request.POST)
     if 'labor' in kinds and EmployeeActivity.objects.filter(**scope).exists():
         raise ValidationError('Есть поимённый факт. Пропустите строки персонала.')
     if 'equipment' in kinds and (EquipmentActivity.objects.filter(**scope).exists()
@@ -148,22 +181,38 @@ def write_day(request, obj, day, rows, replace):
             if fact.reported_by_id and fact.reported_by_id != user.pk and role_code(user) == 'DISPATCHER':
                 raise ValidationError('Нельзя заменить факт другого диспетчера.')
             fact.reported_by_id = fact.reported_by_id or user.pk
-            authors.add(fact.reported_by_id)
         if fact.pk and getattr(fact, field) == value:
             continue
+        if model == DailyFact:
+            authors.add(fact.reported_by_id)
         setattr(fact, field, value.quantize(Decimal('.001')) if model == DailyFact else int(value))
         fact.full_clean(exclude=['actual_value'] if model == DailyFact else [])
         fact.save()
         changed.add(SECTIONS[row['kind']])
         written += 1
     if 'works' in changed:
-        ProductionEntryDay.objects.filter(**scope, dispatcher_id__in=authors).update(confirmed_at=None)
+        ProductionEntryDay.objects.filter(**scope, dispatcher_id__in=authors).update(
+            confirmed_at=None, revision=F('revision') + 1,
+        )
     for section in sorted(changed):
         status, _ = FactSectionDay.objects.select_for_update().get_or_create(**scope, section=section)
         status.confirmed_at = status.confirmed_by = None
         status.save()
         record_section_change(request, obj, day, section, status, previous.get(section, []))
     return written
+
+
+def write_period(request, obj, rows, replace):
+    by_day = defaultdict(list)
+    for row in rows:
+        by_day[date.fromisoformat(row['month'])].append(row)
+    total = 0
+    for day in sorted(by_day):
+        try:
+            total += write_day(request, obj, day, by_day[day], replace)
+        except ValidationError as error:
+            raise ValidationError([f'{day:%d.%m.%Y} · {message}' for message in error.messages]) from error
+    return total
 
 
 @transaction.atomic
@@ -222,15 +271,21 @@ def import_sheet(request, pk=None):
         allowed = [k for k, s in SECTIONS.items() if s in sections_for(user)]
         if not allowed:
             raise PermissionDenied
-        back = reverse('production:fact_day_workspace') + '?' + urlencode(dict(
-            construction_object=obj.pk, date=start.isoformat(), section=request.GET.get('section') or SECTIONS[allowed[0]]))
+        section = request.GET.get('section')
+        if section not in {SECTIONS[k] for k in allowed}:
+            section = SECTIONS[allowed[0]]
+        back = fact_url(obj, start, section)
     ctx = dict(object=obj, start=start, end=end, schedule=schedule, back=back,
                kinds=[(k, KINDS[k]) for k in allowed])
+    # Bind the original day URL as well as the chosen range to this preview.
     scope = [user.pk, user.company_id, obj.pk, pk, start.isoformat(), end.isoformat()]
     action = request.POST.get('action')
     try:
         if not schedule:
             require_fact_day(user, start)
+            if request.method == 'GET' or action == 'preview':
+                start, end = fact_period(request.GET if request.method == 'GET' else request.POST, start)
+                ctx.update(start=start, end=end)
         if request.method == 'POST':
             data = None
             if action in ('sheets', 'preview'):
@@ -248,27 +303,45 @@ def import_sheet(request, pk=None):
                     if not kinds:
                         raise ValidationError('Выберите разделы для загрузки.')
                     payload = read_sheet(book[title], start, end, not schedule, kinds)
-                payload.update(scope=scope, stamp=stamp(obj, start, schedule))
-                token = signing.dumps(payload, salt=SALT, compress=True)
+                payload.update(scope=scope, period=[start.isoformat(), end.isoformat()])
             else:
                 token = request.POST.get('preview_token', '')
                 payload = signing.loads(token, salt=SALT, max_age=3600)
                 if payload['scope'] != scope or any(e['kind'] not in allowed for e in payload['entries']):
                     raise PermissionDenied
+                if not schedule:
+                    if 'period' not in payload:
+                        raise signing.BadSignature
+                    start, end = map(date.fromisoformat, payload['period'])
+                    if ('start' in request.POST or 'end' in request.POST) and fact_period(request.POST, start) != (start, end):
+                        raise PermissionDenied
+                    ctx.update(start=start, end=end)
                 data = request.POST
-                if (action or '').startswith('external_'):
-                    index = action.removeprefix('external_')
-                    data = data.copy()
-                    ctx['external_index'] = index
-                    try:
-                        item = add_external(user, obj, schedule, payload, data, index)
-                        ctx['external_saved'] = item.name
-                    except ValidationError as exc:
-                        ctx['external_error'] = ' '.join(exc.messages)
-                    except IntegrityError:
-                        ctx['external_error'] = 'Не удалось сохранить ресурс. Проверьте название в справочнике.'
-            result = review(user, obj, payload, data)
             dates = sorted({e['month'] for e in payload['entries']})
+            if not schedule:
+                # Empty spreadsheet dates do not produce writes. Check every
+                # populated day again in case an open period was closed.
+                for value in dates:
+                    require_fact_day(user, date.fromisoformat(value))
+                query = request.GET.copy()
+                query['start'], query['end'] = payload['period']
+                ctx['restart_url'] = '?' + query.urlencode()
+                ctx['work_dates'] = sorted({e['month'] for e in payload['entries'] if e['kind'] == 'work'})
+            if action == 'preview':
+                payload['stamp'] = stamp(obj, dates, schedule)
+                token = signing.dumps(payload, salt=SALT, compress=True)
+            elif (action or '').startswith('external_'):
+                index = action.removeprefix('external_')
+                data = data.copy()
+                ctx['external_index'] = index
+                try:
+                    item = add_external(user, obj, schedule, payload, data, index)
+                    ctx['external_saved'] = item.name
+                except ValidationError as exc:
+                    ctx['external_error'] = ' '.join(exc.messages)
+                except IntegrityError:
+                    ctx['external_error'] = 'Не удалось сохранить ресурс. Проверьте название в справочнике.'
+            result = review(user, obj, payload, data)
             for line in result['lines']:
                 if obj.is_external and line['kind'] in ('equipment', 'labor'):
                     line['external_name'] = request.POST.get(f"external_name_{line['row']}", line['name'])
@@ -276,8 +349,9 @@ def import_sheet(request, pk=None):
                 cells = {c['month']: c for c in line['values']}
                 line['cells'] = [cells.get(d) for d in dates]
             replace = request.POST.get('replace') == 'on'
+            date_format = '%d.%m.%Y' if start.year != end.year else '%d.%m'
             ctx.update(result, token=token, payload=payload, replace=replace,
-                       headers=[dict(label=date.fromisoformat(d).strftime('%d.%m'), field=d) for d in dates])
+                       headers=[dict(label=date.fromisoformat(d).strftime(date_format), field=d) for d in dates])
             if action == 'apply' and not result['issues']:
                 rows = result['resolved']
                 if not rows:
@@ -287,15 +361,25 @@ def import_sheet(request, pk=None):
                         schedule = locked(user, schedule)
                     else:
                         get_object_or_404(type(obj).objects.select_for_update(), pk=obj.pk, company=user.company, is_external=True)
-                    if stamp(obj, start, schedule) != payload['stamp']:
+                    if stamp(obj, dates, schedule) != payload['stamp']:
                         raise ValidationError('Данные изменились. Загрузите файл заново и проверьте сопоставления.')
                     if schedule:
                         for warning in write_plan(user, schedule, rows):
                             messages.warning(request, warning)
                         count = len(rows)
                     else:
-                        count = write_day(request, obj, start, rows, replace)
-                messages.success(request, f'Лист «{payload["sheet"]}». Записано значений — {count} из {len(rows)}.')
+                        count = write_period(request, obj, rows, replace)
+                message = f'Лист «{payload["sheet"]}». Записано значений — {count} из {len(rows)}.'
+                if not schedule:
+                    # A sheet may end before the requested period. Open a day
+                    # and section that actually contain the reviewed positions.
+                    days = {row['month'] for row in rows}
+                    last = max(days)
+                    sections = [SECTIONS[row['kind']] for row in rows if row['month'] == last]
+                    back = fact_url(obj, last, section if section in sections else sections[0])
+                    if start != end:
+                        message += f' Дней с данными — {len(days)}. Открыт последний день с данными ({date.fromisoformat(last):%d.%m.%Y}).'
+                messages.success(request, message)
                 return redirect(back)
     except signing.BadSignature:
         ctx['errors'] = ['Проверка устарела. Выберите файл заново.']
