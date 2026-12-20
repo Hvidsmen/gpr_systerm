@@ -23,17 +23,15 @@ def day_people(obj, day, sites):
     from .models import EmployeeActivity
     from .production_entry import report_people, work_catalogue
     activities = EmployeeActivity.objects.filter(company=obj.company, construction_object__in=sites, date=day)
-    people = report_people(activities, include_site=True)
+    people = report_people(activities)
     if not people:
         return []
-    names = {site.pk: site.name for site in sites}
     catalogue={row['token']:row['label'] for row in work_catalogue(obj, sites=sites)}
     groups={}
     for person in people:
         person['assignment']='Связи не проверены' if not person['reviewed'] else 'Работал без привязки к работе' if person['general'] else '; '.join(catalogue.get(target,target) for target in person['targets'])
-        key = (person['site_id'], person['group'])
-        label = f"{names[person['site_id']]} · {person['group']}" if len(sites) > 1 else person['group']
-        group=groups.setdefault(key,{'label':label,'order':person['group_order'],'people':[]})
+        label = person['group']
+        group=groups.setdefault(label,{'label':label,'order':person['group_order'],'people':[]})
         group['people'].append(person)
     for group in groups.values():
         group['people'].sort(key=lambda person:(person['position'],person['name'],person['shift']))
@@ -53,6 +51,7 @@ def selected_report(selector, query, *, branch, day_only, equipment_only, includ
         ids = selected_branch_ids(available, [obj.pk])
         sites.extend(site for site in available if site.pk in ids and site.pk != obj.pk)
     report = build(obj, selector.cleaned_data['date'], query.get('schedule'), sites=sites,
+                   work_layout=query.get('work_layout'),
                    day_only=day_only, equipment_only=equipment_only, include_fuel=include_fuel)
     if len(sites) > 1:
         report['branch'] = True
@@ -86,6 +85,7 @@ def detail(request):
     if report is None:
         return JsonResponse({'error': 'Выберите доступный объект и дату.'}, status=400)
     query = {'construction_object': report['object'].pk, 'date': report['day'].isoformat()}
+    if report['object_first']:query['work_layout']='object'
     if report['day_only']:query['scope']='day'
     if report.get('branch'):
         query['branch'] = '1'
@@ -181,7 +181,10 @@ def workbook(report):
                 for work in section['works']:
                     for obj in work['objects']:
                         works.append(dict(label=work['label'],section=section['label'],complex=obj['label'],unit=work['unit'],daily_rows=obj['total']['daily_rows']))
-            matrix('Работы · дни',['Раздел','Работа','Комплексный объект','Ед.'],['section','label','complex','unit'],works)
+            levels = ['Работа', 'Комплексный объект']
+            if report.get('object_first'):
+                levels.reverse()
+            matrix('Работы · дни',['Раздел',*levels,'Ед.'],['section','label','complex','unit'],works)
         daily_sections=[('equipment_groups','Техника · дни')] if report.get('equipment_only') else [('labor_groups','Люди · дни'),('equipment_groups','Техника · дни')]
         for key,title in daily_sections:
             records=[]
@@ -228,6 +231,7 @@ def equipment_page(request):
         report=selected_report(selector, request.GET, branch=True, day_only=day_only, equipment_only=False,
                                include_fuel=role_code(request.user)!='MECHANIZATION_DISPATCHER')
         query={'construction_object':report['object'].pk,'date':report['day'].isoformat(),'include_fuel':'1' if report['include_fuel'] else '0','scope':'day' if day_only else 'period'}
+        if report['object_first']:query['work_layout']='object'
         if report.get('branch'):query['branch']='1'
         elif report['schedule']:query['schedule']=report['schedule'].pk
         if report['show_days']:query['by_day']='1'

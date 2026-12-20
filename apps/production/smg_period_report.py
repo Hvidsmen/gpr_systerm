@@ -76,8 +76,36 @@ def sum_present(rows, field):
     return sum(values, Decimal(0)) if values else None
 
 
+def add_identified(rows, seen, site_id, day, key, identities):
+    """Include a known person or machine once per day and catalogue position."""
+    known = seen[day, key]
+    add(rows[site_id, key], 'actual', len(identities - known), day)
+    known.update(identities)
+
+
+def resource_lines(rows, applied, dates, day):
+    """Resolve local plan/fact coverage before grouping by canonical resource."""
+    by_resource = defaultdict(list)
+    for (site_id, key), row in rows.items():
+        row.update(site_id=site_id, has_schedule=site_id in applied, recorded_days=len(row.pop('days')))
+        by_resource[key].append(row)
+    result = []
+    for members in by_resource.values():
+        row = members[0]
+        if len(members) == 1:
+            daily_rows(row, dates)
+        else:
+            row = {**row, **totals(members, dates)}
+            row.pop('site_id')
+            row['has_schedule'] = any(member['has_schedule'] for member in members)
+            row['recorded_days'] = sum(cell['actual'] is not None for cell in row['daily'].values())
+            row['row_count'] = row['daily'].get(day.isoformat(), {}).get('row_count', len(members))
+        result.append(row)
+    return sorted(result, key=lambda row: row['label'].casefold())
+
+
 def resource_total(rows, dates, day, identified, aggregate):
-    """Keep local counts on each site but count a person/machine once per day overall."""
+    """Count a person/machine once per day even across different positions."""
     total = totals(rows, dates)
     for actual_day, ids in identified.items():
         values = total['daily'][actual_day.isoformat()]
@@ -90,7 +118,8 @@ def resource_total(rows, dates, day, identified, aggregate):
     return selected_daily_totals(total, day)
 
 
-def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, include_fuel=True, sites=None):
+def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, include_fuel=True,
+          sites=None, work_layout='work'):
     start, end = bounds(day.replace(day=1))
     # The selector supplies only accessible sites. Pinned revisions always belong
     # to the selected object alone, even if it is the parent of other SMGs.
@@ -155,7 +184,7 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
             return None
         label = item.name if item else work.name
         unit = item.unit if item else work.unit
-        section = site_caption(site_id, work.section.name)
+        section = work.section.name
         context = ' → '.join(p for p in [section,
             work.complex_object.name if work.complex_object_id else '', work.name if item else ''] if p)
         target = bucket(work_rows, (work_id, item_id, unit), label, unit, context)
@@ -177,7 +206,7 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
         # disappear from either report.
         label = fact.operational_name.strip() or 'Работа без названия'
         unit = fact.operational_unit.strip() or work.unit
-        section = site_caption(site_id, work.section.name)
+        section = work.section.name
         context = ' → '.join(p for p in [section,
             work.complex_object.name if work.complex_object_id else '', work.name] if p)
         target = bucket(work_rows, ('operational', site_id, fact.operational_key, unit), label, unit, context)
@@ -271,10 +300,11 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
                     group_order=NONE, subgroup=position_group(position))
             named_labor[(site_id, activity.date, key)].add(activity.employee_id)
         named_days = set()
+        people_by_position = defaultdict(set)
         for (site_id, actual_day, key), employees in named_labor.items():
             named_days.add((site_id, actual_day))
             all_labor[actual_day].update(employees)
-            add(labor_rows[site_id, key], 'actual', len(employees), actual_day)
+            add_identified(labor_rows, people_by_position, site_id, actual_day, key, employees)
         for fact in LaborFact.objects.filter(**scope):
             site_id = fact.construction_object_id
             pk = canonical(fact.brigade_id, labor_alias)
@@ -314,19 +344,22 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
         machines = named_equipment[site_id, activity.date, pk]
         if activity.state == 'WORKING':
             machines.add(activity.equipment_id)
+    machines_by_type = defaultdict(set)
     for (site_id, actual_day, pk), machines in named_equipment.items():
         all_equipment[actual_day].update(machines)
-        add(equipment_rows[site_id, pk], 'actual', len(machines), actual_day)
+        add_identified(equipment_rows, machines_by_type, site_id, actual_day, pk, machines)
     # Only suppress a projection for the same site, type and day.
     for fact in EquipmentFact.objects.filter(**scope):
         site_id = fact.construction_object_id
         pk = equipment_key(fact.equipment_type_id)
         key = site_id, fact.date, pk
         if key not in named_equipment and key not in projected_equipment_days and pk in types:
-            add(resource(equipment_rows, site_id, pk, types[pk].name, equipment_unit), 'actual', fact.actual_count, fact.date)
+            target = resource(equipment_rows, site_id, pk, types[pk].name, equipment_unit)
             if fact.equipment_id and fact.actual_count == 1:
+                add_identified(equipment_rows, machines_by_type, site_id, fact.date, pk, {fact.equipment_id})
                 all_equipment[fact.date].add(fact.equipment_id)
             else:
+                add(target, 'actual', fact.actual_count, fact.date)
                 extra_equipment[fact.date] += fact.actual_count
 
     camps = [] if equipment_only or not include_fuel else list(Camp.objects.filter(company=obj.company, object_links__company=obj.company,
@@ -348,21 +381,21 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
                 received=sum((r.received_liters for r in records), Decimal(0)) if records else None,
                 actual=sum((r.actual_liters for r in records), Decimal(0)) if records else None))
 
-    works_finished, labor_finished, equipment_finished = finish(work_rows), finish(labor_rows), finish(equipment_rows)
+    dates=[start+timedelta(days=i) for i in range((end-start).days+1)]
+    works_finished = finish(work_rows)
+    for row in works_finished:
+        daily_rows(row, dates)
+    object_first = work_layout == 'object'
+    grouped_works = work_groups(works_finished, dates, combine_sections=multiple, object_first=object_first)
+    labor_finished = resource_lines(labor_rows, applied, dates, day)
+    equipment_finished = resource_lines(equipment_rows, applied, dates, day)
     fuel_finished = finish(fuel_rows)
     for row in equipment_finished:
         if row['plan'] is None and row['actual'] is not None:
             row['subgroup']=row.get('group') or 'Без группы'
             row.update(group='Техника вне СМГ',group_id='non-smg',group_order=NONE)
-    for rows in (labor_rows, equipment_rows, fuel_rows):
-        for (site_id, _), row in rows.items():
-            row.update(site_id=site_id, has_schedule=site_id in applied)
-            if multiple:
-                row['group_id'] = (site_id, row['group_id'])
-                row['group'] = site_caption(site_id, row['group'])
-                row['group_order'] = (by_id[site_id].name.casefold(), row['group_order'])
-    dates=[start+timedelta(days=i) for i in range((end-start).days+1)]
-    for row in works_finished+labor_finished+equipment_finished:daily_rows(row,dates)
+    for (site_id, _), row in fuel_rows.items():
+        row.update(site_id=site_id, has_schedule=site_id in applied)
     for row in labor_finished+equipment_finished:selected_daily_totals(row,day)
     labor_total = resource_total(labor_finished, dates, day, all_labor, extra_labor)
     equipment_total = resource_total(equipment_finished, dates, day, all_equipment, extra_equipment)
@@ -371,7 +404,8 @@ def build(obj, day, schedule_id=None, *, day_only=False, equipment_only=False, i
     for group in labor_grouped+equipment_grouped:
         selected_daily_totals(group['total'],day)
         for subgroup in group.get('subgroups',[]):selected_daily_totals(subgroup['total'],day)
-    return dict(work_groups=work_groups(works_finished,dates),labor_groups=labor_grouped,equipment_groups=equipment_grouped,
+    return dict(work_groups=grouped_works,labor_groups=labor_grouped,equipment_groups=equipment_grouped,
+        work_count=sum(len(section['works']) for section in grouped_works), object_first=object_first,
         object=obj, start=start, end=end, day=day, schedule=applied.get(obj.pk),site_schedules=site_schedules,
         equipment_only=equipment_only, day_only=day_only, include_fuel=include_fuel,
         period_days=(end-start).days+1, works=works_finished, labor=labor_finished,

@@ -49,6 +49,26 @@ class ReportGroupingTests(TestCase):
         self.assertEqual([obj['total']['actual'] for obj in work['objects']],[1,2])
         self.assertEqual(sum(obj['total']['plan'] for obj in work['objects']),work['total']['plan'])
 
+    def test_object_first_totals_and_comments_stay_with_their_work(self):
+        second = self.items[1]
+        ProjectWork.objects.filter(pk=second.project_work_id).update(complex_object=self.objects[0])
+        ProjectWorkItem.objects.filter(pk=second.pk).update(name='Установка опоры')
+        DailyFact.objects.filter(work_item=second).update(comment='Опоры приняты')
+
+        report = build(self.obj, self.selected, work_layout='object')
+        facilities = [parent for section in report['work_groups'] for parent in section['works']
+                      if parent['label'].startswith('ПК-')]
+        self.assertEqual([parent['label'] for parent in facilities], ['ПК-1'])
+        total = facilities[0]['total']
+        self.assertEqual((total['plan'], total['actual']), (8, 3))
+        first_day = total['daily'][self.start.isoformat()]
+        self.assertEqual((first_day['plan'], first_day['actual'], first_day['deviation']), (5, 3, -2))
+        children = facilities[0]['objects']
+        self.assertEqual([(child['label'], child['total']['actual']) for child in children],
+                         [('Установка камеры', 1), ('Установка опоры', 2)])
+        self.assertEqual(children[0]['comments'], [])
+        self.assertEqual([item['text'] for item in children[1]['comments']], ['Опоры приняты'])
+
     def test_same_caption_different_units_are_not_added(self):
         item=self.items[1];item.unit='м';item.save()
         report=build(self.obj,self.selected)

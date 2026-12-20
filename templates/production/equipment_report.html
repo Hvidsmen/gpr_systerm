@@ -4,15 +4,23 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2"><h1>План-факт СМГ</h1><a class="btn btn-outline-primary" href="{% url 'production:transport_board' %}{% if day %}?date={{ day|date:'Y-m-d' }}{% endif %}">Транспорт · Местонахождение</a></div>
 <p class="text-muted">Сводка за день и план / факт за период СМГ. При выборе макрообъекта в отчёт входят его работы и ресурсы, а также данные всех доступных дочерних объектов.</p>
-<form method="get" class="card card-body mb-3">{% include 'forms/fields.html' with form=selector %}
+<form method="get" class="card card-body mb-3" data-smg-selector>
+  <input type="hidden" name="hidden_measures" disabled>
+  {% include 'forms/fields.html' with form=selector %}
   {% if from_plan %}<input type="hidden" name="menu" value="plan">{% endif %}
+  {% if object_first %}<input type="hidden" name="work_layout" value="object">{% endif %}
   <input type="hidden" name="scope" value="{% if day_only %}day{% else %}period{% endif %}">
   <button class="btn btn-primary">Показать отчёт</button>
 </form>
 {% if object %}<section data-equipment-report>
 <nav class="nav nav-tabs mb-3" aria-label="Период сводного отчёта"><a class="nav-link{% if day_only %} active{% endif %}" href="{{ day_url }}">Сводка за день</a><a class="nav-link{% if not day_only %} active{% endif %}" href="{{ period_url }}">План / факт за период СМГ</a></nav>
+{% include 'production/_smg_measures.html' %}
 {% include 'production/_smg_period_report.html' %}
 {% if day_only %}{% include 'production/_mechanization_day_people.html' %}{% endif %}
 </section>{% else %}<p>Выберите объект и дату, затем нажмите «Показать отчёт».</p>{% endif %}
 {% endblock %}
-{% block extra_js %}<script src="{% static 'production/period_tabs.js' %}?v=20261114-current-day"></script><script src="{% static 'production/report_grouping.js' %}?v=20261103-fold-all"></script><script>document.addEventListener('click',event=>{const button=event.target.closest('[data-period-days-toggle]');if(!button)return;const query=new URLSearchParams(location.search);query.set('scope','period');query.set('by_day',button.getAttribute('aria-pressed')==='true'?'0':'1');location.search=query.toString();});</script>{% endblock %}
+{% block extra_js %}
+<script src="{% static 'production/period_tabs.js' %}?v=20261220-work-layout"></script>
+<script src="{% static 'production/report_grouping.js' %}?v=20261103-fold-all"></script>
+<script src="{% static 'production/report_filters.js' %}?v=20261220-select-measures"></script>
+{% endblock %}

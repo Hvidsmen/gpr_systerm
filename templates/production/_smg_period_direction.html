@@ -1,8 +1,16 @@
 <div data-report-scope>
 {% if direction == 'works' and work_groups or direction == 'equipment' and equipment_groups or direction == 'labor' and labor_groups %}
-<div class="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Управление раскрытием строк">
-  <button type="button" class="btn btn-sm btn-outline-primary" data-report-expand>Развернуть всё</button>
-  <button type="button" class="btn btn-sm btn-outline-primary" data-report-collapse>Свернуть всё</button>
+<div class="d-flex flex-wrap gap-2 mb-2 align-items-center" role="group" aria-label="Вид и раскрытие строк">
+  {% if direction == 'works' %}
+  <div class="btn-group btn-group-sm me-auto" role="group" aria-label="Группировка работ">
+    <button type="button" class="btn btn-{% if object_first %}outline-{% endif %}primary" data-smg-work-layout="work" aria-pressed="{% if object_first %}false{% else %}true{% endif %}">По работам</button>
+    <button type="button" class="btn btn-{% if not object_first %}outline-{% endif %}primary" data-smg-work-layout="object" aria-pressed="{% if object_first %}true{% else %}false{% endif %}">По комплексным объектам</button>
+  </div>
+  {% endif %}
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-sm btn-outline-primary" data-report-expand>Развернуть всё</button>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-report-collapse>Свернуть всё</button>
+  </div>
 </div>
 {% endif %}
 {% if direction == 'works' and show_days and operational_matches %}<details class="production-report-matching mb-2"><summary>Соответствия прочих работ · {{ operational_matches|length }}</summary><div>{% for fact in operational_matches %}<p><time>{{ fact.date|date:'d.m.Y' }}</time> · <strong>{{ fact.name }}</strong> · {{ fact.unit }}{% if fact.matched %} → {{ fact.target }}{% else %} · <span class="text-warning">не сопоставлено</span>{% endif %}{% if can_match_operational_works %} <a class="btn btn-sm btn-outline-primary" href="{% url 'production:operational_matches' %}?fact={{ fact.id }}">{% if fact.matched %}Изменить{% else %}Сопоставить{% endif %}</a>{% endif %}</p>{% endfor %}</div></details>{% endif %}

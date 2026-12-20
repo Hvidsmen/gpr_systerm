@@ -12,6 +12,49 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
   assert(await scope.locator('details.production-report-section, details.production-report-days').evaluateAll((nodes,value)=>nodes.every(el=>el.open===value),expanded));
  };
  const foldAll=async(scope,expanded)=>{await scope.locator(expanded?'[data-report-expand]':'[data-report-collapse]').click();await foldState(scope,expanded);};
+ const layout=(report,key)=>report.locator(`[data-smg-work-layout="${key}"]`);
+ const measures=['plan','actual','deviation','percent'];
+ const measure=(report,key)=>report.locator(`[data-report-measure-toggle][value="${key}"]`);
+ const checkMeasures=async(report,visible,daily=false)=>{
+  const works=report.locator('[data-period-panel="works"]');
+  const toggles=report.locator('[data-report-measure-toggle]');
+  assert.deepEqual(await toggles.evaluateAll(nodes=>nodes.map(el=>el.value)),measures);
+  assert.deepEqual(await toggles.evaluateAll(nodes=>nodes.filter(el=>el.checked).map(el=>el.value)),visible);
+  if(!daily){
+   for(const selector of ['thead tr','tr[data-work-total]']){
+    const cells=works.locator(selector).first().locator('[data-report-measure]:visible');
+    assert.deepEqual(await cells.evaluateAll(nodes=>nodes.map(el=>el.dataset.reportMeasure)),visible);
+   }
+   return;
+  }
+  const blocks=await works.locator('tbody.report-day-block:visible').evaluateAll(nodes=>nodes.map(block=>{
+   const rows=[...block.querySelectorAll('tr[data-report-measure]')].filter(row=>row.getClientRects().length);
+   const label=rows[0]?.querySelector('[data-day-label]');
+   return {measures:rows.map(row=>row.dataset.reportMeasure),span:label?.rowSpan};
+  }));
+  assert(blocks.length>0);
+  for(const block of blocks)assert.deepEqual(block,{measures:visible,span:visible.length});
+ };
+ const checkObjectOrder=async(report,daily)=>{
+  const works=report.locator('[data-period-panel="works"]');
+  await works.locator('[data-report-toggle]').filter({hasText:'ПК-1'}).first().waitFor();
+  assert.equal(await layout(report,'object').getAttribute('aria-pressed'),'true');
+  assert.equal(await layout(report,'work').getAttribute('aria-pressed'),'false');
+  const exportUrl=new URL(await report.locator('[data-period-export]').getAttribute('href'),c.base);
+  assert.equal(exportUrl.searchParams.get('work_layout'),'object');
+  if(daily)assert.equal(exportUrl.searchParams.get('by_day'),'1');
+  for(const n of [1,2]){
+   const toggle=works.locator('[data-report-toggle]').filter({hasText:'ПК-'+n});
+   const table=toggle.locator('xpath=ancestor::table[1]');
+   const branch=table.locator(`[data-report-branch="${await toggle.getAttribute('data-report-toggle')}"]`).filter({hasText:'Установка камеры'});
+   assert(await branch.isVisible());
+   const value=field=>branch.locator(daily?`[data-report-measure="${field}"] .report-day-period`:`td[data-report-measure="${field}"]`).innerText();
+   assert.equal((await value('plan')).trim(),String(n+1));
+   assert.equal((await value('actual')).trim(),String(n));
+   await toggle.click();assert(await branch.isHidden());
+   await toggle.click();assert(await branch.isVisible());
+  }
+ };
  await page.goto(c.base+c.path);
  const panel=page.locator('[data-smg-period]'),work=page.locator('[data-work-fact-row]').filter({has:page.locator(`[name$="-project_work"][value="${c.work}"]`)});
  assert.equal(await page.locator('.production-steps [data-step]').count(),6);
@@ -51,7 +94,16 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  }
  assert.equal(writes,beforeFolding,'Folding must not submit the fact form');
  await selectTab('works');
+ const editor=await page.locator('[data-production-form]').elementHandle();
+ assert.equal(await layout(panel,'work').getAttribute('aria-pressed'),'true');
+ await layout(panel,'object').click();
+ await checkObjectOrder(panel,false);
  await panel.locator('[data-period-days-toggle]').click();await page.waitForFunction(()=>document.querySelector('[data-period-days-toggle]')?.getAttribute('aria-pressed')==='true');
+ await checkObjectOrder(panel,true);
+ await layout(panel,'work').click();
+ await panel.locator('[data-report-day-grid] [data-report-toggle]').filter({hasText:'Установка камеры'}).waitFor();
+ assert.equal(await layout(panel,'work').getAttribute('aria-pressed'),'true');
+ assert(await editor.evaluate(el=>el.isConnected),'Switching the report must not replace the fact editor');
  await panel.locator('[data-period-days-toggle]').hover();assert(await panel.locator('[data-period-days-toggle]').evaluate(el=>getComputedStyle(el).color!==getComputedStyle(el).backgroundColor));
  const grid=panel.locator('[data-period-panel="works"] [data-report-day-grid]');assert.equal(await panel.locator('[data-report-day-grid]:visible').count(),1);assert.equal(await grid.locator('thead').count(),1);
  const bandSamples=scope=>scope.locator('tbody.report-day-block').evaluateAll(blocks=>blocks.map(block=>({
@@ -131,6 +183,12 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  assert.equal((await dayCamera.locator('[data-report-measure="plan"]').innerText()).trim(),'5');
  assert.equal((await dayCamera.locator('[data-report-measure="actual"]').innerText()).trim(),'3');
  await dayCamera.locator('[data-report-toggle]').click();assert.equal(await dayCamera.locator('[data-report-toggle]').getAttribute('aria-expanded'),'false');
+ await layout(daily,'object').click();
+ await checkObjectOrder(daily,false);
+ await layout(daily,'work').click();
+ await dayCamera.waitFor();
+ assert.equal(await layout(daily,'work').getAttribute('aria-pressed'),'true');
+ assert(await editor.evaluate(el=>el.isConnected),'The day summary must also preserve the fact editor');
  await page.locator('[data-step-next]').click();await page.waitForFunction(()=>document.querySelector('[data-period-state]').textContent.includes('Обновлено'));assert(await panel.isVisible());assert(await page.locator('[data-step-next]').isHidden());
  // A failed refresh retains the last report with an explicit warning.
  await page.route('**/production/smg-period/?*',route=>route.fulfill({status:503,body:'offline'}));
@@ -149,11 +207,51 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  await page.waitForFunction(()=>document.querySelector('[data-period-state]').textContent.includes('Обновлено'));
  assert(await page.locator('[data-period-refresh]').isEnabled());
  for(const byDay of ['0','1']){
-  await page.goto(c.base+c.standalone_path+'&by_day='+byDay);
+  const report=page.locator('[data-equipment-report]');
+  if(byDay==='0'){
+   await page.goto(c.base+c.standalone_path+'&by_day=0');
+   await checkMeasures(report,measures);
+   for(const key of ['plan','actual']){
+    await measure(report,key).uncheck();
+    await checkMeasures(report,measures.filter(item=>item!==key));
+    const remaining=key==='plan'?'actual':'plan';
+    for(const section of ['equipment','labor']){
+     const tab=report.locator(`[data-period-tab="${section}"]`);
+     await tab.click();
+     assert.equal(await tab.locator('[data-report-measure="actual"]').isVisible(),remaining==='actual');
+     const resource=report.locator(`[data-period-panel="${section}"]`);
+     for(const area of ['[data-resource-total]','summary','thead']){
+      const visible=resource.locator(area).first().locator('[data-report-measure]:visible');
+      assert.deepEqual(await visible.evaluateAll(nodes=>nodes.map(el=>el.dataset.reportMeasure)),area==='thead'?[remaining,'deviation','percent']:[remaining]);
+     }
+    }
+    await report.locator('[data-period-tab="works"]').click();
+    await measure(report,key).check();
+   }
+   await measure(report,'deviation').uncheck();
+   await measure(report,'percent').uncheck();
+   await checkMeasures(report,['plan','actual']);
+   await Promise.all([page.waitForNavigation(),layout(report,'object').click()]);
+  }else{
+   await Promise.all([page.waitForNavigation(),report.locator('[data-period-days-toggle]').click()]);
+  }
+  const query=new URL(page.url()).searchParams;
+  assert.equal(query.get('work_layout'),'object');
+  assert.equal(query.get('report_section'),'works');
+  await checkMeasures(report,['plan','actual'],byDay==='1');
+  await checkObjectOrder(report,byDay==='1');
   const scope=page.locator('[data-equipment-report] [data-period-panel="works"]');
   await foldAll(scope,false);await foldAll(scope,true);
   if(byDay==='1'){
+   await measure(report,'plan').uncheck();
+   await checkMeasures(report,['actual'],true);
+   await Promise.all([page.waitForNavigation(),layout(report,'work').click()]);
+   assert.equal(await layout(report,'work').getAttribute('aria-pressed'),'true');
+   await checkMeasures(report,['actual'],true);
+   for(const key of ['plan','deviation','percent'])await measure(report,key).check();
+   await checkMeasures(report,measures,true);
    const ownGrid=scope.locator('[data-report-day-grid]');
+   assert(await ownGrid.locator('[data-report-toggle]').filter({hasText:'Установка камеры'}).isVisible());
    checkBands(await bandSamples(ownGrid));
    const total=ownGrid.locator('tbody .report-day-period').first(),before=await total.boundingBox();
    await ownGrid.evaluate(el=>el.scrollLeft=500);const after=await total.boundingBox();assert(Math.abs(after.x-before.x)<2);

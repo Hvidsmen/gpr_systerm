@@ -4,12 +4,14 @@ from apps.resources.group_order import NONE, labor_group_order
 
 
 def metric_totals(rows):
-    result = {'unit':rows[0]['unit'] if rows else '', 'row_count':len(rows)}
+    # A branch resource line may already contain several sites. Keep its
+    # original coverage so a missing fact never turns into a saved zero.
+    result = {'unit':rows[0]['unit'] if rows else '', 'row_count':sum(row.get('row_count', 1) for row in rows)}
     for field in ['plan','actual']:
         values=[row[field] for row in rows if row.get(field) is not None]
         result[field]=sum(values,Decimal(0)) if values else None
-        result[field+'_count']=len(values)
-    complete=all(result[f+'_count']==len(rows) for f in ['plan','actual'])
+        result[field+'_count']=sum(row.get(field+'_count', int(row.get(field) is not None)) for row in rows)
+    complete=all(result[f+'_count']==result['row_count'] for f in ['plan','actual'])
     result['deviation']=result['actual']-result['plan'] if complete and rows else None
     result['percent']=result['actual']/result['plan']*100 if complete and rows and result['plan']>0 else None
     return result
@@ -74,18 +76,34 @@ def resource_groups(rows, dates=()):
     return sorted(grouped.values(),key=lambda group:(group['order'],group['label'].casefold()))
 
 
-def work_groups(rows, dates=()):
+def work_groups(rows, dates=(), *, combine_sections=False, object_first=False):
+    """Build the same two-level tree for the report, daily matrix and export.
+
+    The historical keys 'works' and 'objects' denote the top and detail levels.
+    Reverse their roles before computing totals, keeping source rows on leaves.
+    """
     sections={}
     for row in rows:
-        section=sections.setdefault(row.get('section_id') or 0,
-            {'label':row.get('section') or 'Без раздела','works':{}})
+        label = row.get('section') or 'Без раздела'
+        # Section IDs are local to each site, even when the sections represent
+        # the same part of a macro-project. Physical facilities keep their IDs.
+        section_key = ' '.join(label.split()).casefold() if combine_sections else row.get('section_id') or 0
+        section=sections.setdefault(section_key, {'label':label.strip(),'works':{}})
         # Work items are local to each complex. The same caption and unit form
         # one report line across complexes; standalone works remain separate.
-        key=(' '.join(row['label'].split()).casefold(),row['unit'],row.get('kind','SIMPLE'))
-        work=section['works'].setdefault(key,{'label':row['label'],'unit':row['unit'],'objects':{}})
-        complex_key=row.get('complex_id') or 0
-        obj=work['objects'].setdefault(complex_key,{'label':row.get('complex') or 'Без комплексного объекта','rows':[]})
-        obj['rows'].append(row)
+        work_key = ' '.join(row['label'].split()).casefold()
+        facility_key = row.get('complex_id') or 0
+        facility_label = row.get('complex') or 'Без комплексного объекта'
+        if object_first:
+            parent_id, parent_label = facility_key, facility_label
+            child_id, child_label = work_key, row['label']
+        else:
+            parent_id, parent_label = work_key, row['label']
+            child_id, child_label = facility_key, facility_label
+        key = (parent_id, row['unit'], row.get('kind','SIMPLE'))
+        parent = section['works'].setdefault(key, {'label':parent_label,'unit':row['unit'],'objects':{}})
+        child = parent['objects'].setdefault(child_id, {'label':child_label,'rows':[]})
+        child['rows'].append(row)
     for section in sections.values():
         for work in section['works'].values():
             leaves=[]

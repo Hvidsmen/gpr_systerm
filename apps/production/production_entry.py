@@ -313,7 +313,7 @@ def report_data(obj,day,work_ids=None,people_ids=None):
     return {'works':works,'people':report_people(people_rows)}
 
 
-def report_people(people_rows, *, include_site=False):
+def report_people(people_rows):
     """Resolve positions and assignments for a scoped set of activities in one batch."""
     people=[]
     for row in people_rows.select_related(
@@ -330,6 +330,4 @@ def report_people(people_rows, *, include_site=False):
             'role':row.planning_position_id or row.position_id,'shift':row.shift,'general':row.general,'reviewed':row.assignment_reviewed,'constant':is_general_employee(row.employee),
             'links_revision':row.links_revision,'direction':row.entry_direction,'targets':target_tokens(row),
             'owner':(row.reported_by.get_full_name() or row.reported_by.username) if row.reported_by_id else 'Общий ввод'})
-        if include_site:
-            people[-1]['site_id'] = row.construction_object_id
     return people

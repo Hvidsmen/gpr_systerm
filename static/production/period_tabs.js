@@ -40,6 +40,34 @@
   const key=new URL(location.href).searchParams.get('report_section');
   root.querySelectorAll('[data-period-tabs]').forEach(tabs=>activate(tabs,key));
  }
+ function workLayout(){
+  return new URL(location.href).searchParams.get('work_layout')==='object'?'object':'work';
+ }
+ function layoutUrl(layout){
+  const url=new URL(location.href);
+  url.searchParams.set('work_layout',layout);
+  url.searchParams.set('report_section','works');
+  return url;
+ }
+ function rememberLayout(layout){
+  if(layout!==workLayout())history.replaceState(history.state,'',layoutUrl(layout));
+ }
+ function bindLayout(panel,load){
+  panel.addEventListener('click',event=>{
+   const choice=event.target.closest('[data-smg-work-layout]');
+   if(choice&&choice.getAttribute('aria-pressed')!=='true')load(choice.dataset.smgWorkLayout);
+  });
+ }
+ const report=document.querySelector('[data-equipment-report]');
+ if(report){
+  bindLayout(report, layout=>location.assign(layoutUrl(layout)));
+  report.querySelector('[data-period-days-toggle]')?.addEventListener('click',event=>{
+   const url=new URL(location.href);
+   url.searchParams.set('scope','period');
+   url.searchParams.set('by_day',event.currentTarget.getAttribute('aria-pressed')==='true'?'0':'1');
+   location.assign(url);
+  });
+ }
  document.addEventListener('click',event=>{
   const button=event.target.closest('[data-period-tab]');if(!button)return;
   activate(button.closest('[data-period-tabs]'),button.dataset.periodTab,{remember:true});
@@ -54,6 +82,6 @@
   else return;
   event.preventDefault();activate(tabs,buttons[index].dataset.periodTab,{focus:true,remember:true});
  });
- window.productionPeriodTabs={init};init();
+ window.productionPeriodTabs={init,workLayout,rememberLayout,bindLayout};init();
  window.addEventListener('popstate',()=>init());
 })();
