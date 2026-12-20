@@ -11,12 +11,15 @@ def build_layout(records, report, config):
             # Rebuild from the source, not by summing visible ratios or averages.
             data=pivot_grid(records,report,{**config,'rows':axes[:r],'columns':columns[:c]})
             index={}
+            by_path={}
             for row in data['rows']:
-                signature=(tuple(row['levels']),row['measure'],row['unit'],row['indicator'])
+                path=tuple(row['levels'])
+                by_path.setdefault(path,[]).append(row)
+                signature=(path,row['measure'],row['unit'],row['indicator'])
                 index[signature]={tuple(column['key']):value for column,value in zip(data['columns'],row['values'])}
-            cache[key]=(data,index)
+            cache[key]=(data,index,by_path)
         return cache[key]
-    full,_=grid(len(axes),len(columns))
+    full=grid(len(axes),len(columns))[0]
     column_keys=[tuple(c['key']) for c in full['columns']]
     display_columns=[]
     position=totals['position']
@@ -40,8 +43,8 @@ def build_layout(records, report, config):
         signature=(tuple(row['levels']),row['measure'],row['unit'],row['indicator'])
         return [grid(r,col['depth'])[1].get(signature,{}).get(col['key']) for col in display_columns]
     def summary(prefix,kind,depth,ancestors):
-        data,_=grid(len(prefix),len(columns))
-        rows=[row for row in data['rows'] if tuple(row['levels'])==prefix]
+        # A sheet may have thousands of work packages at the same depth.
+        rows=grid(len(prefix),len(columns))[2].get(prefix,())
         return [{**row,'kind':kind,'depth':depth,'ancestors':' '.join(ancestors),'values':values(row,len(prefix))} for row in rows]
     output=[];sequence=0
     def walk(rows,prefix=(),depth=0,ancestors=()):

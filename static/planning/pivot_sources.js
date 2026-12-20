@@ -1,2 +1,61 @@
-(()=>{const form=document.getElementById('pivot-form'),kind=form?.elements.plan_type,version=form?.elements.plan_version,save=document.getElementById('pivot-save');if(kind)kind.addEventListener('change',()=>{version.value='';form.requestSubmit();});const periods=JSON.parse(document.getElementById('pivot-source-periods')?.textContent||'{}');version?.addEventListener('change',()=>{const period=periods[version.value];if(period){form.elements.start.value=period.start;form.elements.end.value=period.end;}});if(save)save.addEventListener('submit',()=>{save.querySelectorAll('[data-source-copy]').forEach(e=>e.remove());for(const name of ['plan_type','plan_version','start','end','project','objects'])for(const value of new FormData(form).getAll(name)){const input=document.createElement('input');input.type='hidden';input.name=name;input.value=value;input.dataset.sourceCopy='';save.append(input);}});
-const table=document.getElementById('pivot-result'),viewport=table?.closest('.matrix-scroll'),top=document.querySelector('.pivot-top-scroll');if(!table||!viewport||!top)return;let syncing=false;function size(){top.firstElementChild.style.width=table.scrollWidth+'px';top.hidden=table.scrollWidth<=viewport.clientWidth;}for(const [a,b] of [[top,viewport],[viewport,top]])a.addEventListener('scroll',()=>{if(syncing)return;syncing=true;b.scrollLeft=a.scrollLeft;syncing=false;});function headers(){let offset=0;for(const row of table.tHead.rows){for(const cell of row.cells)cell.style.top=offset+'px';offset+=row.getBoundingClientRect().height;}}new ResizeObserver(()=>{size();headers();}).observe(viewport);new ResizeObserver(headers).observe(table.tHead);size();headers();const search=document.getElementById('pivot-table-search'),rows=[...table.tBodies[0].rows];search?.addEventListener('input',()=>{const terms=search.value.toLocaleLowerCase().split(/\s+/).filter(Boolean);if(!terms.length){table.querySelectorAll('[data-pivot-node]').forEach(b=>{if(b.getAttribute('aria-expanded')==='false')b.click();});rows.forEach(r=>r.hidden=false);document.getElementById('pivot-search-empty').hidden=true;return;}const keep=new Set();for(const row of rows)if(terms.every(t=>row.textContent.toLocaleLowerCase().includes(t))){keep.add(row);for(const id of (row.dataset.pivotAncestors||'').split(' ')){const parent=table.querySelector('[data-pivot-node="'+id+'"]')?.closest('tr');if(parent)keep.add(parent);}}rows.forEach(row=>row.hidden=!keep.has(row));document.getElementById('pivot-search-empty').hidden=keep.size>0;});})();
+(() => {
+  'use strict';
+  const form = document.getElementById('pivot-form');
+  const kind = form?.elements.plan_type;
+  const version = form?.elements.plan_version;
+  const periods = JSON.parse(document.getElementById('pivot-source-periods')?.textContent || '{}');
+  kind?.addEventListener('change', () => {
+    version.value = '';
+    form.requestSubmit();
+  });
+  version?.addEventListener('change', () => {
+    const period = periods[version.value];
+    if (period) {
+      form.elements.start.value = period.start;
+      form.elements.end.value = period.end;
+    }
+  });
+
+  // Keep the scope on redirect without storing it in this user's layout preset.
+  const save = document.getElementById('pivot-save');
+  save?.addEventListener('submit', () => {
+    save.querySelectorAll('[data-source-copy]').forEach(element => element.remove());
+    const data = new FormData(form);
+    const selection = ['plan_type', 'plan_version', 'start', 'end', 'project', 'objects',
+      'current_sheet', 'sheet_layouts', 'works_q'];
+    for (const name of selection) {
+      for (const value of data.getAll(name)) {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value;
+        input.dataset.sourceCopy = '';
+        save.append(input);
+      }
+    }
+  });
+
+  const table = document.getElementById('pivot-result');
+  const viewport = table?.closest('.matrix-scroll');
+  const top = document.querySelector('.pivot-top-scroll');
+  if (!table || !viewport || !top) return;
+
+  for (const [source, target] of [[top, viewport], [viewport, top]]) {
+    source.addEventListener('scroll', () => {
+      if (target.scrollLeft !== source.scrollLeft) target.scrollLeft = source.scrollLeft;
+    });
+  }
+  function resize() {
+    top.firstElementChild.style.width = table.scrollWidth + 'px';
+    top.hidden = table.scrollWidth <= viewport.clientWidth;
+    let offset = 0;
+    for (const row of table.tHead.rows) {
+      for (const cell of row.cells) cell.style.top = offset + 'px';
+      offset += row.getBoundingClientRect().height;
+    }
+  }
+  const sizes = new ResizeObserver(resize);
+  sizes.observe(viewport);
+  sizes.observe(table.tHead);
+  resize();
+})();

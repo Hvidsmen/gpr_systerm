@@ -16,12 +16,12 @@ from .models import GlobalPlanVersion, DailySchedule, PivotReportPreset
 from .report_forms import MatrixReportForm
 from .report_services import build_matrix, Source
 from .pivot_engine import FIELDS, BASE, DEFAULT, validate_config
-from .pivot_layout import build_layout
+from .pivot_tabs import SHEETS, QUANTITY, default_layout, format_grid, sheet_fields, sheet_layouts, sheet_name
 
 
 def read_config(raw):
     try:return validate_config(json.loads(raw))
-    except (ValueError,TypeError,RecursionError):raise ValidationError('Не удалось прочитать настройки сводной таблицы.')
+    except (ValueError,TypeError,RecursionError,KeyError):raise ValidationError('Не удалось прочитать настройки сводной таблицы.')
 
 
 class PivotReport(View):
@@ -60,14 +60,15 @@ class PivotReport(View):
                     preset.save()
             messages.success(request,'Личная настройка отчёта сохранена.' if action!='delete' else 'Настройка удалена.')
         except ValidationError as exc:messages.error(request,' '.join(exc.messages))
-        if action in {'save','default'} and 'preset' in locals() and preset and preset.pk:
-            from urllib.parse import urlencode
-            selection={k:request.POST[k] for k in ('plan_type','plan_version','start','end','project') if request.POST.get(k)}
-            selection['preset']=preset.pk
-            return redirect(request.path+'?'+urlencode(selection))
         from urllib.parse import urlencode
-        selection={k:request.POST[k] for k in ('plan_type','plan_version','start','end','project') if request.POST.get(k)}
-        return redirect(request.path+('?' + urlencode(selection) if selection else ''))
+        selection = {k: request.POST[k] for k in ('plan_type', 'plan_version', 'start', 'end', 'project',
+                                                  'current_sheet', 'sheet_layouts', 'works_q')
+                     if request.POST.get(k)}
+        if request.POST.getlist('objects'):
+            selection['objects'] = request.POST.getlist('objects')
+        if action in {'save', 'default'} and 'preset' in locals() and preset and preset.pk:
+            selection['preset'] = preset.pk
+        return redirect(request.path + ('?' + urlencode(selection, doseq=True) if selection else ''))
 
     def get(self,request,pk=None):
         require_roles(request.user,RMM_REPORT_ROLES);owner=self.owner(request,pk)
@@ -93,6 +94,9 @@ class PivotReport(View):
                 if 'start' not in request.GET:params['start']=str(a)
                 if 'end' not in request.GET:params['end']=str(b)
         if 'sections_set' not in params:params.setlist('sections',['works'])
+        sheet = sheet_name(params) if self.source_kind == 'plan_fact' else None
+        if sheet in SHEETS:
+            params.setlist('sections', [sheet])
         if self.source_kind=='plan_fact':
             from .pivot_sources import PivotSourceForm
             params.setdefault('plan_type','gpr')
@@ -104,14 +108,32 @@ class PivotReport(View):
         try:
             config=read_config(request.GET['config']) if 'config' in request.GET else validate_config(selected.config if selected else config)
         except ValidationError as exc:form.add_error(None,exc)
+        if sheet in SHEETS:
+            try:
+                layouts = sheet_layouts(params, sheet, config, selected)
+            except ValidationError as exc:
+                form.add_error(None, exc)
+                layouts = sheet_layouts({}, sheet, DEFAULT, None)
+            config = layouts[sheet]
         if self.source_kind=='plan_fact' and params.get('plan_type')=='object':
             config={**config,'rows':[x for x in config['rows'] if x not in {'month','date'}],'columns':[x for x in config['columns'] if x not in {'month','date'}]}
             if not config['rows']:config['rows']=['building','work']
             config['totals']={**config['totals'],'row_levels':[x for x in config['totals']['row_levels'] if x in config['rows'][:-1]],'column_levels':[x for x in config['totals']['column_levels'] if x in config['columns'][:-1]]}
-        if self.source_kind=='plan_fact' and not selected and 'config' not in request.GET:
+        if sheet == 'all' and not selected and 'config' not in request.GET:
             config={**config,'rows':['building','section','complex_object','package','work'],'totals':{**config['totals'],'row_levels':['building','section','complex_object','package']}}
         context={'form':form,'owner':owner,'source_kind':self.source_kind,'presets':presets,'selected_preset':selected,
                  'pivot_config':config,'pivot_fields':FIELDS,'pivot_measures':BASE}
+        if sheet in SHEETS:
+            layouts[sheet] = config
+            inactive = {k: v for k, v in layouts.items() if k != sheet and v != default_layout(k)}
+            context.update(
+                active_sheet=sheet, sheet_title=SHEETS[sheet], sheets=SHEETS,
+                sheet_layouts=json.dumps(inactive, separators=(',', ':')),
+                pivot_fields=sheet_fields(sheet), pivot_measures=BASE if sheet == 'works' else QUANTITY,
+                period_axis=next((x for x in ('month', 'date') if x in config['columns'] + config['rows']), ''),
+            )
+        elif sheet == 'all':
+            context['combined_sheet'] = True
         context['pivot_source_periods']=getattr(form,'version_periods',{})
         # is_valid must run before constructing the scoped sources.
         if form.is_valid():
@@ -141,9 +163,15 @@ class PivotReport(View):
                         else:
                             overrides=sources(request.user,filters)
                         selected=filters.get('selected_plan')
-                        source_note=(dict(form.fields['plan_type'].choices)[filters['plan_type']]+' · '+str(selected)+(' · '+selected.get_status_display() if hasattr(selected,'get_status_display') else '')) if selected else dict(form.fields['plan_type'].choices)[filters['plan_type']]+' · актуальные версии по объектам'
-                        if filters['plan_type'] == 'smg' and not selected:
+                        plan_label = dict(form.fields['plan_type'].choices)[filters['plan_type']]
+                        if selected:
+                            source_note = plan_label + ' · ' + dict(form.fields['plan_version'].choices)[str(selected.pk)]
+                        elif filters['plan_type'] == 'smg':
                             source_note = 'Применённые СМГ по объектам за выбранный период'
+                        else:
+                            source_note = plan_label + ' · актуальные версии по объектам'
+                    if sheet in SHEETS and request.GET.get('export') == 'book' and filters['plan_type'] != 'object':
+                        return export_sheets(request.user, filters, overrides, layouts, source_note)
                     if self.source_kind=='facts':
                         from .journal_services import journal_matrix
                         report=journal_matrix(request.user,filters,'facts')
@@ -151,29 +179,49 @@ class PivotReport(View):
                         report = {'objects': [], 'columns': []}
                         context['no_applied_smg'] = True
                     else:report=build_matrix(request.user,filters,source_overrides=overrides,plan_only=bool(owner))
-                    data=records(report)
+                    data=records(report, resource_groups=sheet in SHEETS)
                     if self.source_kind=='plan_fact' and filters.get('plan_type')=='object':
                         from .pivot_sources import object_records
                         data=object_records(request.user,filters,report)
                         source_note+=' · весь объём плана; факт за выбранный период. План по месяцам не распределён.'
-                    grid=build_layout(data,report,config)
+                    grid = format_grid(data, report, config, sheet if sheet in SHEETS else None)
                     if self.source_kind=='plan_fact' and filters.get('plan_type')=='object':
                         for obj in report['objects']:obj['warnings']=[w for w in obj.get('warnings',[]) if 'Согласованный план' not in w]
                     context['source_note']=source_note
                     context['source_count']=len(data)
-                    from .pivot_sources import friendly_period
-                    for header in grid['headers']:
-                        for cell in header:cell['label']=friendly_period(cell['label'])
-                    for row in grid['rows']:
-                        if row.get('field') in {'Месяц','День'}:row['label']=friendly_period(row.get('label',''))
-                        row['leaf']=row['kind']=='group' and row.get('depth')==len(config['rows'])-1
-                        row['resource_label']=row.get('indicator','').split(' · ')[0]
+                    if sheet in SHEETS:
+                        from .pivot_sheets import compact_layout
+                        context['sheet_grid'] = compact_layout(grid, config)
+                        if request.GET.get('export') in {'book', 'sheet'}:
+                            from .pivot_sheet_export import sheet_workbook
+                            return sheet_workbook([(SHEETS[sheet], context['sheet_grid'])], filters, source_note)
                     context.update(grid=grid,warnings=[w for obj in report['objects'] for w in obj.get('warnings',[])])
                     if request.GET.get('export')=='xlsx':return pivot_workbook(grid,filters,owner)
                 except ValidationError as exc:form.add_error(None,exc)
         return render(request,'planning/pivot_report.html',context)
 
-def records(report):
+def export_sheets(user, filters, overrides, layouts, source_note):
+    from .pivot_sheet_export import sheet_workbook
+    from .pivot_sheets import compact_layout
+    # A daily matrix and a monthly matrix have different resource averages.
+    # Share a matrix only between sheets with the same calendar granularity.
+    sheets = {}
+    daily = {k: 'date' in layout['rows'] + layout['columns'] for k, layout in layouts.items()}
+    for by_day in set(daily.values()):
+        kinds = [key for key, value in daily.items() if value == by_day]
+        if filters.get('applied_smg_only') and not overrides:
+            report = {'objects': [], 'columns': []}
+        else:
+            report = build_matrix(user, {**filters, 'sections': kinds, 'daily': by_day}, source_overrides=overrides)
+        data = records(report, resource_groups=True)
+        for key in kinds:
+            subset = [record for record in data if record['kind'] == key]
+            grid = format_grid(subset, report, layouts[key], key)
+            sheets[key] = compact_layout(grid, layouts[key])
+    return sheet_workbook([(name, sheets[key]) for key, name in SHEETS.items()], filters, source_note)
+
+
+def records(report, *, resource_groups=False):
     """Only leaves contribute; priced package totals are never added twice."""
     result=[]
     def walk(nodes, obj, kind, section, work_section=None):
@@ -182,7 +230,7 @@ def records(report):
                 dims=parent.get('decomposition', {})
                 for row in parent.get('children') or [parent]:
                     composite=dims.get('kind')=='COMPOSITE'
-                    result.append({'section':work_section or node['label'] if kind=='works' else section,'building':str(obj['object'].project)+' · '+obj['name'],
+                    result.append({'section':(work_section or node['label']) if kind=='works' or resource_groups else section,'building':str(obj['object'].project)+' · '+obj['name'],
                         'complex_object':dims.get('complex_object_name') or ('Без комплексного объекта' if kind=='works' else section),
                         'package':dims.get('package_name') if composite else ('Самостоятельные работы' if kind=='works' else section),
                         'work':row['label'], 'kind':kind, 'row':row})

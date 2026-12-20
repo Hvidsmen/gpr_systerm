@@ -1,0 +1,115 @@
+{% load l10n %}
+<div class="pivot-book">
+  <header class="book-heading">
+    <h1>Сводная таблица</h1>
+    <div class="book-tools">
+      {# Enter in a filter should build the report, never download a workbook. #}
+      <button type="submit" form="pivot-form" tabindex="-1" hidden aria-label="Применить фильтры"></button>
+      <button type="button" class="btn btn-sm btn-outline-primary" data-sheet-copy{% if not sheet_grid.rows %} disabled{% endif %}>Копировать</button>
+      <button type="submit" class="btn btn-sm btn-outline-primary" name="export" value="book" form="pivot-form">
+        <i class="bi bi-file-earmark-excel" aria-hidden="true"></i> Экспорт Excel{% if form.plan_type.value != 'object' %} · 3 листа{% endif %}
+      </button>
+    </div>
+  </header>
+  <div class="book-settings">
+  <form method="get" id="pivot-form" class="book-filter" data-pivot-sheet="{{ active_sheet }}">
+    <input type="hidden" name="config" id="pivot-config">
+    <input type="hidden" name="current_sheet" value="{{ active_sheet }}">
+    <input type="hidden" name="sheet_layouts" value="{{ sheet_layouts }}">
+    <input type="hidden" name="fullscreen" value="1" disabled>
+    {{ form.mode }}
+    {{ form.non_field_errors }}
+    {% for field in form %}{% for error in field.errors %}<div class="alert alert-danger">{{ field.label }} — {{ error }}</div>{% endfor %}{% endfor %}
+    <div class="book-fields">
+      <label>План{{ form.plan_type }}</label>
+      <label>Версия{{ form.plan_version }}</label>
+      <label>Проект{{ form.project }}</label>
+      <label>Строительные объекты{{ form.objects }}</label>
+      <label>Начало периода{{ form.start }}</label>
+      <label>Конец периода{{ form.end }}</label>
+      <button class="btn btn-primary btn-sm">Построить</button>
+    </div>
+    {% include 'planning/_pivot_builder.html' %}
+    {% if active_sheet == 'works' %}<details class="book-extra"{% if form.works_q.value %} open{% endif %}><summary>Фильтр работ</summary>
+      <div class="mt-2">{{ form.works_q.label_tag }}{{ form.works_q }}</div>
+    </details>{% else %}{{ form.works_q.as_hidden }}{% endif %}
+  </form>
+  {% include 'planning/_pivot_presets.html' %}
+  </div>
+  {% if warnings %}<details class="book-warnings"><summary>Замечания к данным · {{ warnings|length }}</summary>
+    {% for warning in warnings %}<p>{{ warning }}</p>{% endfor %}
+  </details>{% endif %}
+  <section class="book-workspace" aria-label="Лист «{{ sheet_title }}»">
+    <div class="book-ribbon">
+      <nav class="book-tabs" aria-label="Листы сводной таблицы">
+        {% for key, name in sheets.items %}
+        <button form="pivot-form" type="submit" name="sheet" value="{{ key }}"{% if active_sheet == key %} aria-current="page"{% endif %}{% if form.plan_type.value == 'object' and key != 'works' %} disabled title="План на весь объект содержит только работы"{% endif %}>{{ name }}</button>
+        {% endfor %}
+      </nav>
+      {% if form.plan_type.value != 'object' %}
+      <div class="book-period" role="group" aria-label="Период столбцов">
+        <button type="button" data-pivot-period="" aria-pressed="{% if not period_axis %}true{% else %}false{% endif %}">За период</button>
+        <button type="button" data-pivot-period="month" aria-pressed="{% if period_axis == 'month' %}true{% else %}false{% endif %}">По месяцам</button>
+        <button type="button" data-pivot-period="date" aria-pressed="{% if period_axis == 'date' %}true{% else %}false{% endif %}">По дням</button>
+      </div>
+      {% endif %}
+      <button type="button" class="book-focus" aria-pressed="false" data-book-focus>На весь экран</button>
+    </div>
+    {% if grid %}
+    <div class="book-actions">
+      <input type="search" id="pivot-table-search" class="form-control form-control-sm" aria-label="Поиск на листе «{{ sheet_title }}»" placeholder="Поиск на листе">
+      {% if sheet_grid.view == 'hierarchy' %}
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="pivot-expand-all">Развернуть всё</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="pivot-collapse-all">Свернуть всё</button>
+      {% endif %}
+      <button type="submit" class="btn btn-sm btn-outline-primary" name="export" value="sheet" form="pivot-form">Скачать лист</button>
+      <button type="button" class="btn btn-sm btn-outline-primary book-focus-copy" data-book-focus-copy>Копировать</button>
+    </div>
+    <p id="pivot-search-empty" class="alert alert-info" hidden>На листе ничего не найдено. Измените или очистите поиск.</p>
+    {% if sheet_grid.rows %}
+    <div class="pivot-top-scroll" tabindex="0" role="region" aria-label="Горизонтальная прокрутка листа"><div></div></div>
+    <div class="matrix-scroll pivot-result-scroll" tabindex="0" role="region" aria-label="{{ sheet_title }}">
+      <table class="matrix-table pivot-grid" id="pivot-result" data-sheet-grid aria-label="{{ sheet_title }}">
+        <thead>
+        {% for header in sheet_grid.headers %}<tr>
+          {% if forloop.first %}
+            {% if sheet_grid.view == 'hierarchy' %}<th class="matrix-label" rowspan="{{ sheet_grid.header_depth }}">Наименование</th>
+            {% else %}{% for label in sheet_grid.row_labels %}<th{% if forloop.first %} class="matrix-label"{% endif %} rowspan="{{ sheet_grid.header_depth }}">{{ label }}</th>{% endfor %}{% endif %}
+            <th class="book-unit" rowspan="{{ sheet_grid.header_depth }}">Ед. изм.</th>
+          {% endif %}
+          {% for col in header %}<th colspan="{{ col.colspan }}" rowspan="{{ col.rowspan }}" class="pivot-column-{{ col.kind }}"{% if col.measure %} data-measure="{{ col.measure }}"{% endif %}>{{ col.label }}</th>{% endfor %}
+        </tr>{% endfor %}
+        </thead>
+        <tbody>
+        {% for row in sheet_grid.rows %}
+        <tr class="pivot-result-{{ row.kind }}{% if row.leaf %} pivot-result-leaf{% endif %}" data-pivot-ancestors="{{ row.ancestors }}" style="--pivot-depth:{{ row.depth }}">
+          {% if sheet_grid.view == 'hierarchy' %}
+            <th class="matrix-label pivot-tree-label" scope="row" title="{{ row.field }}">
+              {% if row.node_id %}<button type="button" class="pivot-tree-toggle" data-pivot-node="{{ row.node_id }}" aria-expanded="true" aria-label="Свернуть группу {{ row.label }}">▾</button>{% else %}<span class="pivot-tree-spacer" aria-hidden="true"></span>{% endif %}<span>{{ row.label }}</span>
+            </th>
+          {% else %}
+            {% for value in row.levels %}{% if forloop.first %}<th scope="row" class="matrix-label">{{ value }}</th>{% else %}<td class="book-field">{{ value }}</td>{% endif %}{% endfor %}
+          {% endif %}
+          <td class="book-unit">{{ row.unit }}</td>
+          {% for cell in row.cells %}
+          <td data-value="{{ cell.value|default_if_none:''|unlocalize }}" data-unit="{{ cell.unit }}" data-measure="{{ cell.measure }}" class="{% if cell.value == None %}book-null{% elif cell.measure == 'delta' %}{% if cell.value < 0 %}pivot-negative{% elif cell.value > 0 %}pivot-positive{% endif %}{% endif %}">{% if cell.value == None %}—{% elif cell.unit == '₽' %}{{ cell.value|floatformat:'2g' }}{% elif cell.unit == '%' %}{{ cell.value|floatformat:'1g' }}%{% else %}{{ cell.value|floatformat:'-3g' }}{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="book-empty">{% if no_applied_smg %}За выбранный период нет применённых СМГ по выбранным объектам.{% else %}На листе «{{ sheet_title }}» нет данных за выбранный период.{% endif %}</div>
+    {% endif %}
+    <footer class="book-footer">
+      <span data-sheet-status role="status" aria-live="polite"></span>
+      <span class="book-origin">{{ source_note }}</span>
+      <span>«—» нет данных · 0 сохранённый ноль</span>
+    </footer>
+    {% endif %}
+  </section>
+  {% if form.plan_type.value != 'object' %}
+  <a class="book-combined" href="{% querystring sheet='all' current_sheet=None sheet_layouts=None config=None export=None %}">Общая таблица с выбором разделов и ГСМ</a>
+  {% endif %}
+</div>

@@ -4,6 +4,42 @@
  let config=read('pivot-initial'); const fields=read('pivot-fields'),base=read('pivot-base-measures');
  const defaults={rows:['building','complex_object','package','work'],columns:['month'],measures:['plan','fact','delta'],formulas:[],view:'hierarchy',totals:{row_levels:['building','complex_object','package'],column_levels:[],row_grand:true,column_grand:true,position:'after'}};
  if($('pivot-form').elements.plan_type){defaults.rows=['building','section','complex_object','package','work'];defaults.totals.row_levels=['building','section','complex_object','package'];if($('pivot-form').elements.plan_type.value==='object')defaults.columns=[];}
+ const form = $('pivot-form'), sheet = form.dataset.pivotSheet;
+ if (sheet && sheet !== 'works') {
+  defaults.rows = ['building', 'section', 'work'];
+  defaults.totals.row_levels = ['building', 'section'];
+ }
+ for (const button of document.querySelectorAll('[data-pivot-period]')) {
+  button.addEventListener('click', () => {
+   const period = button.dataset.pivotPeriod;
+   const temporal = key => key === 'date' || key === 'month';
+   for (const axis of ['rows', 'columns']) config[axis] = config[axis].filter(key => !temporal(key));
+   if (period) config.columns.push(period);
+   if (!config.rows.length && !config.columns.length) config.rows = ['work'];
+   for (const [axis, levels] of [['rows', 'row_levels'], ['columns', 'column_levels']]) {
+    config.totals[levels] = config.totals[levels].filter(key => config[axis].slice(0,-1).includes(key));
+   }
+   form.requestSubmit();
+  });
+ }
+ const focus = document.querySelector('[data-book-focus]');
+ function setFocusMode(on) {
+  document.body.classList.toggle('book-full', on);
+  form.elements.fullscreen.disabled = !on;
+  focus.setAttribute('aria-pressed', String(on));
+  focus.textContent = on ? 'Выйти из полноэкранного режима' : 'На весь экран';
+  focus.focus({preventScroll:true});
+ }
+ if (focus) {
+  if (new URL(location.href).searchParams.get('fullscreen') === '1' && $('pivot-table-search')) {
+   setFocusMode(true);
+  }
+  focus.addEventListener('click', () => setFocusMode(!document.body.classList.contains('book-full')));
+  document.addEventListener('keydown', event => {
+   if (event.key === 'Escape' && document.body.classList.contains('book-full')) setFocusMode(false);
+  });
+  document.querySelector('[data-book-focus-copy]')?.addEventListener('click', () => document.querySelector('[data-sheet-copy]').click());
+ }
  const button=(text,fn,label)=>{const b=document.createElement('button');b.type='button';b.textContent=text;if(label)b.setAttribute('aria-label',label);b.addEventListener('click',fn);return b;};
  let dragging=null;
  // Remember explicit choices even while a field is the leaf (no subtotal there).
@@ -82,18 +118,55 @@
  $('pivot-form').addEventListener('submit',()=>{$('pivot-config').value=JSON.stringify(config);});
  $('pivot-save').addEventListener('submit',()=>{$('pivot-save-config').value=JSON.stringify(config);});
  $('pivot-update').addEventListener('click',()=>{if(!$('pivot-preset').value){alert('Выберите вариант для обновления.');return;}$('pivot-save-preset').value=$('pivot-preset').value;$('pivot-save').requestSubmit();});
- $('pivot-load').addEventListener('click',()=>{const u=new URL(location.href);u.searchParams.delete('config');u.searchParams.delete('export');if($('pivot-preset').value)u.searchParams.set('preset',$('pivot-preset').value);else u.searchParams.delete('preset');location.assign(u);});
+ $('pivot-load').addEventListener('click',()=>{const u=new URL(location.href);u.searchParams.delete('config');u.searchParams.delete('export');if(sheet){u.searchParams.delete('sheet');u.searchParams.set('current_sheet',sheet);}if($('pivot-preset').value)u.searchParams.set('preset',$('pivot-preset').value);else u.searchParams.delete('preset');location.assign(u);});
  for(const action of ['default','delete'])$('pivot-'+action).addEventListener('click',()=>{const id=$('pivot-preset').value;if(!id){alert('Выберите сохранённый вариант.');return;}if(action==='delete'&&!confirm('Удалить этот личный вариант?'))return;const form=$('pivot-save');form.elements.namedItem('action').value=action;$('pivot-save-preset').value=id;form.requestSubmit();});
  for(const [id,key] of [['pivot-row-grand','row_grand'],['pivot-column-grand','column_grand']])$(id)?.addEventListener('change',event=>{config.totals[key]=event.target.checked;});
  $('pivot-view')?.addEventListener('change',event=>{config.view=event.target.value;});
  $('pivot-total-position')?.addEventListener('change',event=>{config.totals.position=event.target.value;});
- const collapsed=new Set(),treeButtons=[...document.querySelectorAll('[data-pivot-node]')];
- function updateTree(){
-  document.querySelectorAll('#pivot-result tbody tr[data-pivot-ancestors]').forEach(row=>{row.hidden=row.dataset.pivotAncestors.split(' ').some(id=>collapsed.has(id));});
-  treeButtons.forEach(b=>{const expanded=!collapsed.has(b.dataset.pivotNode);b.setAttribute('aria-expanded',String(expanded));b.textContent=expanded?'▾':'▸';b.setAttribute('aria-label',(expanded?'Свернуть':'Развернуть')+' группу '+b.nextElementSibling.textContent);});
+ const collapsed = new Set(), treeButtons = [...document.querySelectorAll('[data-pivot-node]')];
+ const search = $('pivot-table-search');
+ const normalize = text => text.toLocaleLowerCase('ru').replace(/ё/g, 'е');
+ const rows = [...document.querySelectorAll('#pivot-result tbody tr[data-pivot-ancestors]')].map(row => ({
+  row, ancestors: row.dataset.pivotAncestors.split(' ').filter(Boolean),
+  node: row.querySelector('[data-pivot-node]')?.dataset.pivotNode,
+  text: normalize(row.textContent)
+ }));
+ function updateTree() {
+  const terms = normalize(search?.value || '').split(/\s+/).filter(Boolean);
+  const hits = new Set(), parents = new Set(), groups = new Set();
+  if (terms.length) {
+   for (const item of rows) {
+    if (terms.every(term => item.text.includes(term))) {
+     hits.add(item);
+     if (item.node) groups.add(item.node);
+     item.ancestors.forEach(node => parents.add(node));
+    }
+   }
+  }
+  for (const item of rows) {
+   item.row.hidden = terms.length ?
+     !(hits.has(item) || parents.has(item.node) || item.ancestors.some(id=>groups.has(id))) :
+     item.ancestors.some(id => collapsed.has(id));
+  }
+  if ($('pivot-search-empty')) $('pivot-search-empty').hidden = !terms.length || hits.size > 0;
+  for (const button of treeButtons) {
+   const open = Boolean(terms.length) || !collapsed.has(button.dataset.pivotNode);
+   button.setAttribute('aria-expanded', String(open));
+   button.textContent = open ? '▾' : '▸';
+   button.setAttribute('aria-label', (open ? 'Свернуть' : 'Развернуть') + ' группу ' + button.nextElementSibling.textContent);
+  }
  }
- treeButtons.forEach(b=>b.addEventListener('click',()=>{const id=b.dataset.pivotNode;collapsed.has(id)?collapsed.delete(id):collapsed.add(id);updateTree();}));
- $('pivot-expand-all')?.addEventListener('click',()=>{collapsed.clear();updateTree();});
- $('pivot-collapse-all')?.addEventListener('click',()=>{treeButtons.forEach(b=>collapsed.add(b.dataset.pivotNode));updateTree();});
+ search?.addEventListener('input', updateTree);
+ for (const button of treeButtons) button.addEventListener('click', () => {
+  const id = button.dataset.pivotNode, open = button.getAttribute('aria-expanded') === 'true';
+  if (search?.value) {
+   search.value = '';
+   button.closest('tr').dataset.pivotAncestors.split(' ').forEach(parent => collapsed.delete(parent));
+  }
+  if (open) collapsed.add(id); else collapsed.delete(id);
+  updateTree();
+ });
+ $('pivot-expand-all')?.addEventListener('click',()=>{if(search)search.value='';collapsed.clear();updateTree();});
+ $('pivot-collapse-all')?.addEventListener('click',()=>{if(search)search.value='';treeButtons.forEach(b=>collapsed.add(b.dataset.pivotNode));updateTree();});
  $('pivot-reset').addEventListener('click',()=>{config=structuredClone(defaults);totalChoices.rows.clear();totalChoices.columns.clear();render();});render();
 })();
