@@ -57,6 +57,18 @@
   #gpr-print-document .revenue-node { min-width:0; }
 }
 [data-resource-view="group"] > .resource-group{margin:0 0 10px!important}
+.dashboard-search{position:relative;flex:1 1 17rem;max-width:32rem;min-width:0}
+.dashboard-search svg{pointer-events:none;position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#607892}
+.dashboard-search input.form-control{padding-inline:32px;min-height:30px}
+.dashboard-search input::-webkit-search-cancel-button{display:none}
+.dashboard-search button.btn{position:absolute;right:2px;top:50%;transform:translateY(-50%);font-size:1.2rem;line-height:1;color:#496584;padding:2px 6px}
+.dashboard-search button:hover{background:#edf5fc}
+.dashboard-search-status:not(:empty){margin:-4px 0 12px;color:#245ea0}
+.dashboard-search-status.is-empty{padding:10px 12px;background:#f3f7fc;border-radius:6px;color:#40536c}
+.revenue-dashboard .resource-section[hidden],.revenue-dashboard .resource-position[hidden],.revenue-dashboard details[hidden]{display:none!important}
+@media(max-width:1150px){
+  .dashboard-search{order:3;flex-basis:100%;max-width:none}
+}
 #revenue-resources .resource-section:last-child{margin-bottom:0!important}
 #revenue-resources [data-resource-caption],#revenue-resources .resource-site{overflow-wrap:anywhere}
 #revenue-resources [data-resource-reset]{flex-shrink:0;margin-left:10px}

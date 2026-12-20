@@ -41,13 +41,19 @@ class RevenueDefaultObjectsTests(TestCase):
         return page.context
 
     def test_initial_and_display_only_queries_preselect_the_accessible_branch(self):
-        for params in ({}, {"layout": "work"}, {"resource_layout": "group"}, {"staff": "direct"}):
+        for params in (
+            {}, {"layout": "work"}, {"resource_layout": "group"}, {"staff": "direct"},
+            {"find_work": "Монтаж", "find_resource": "КТП-2 сварщик"},
+        ):
             with self.subTest(params=params):
                 context = self.dashboard(**params)
                 expected = [str(site.pk) for site in self.branch]
                 self.assertCountEqual(context["form"]["objects"].value(), expected)
                 self.assertCountEqual([row["object"] for row in context["object_rows"]], self.branch)
                 self.assertCountEqual(parse_qs(urlsplit(context["export_url"]).query)["objects"], expected)
+                for url in (context["export_url"], context["resource_export_url"]):
+                    self.assertNotIn("find_work", url)
+                    self.assertNotIn("find_resource", url)
 
     def test_direct_and_linked_excel_use_the_same_sites(self):
         for url in (reverse("dashboard:revenue_export"), self.dashboard()["export_url"]):

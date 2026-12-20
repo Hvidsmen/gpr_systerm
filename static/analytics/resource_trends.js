@@ -40,6 +40,7 @@
   }
   window.addEventListener('beforeprint',()=>document.querySelectorAll('[data-resource-trend]').forEach(draw));
   const resources=document.getElementById('revenue-resources');
+  const searchSections=[];
   resources?.addEventListener('click',event=>{
     const control=event.target.closest('[data-resource-expand],[data-resource-collapse]');
     if(!control)return;
@@ -70,7 +71,8 @@
       const index=trend.labels.indexOf(section.dataset.resourceCutoff);
       const plan=index>=0?trend.plan[index]:null,fact=index>=0?trend.fact[index]:null;
       const values={plan,fact,delta:plan!==null&&fact!==null?fact-plan:null};
-      const number=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:section.dataset.resourceKind==='fuel'?1:0});
+      const digits=section.dataset.resourceKind==='fuel'?1:0;
+      const number=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:digits,maximumFractionDigits:digits});
       totalFields.forEach(field=>{const value=values[field.dataset.resourceTotal];field.textContent=value===null?'—':number.format(value);field.classList.toggle('text-danger',field.dataset.resourceTotal==='delta'&&value!==null&&value<0);field.classList.toggle('text-success',field.dataset.resourceTotal==='delta'&&value!==null&&value>0);});
       if(totalLabel)totalLabel.textContent=selected.dataset.resourceLabel;
     }
@@ -134,29 +136,82 @@
         item.classList.toggle('btn-primary',item===button);item.classList.toggle('btn-outline-primary',item!==button);item.setAttribute('aria-pressed',String(item===button));
       });shares(button.dataset.resourceShareMode);
     }));
-    shares('plan');
-    section.addEventListener('resource-layout-change',event=>{
+    const projectTree=section.querySelector('[data-resource-view="project"]');
+    const initiallyOpen=new WeakSet(projectTree.querySelectorAll(':scope > details[open]'));
+    function defaultSelection(){
+      if(rootSites!==projectTree||projectTree.children.length!==1)return null;
+      const root=projectTree.firstElementChild;
+      return root.open&&root.querySelector(':scope > .resource-sites')?root.querySelector(':scope > summary'):null;
+    }
+    const initialProject=defaultSelection();
+    if(initialProject)select(initialProject);
+    else shares('plan');
+    resources.addEventListener('resource-layout-change',event=>{
       const {resourceLayout,shares,reset:resetLabel}=event.detail;
+      filterSection(null);
       section.querySelectorAll('[data-resource-view]').forEach(view=>{
         view.hidden=view.dataset.resourceView!==resourceLayout;
         if(!view.hidden)rootSites=view;
       });
       rootTitle=shares;
       reset.textContent=resetLabel;
-      select(null);
+      select(defaultSelection());
     });
     // Programmatic <details> toggles dispatch async events. Expanding the
     // whole tree must not select the last opened resource or redraw every chart.
     const bulkToggles=new WeakSet();
+    function setOpen(details,open){
+      if(details.open===open)return;
+      bulkToggles.add(details);
+      details.open=open;
+    }
     section.addEventListener('resource-expand-all',event=>{
-      const open=event.detail;
-      rootSites.querySelectorAll('details').forEach(details=>{
-        if(details.open===open)return;
-        bulkToggles.add(details);
-        details.open=open;
-      });
-      if(!open)select(null);
+      rootSites.querySelectorAll('details:not([hidden])').forEach(details=>setOpen(details,event.detail));
+      if(!event.detail)select(null);
     });
+    let search=null;
+    function filterSection(test){
+      if(!test){
+        if(!search)return 0;
+        section.hidden=false;
+        for(const {row} of search.items)row.hidden=false;
+        for(const [branch,open] of search.branches){
+          branch.hidden=false;
+          setOpen(branch,open);
+        }
+        search=null;
+        return 0;
+      }
+      if(!search){
+        // Build paths once for the current view, without totals or chart text.
+        const branches=new Map([...rootSites.querySelectorAll('details')].map(d=>[d,d.open]));
+        const items=[...rootSites.querySelectorAll('button[data-resource-select]')].map(button=>{
+          const parents=[];
+          const labels=[originalTotalLabel,button.dataset.resourceLabel];
+          for(let d=button.closest('details');d&&branches.has(d);d=d.parentElement.closest('details')){
+            parents.push(d);
+            labels.push(d.querySelector(':scope > summary').dataset.resourceLabel);
+          }
+          return {row:button.closest('.resource-position'),parents,path:labels.join(' ')};
+        });
+        search={branches,items};
+      }
+      const visible=new Set();
+      let count=0;
+      for(const {row,parents,path} of search.items){
+        row.hidden=!test(path);
+        if(row.hidden)continue;
+        count++;
+        for(const parent of parents)visible.add(parent);
+      }
+      for(const branch of search.branches.keys()){
+        branch.hidden=!visible.has(branch);
+        if(!branch.hidden)setOpen(branch,true);
+      }
+      section.hidden=count===0;
+      return count;
+    }
+    searchSections.push(filterSection);
     section.addEventListener('click',event=>{
       if(event.target.closest('[data-resource-reset]')){select(null);return;}
       const selected=event.target.closest('[data-resource-select]');
@@ -164,7 +219,9 @@
     });
     section.addEventListener('toggle',event=>{
       const details=event.target;
-      if(details.tagName!=='DETAILS'||bulkToggles.delete(details)||!rootSites.contains(details))return;
+      if(details.tagName!=='DETAILS')return;
+      const openingOnLoad=initiallyOpen.delete(details)&&details.open;
+      if(bulkToggles.delete(details)||openingOnLoad||!rootSites.contains(details))return;
       const summary=details.querySelector(':scope > summary[data-resource-select]');
       if(!summary)return;
       if(details.open){select(summary);return;}
@@ -180,6 +237,10 @@
       select(null);
     },true);
   });
+  const applySearch=window.GprTreeSearch('resource',test=>
+    searchSections.reduce((sum,filter)=>sum+filter(test),0));
+  // Each section has switched views by the time this listener runs.
+  resources?.addEventListener('resource-layout-change',applySearch);
   const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){draw(entry.target);observer.unobserve(entry.target);}}),{rootMargin:'100px'});
   document.querySelectorAll('[data-resource-trend]').forEach(target=>observer.observe(target));
 })();

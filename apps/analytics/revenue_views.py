@@ -41,6 +41,9 @@ def default_dashboard_objects(objects):
 def dashboard_form(request):
     params = request.GET.copy()
     params.pop("export", None)
+    # Quick searches only narrow the visible tree. They never filter the report.
+    params.pop("find_work", None)
+    params.pop("find_resource", None)
     if params.get("resource_layout") not in RESOURCE_LAYOUTS:
         params.pop("resource_layout", None)
     if "objects" in params:
@@ -69,7 +72,7 @@ def dashboard_form(request):
     params.pop("month", None)
     params.setlist("sections", ["works", "labor", "equipment", "fuel"])
     form = MatrixReportForm(params, user=request.user)
-    if set(request.GET) <= {"layout", "resource_layout", "staff", "export"}:
+    if set(request.GET) <= {"layout", "resource_layout", "staff", "export", "find_work", "find_resource"}:
         defaults = default_dashboard_objects(form.fields["objects"].queryset)
         if defaults:
             params.setlist("objects", defaults)

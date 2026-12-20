@@ -1,5 +1,5 @@
 {% load revenue_tags l10n %}
-<details class="resource-site mb-2">
+<details class="resource-site mb-2"{% if root and obj.children %} open{% endif %}>
   <summary data-resource-plan="{{ obj.total.plan|default_if_none:''|unlocalize }}"
            data-resource-fact="{{ obj.total.fact|default_if_none:''|unlocalize }}"
            data-resource-select="{{ obj.trend }}" data-resource-label="{{ obj.name }}">
@@ -11,8 +11,8 @@
   </summary>
   {% if obj.children %}
     <div class="resource-sites ms-3 mt-2">
-      {% for child in obj.children %}{% include 'analytics/resource_site.html' with obj=child %}{% endfor %}
-      {% if obj.own %}{% include 'analytics/resource_site.html' with obj=obj.own %}{% endif %}
+      {% for child in obj.children %}{% include 'analytics/resource_site.html' with obj=child root=False %}{% endfor %}
+      {% if obj.own %}{% include 'analytics/resource_site.html' with obj=obj.own root=False %}{% endif %}
     </div>
   {% else %}
     {% for group in obj.groups %}{% include 'analytics/resource_group.html' %}{% endfor %}

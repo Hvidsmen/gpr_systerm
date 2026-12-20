@@ -55,9 +55,9 @@
       filters.elements.resource_layout.disabled = layout === 'project';
       document.querySelector('[data-resource-path]').textContent = button.title;
       setReportOption('resource_layout', layout === 'project' ? null : layout);
-      document.querySelectorAll('.resource-section').forEach(section => {
-        section.dispatchEvent(new CustomEvent('resource-layout-change', {detail: button.dataset}));
-      });
+      document.getElementById('revenue-resources').dispatchEvent(
+        new CustomEvent('resource-layout-change', {detail: button.dataset})
+      );
     }));
     const support = document.querySelector('[data-include-support]');
     if (support) {
@@ -204,10 +204,11 @@
   const tree = new Map([...document.querySelectorAll('tr[data-tree-key]')].map(row => [
     row.dataset.treeKey, {row, parent:row.dataset.treeParent, toggle:row.querySelector('[data-tree-toggle]')}
   ]));
+  let matches=null, beforeSearch=null;
   function syncRows(){
     const expanded=new Set();
     tree.forEach(({row,parent,toggle},key)=>{
-      row.hidden=!!parent&&!expanded.has(parent);
+      row.hidden=(matches!==null&&!matches.has(key)) || (!!parent&&!expanded.has(parent));
       if(!row.hidden&&toggle?.getAttribute('aria-expanded')==='true') expanded.add(key);
     });
   }
@@ -232,6 +233,37 @@
   document.querySelector('[data-tree-expand]')?.addEventListener('click',()=>expandAll(true));
   document.querySelector('[data-tree-collapse]')?.addEventListener('click',()=>expandAll(false));
   syncRows();
+  window.GprTreeSearch('work', test => {
+    if (!test) {
+      if (!beforeSearch) return 0;
+      beforeSearch.forEach((open, toggle) => expand(toggle, open));
+      beforeSearch = matches = null;
+      syncRows();
+      return 0;
+    }
+    if (!beforeSearch) {
+      beforeSearch = new Map();
+      tree.forEach(({toggle}) => {
+        if (toggle) beforeSearch.set(toggle, toggle.getAttribute('aria-expanded') === 'true');
+      });
+    }
+    // Each leaf caption contains its full path in the current layout.
+    // Include all ancestors once, without selecting them on the chart.
+    matches = new Set();
+    let count = 0;
+    tree.forEach(({toggle}, key) => {
+      if (toggle || !test(data.selections[key].label)) return;
+      count++;
+      while (key && !matches.has(key)) {
+        matches.add(key);
+        const node = tree.get(key);
+        if (node.toggle) expand(node.toggle, true);
+        key = node.parent;
+      }
+    });
+    syncRows();
+    return count;
+  });
   lineChart();
   if(data.detail && data.detail.labels.length)lineChart(data.detail,'work-trend',1,'Объём');
   shares('fact');

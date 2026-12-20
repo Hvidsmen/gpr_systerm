@@ -58,6 +58,9 @@ class ResourceTreeTests(SimpleTestCase):
         self.assertIn("<strong>КТП</strong>", html)
         self.assertIn("<strong>Собственные ресурсы</strong>", html)
         self.assertIn("<strong>Участок</strong>", html)
+        self.assertIn("data-resource-search", html)
+        self.assertEqual(html.count('<details class="resource-site mb-2" open>'), 1)
+        self.assertLess(html.index('<details class="resource-site mb-2" open>'), html.index("<strong>КТП</strong>"))
         self.assertNotIn("children", sites[0])
 
     def test_gpr_preserves_flat_resource_list(self):

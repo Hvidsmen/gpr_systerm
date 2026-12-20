@@ -5,7 +5,7 @@
     <h2 class="h5 mb-0">Ресурсы</h2>
     <a class="btn btn-sm btn-outline-primary" href="{{ resource_export_url }}" data-resource-export>Экспорт Excel</a>
   </div>
-  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+  <div class="dashboard-tree-toolbar d-flex flex-wrap gap-2 justify-content-between align-items-center">
     <div class="btn-group btn-group-sm" role="group" aria-label="Вид ресурсов">
       {% for value,option in resource_layouts.items %}
       <button type="button" class="btn {% if layout == value %}btn-primary{% else %}btn-outline-primary{% endif %}"
@@ -13,6 +13,7 @@
               aria-pressed="{% if layout == value %}true{% else %}false{% endif %}">{{ option.0 }}</button>
       {% endfor %}
     </div>
+    {% include 'analytics/revenue_search.html' with kind="resource" label="Поиск по ресурсам и группам" scope="ресурсов" only %}
     <div class="d-flex gap-2">
       <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-expand>Развернуть всё</button>
       <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-collapse>Свернуть всё</button>
@@ -20,6 +21,7 @@
   </div>
   <p class="small text-muted mt-2 mb-1" data-resource-path aria-live="polite">{{ resource_path }}</p>
   <p class="small text-muted mb-3">Динамика за выбранный период. Карточки и итоги — на {{ resource_cutoff|date:'d.m.Y' }}. План — линия, факт — столбцы.</p>
+  <div class="dashboard-search-status small" data-resource-search-status role="status"></div>
   {% for section in resource_sections %}
   <section class="resource-section border-top pt-3 mb-3" data-resource-kind="{{ section.kind }}" data-resource-cutoff="{{ resource_cutoff|date:'d.m.Y' }}">
     <h3 class="h6">{{ section.label }}</h3>
@@ -27,7 +29,7 @@
       <div class="resource-details-layout mt-3">
         <div class="resource-table-total">{% include 'analytics/resource_card.html' with label=section.label cell=section.total kind=section.kind %}</div>
         <div class="resource-sites" data-resource-view="project"{% if layout != 'project' %} hidden{% endif %}>
-          {% for obj in section.objects %}{% include 'analytics/resource_site.html' %}{% endfor %}
+          {% for obj in section.objects %}{% include 'analytics/resource_site.html' with root=True %}{% endfor %}
         </div>
         <div data-resource-view="resource"{% if layout != 'resource' %} hidden{% endif %}>
           {% for position in section.positions %}{% include 'analytics/resource_position.html' %}{% endfor %}
