@@ -119,7 +119,7 @@
     }
     disabled() {return this.select.matches(':disabled');}
     get isOpen() {return !this.popup.hidden;}
-    sync() {
+    sync(background = false) {
       if (!this.select.isConnected) {
         this.dialog?.removeEventListener('close', this.onDialogClose);
         this.close(); this.popup.remove(); this.shell.remove(); this.observer.disconnect(); instances.delete(this); return;
@@ -144,7 +144,9 @@
       if (described) this.button.setAttribute('aria-describedby', described);
       this.button.setAttribute('aria-invalid', this.select.getAttribute('aria-invalid') || String(!this.validation.hidden));
       if (this.button.disabled || this.shell.hidden) this.close();
-      else if (this.isOpen) this.render();
+      // Replacing a pressed button between pointerdown and click loses that
+      // choice. Changes to this select still refresh it via its own observer.
+      else if (this.isOpen && !(background && this.options.contains(document.activeElement))) this.render();
     }
     open() {
       this.sync();
@@ -363,7 +365,7 @@
   function syncAll() {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => {queued = false; instances.forEach(instance => instance.sync());});
+    requestAnimationFrame(() => {queued = false; instances.forEach(instance => instance.sync(true));});
   }
   function initialize() {
     const main = document.querySelector('.main-content');

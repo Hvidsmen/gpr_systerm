@@ -45,7 +45,19 @@ const path = require('node:path');
     const multi = page.locator('#objects + .search-select-shell .search-select-button');
     await multi.click();
     await popup.locator('input').fill('елка');
-    await popup.locator('[role=option]').click();
+    // A background form update must not remove the option under the pointer.
+    await popup.locator('[role=option]').hover();
+    await page.mouse.down();
+    try {
+      await page.locator('button[type=submit]').evaluate(async button => {
+        button.disabled = true;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        button.disabled = false;
+      });
+    } finally {
+      await page.mouse.up();
+    }
+    assert.equal(await page.locator('#objects').inputValue(), 'a');
     await popup.locator('input').fill('строит');
     await popup.locator('[role=option]').click();
     assert.deepEqual(await page.evaluate(() => new FormData(document.querySelector('#form')).getAll('objects')), ['a','b']);
