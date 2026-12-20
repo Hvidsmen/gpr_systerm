@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 
 from apps.planning import test_workspace as fixtures
 from apps.planning.models import DailySchedule, DailyScheduleEntry
-from apps.production.models import FuelFact, LaborFact
+from apps.production.models import EquipmentFact, FuelFact, LaborFact
 from apps.projects.models import ConstructionObject
 from apps.resources.models import BrigadeGroup
 
@@ -149,3 +149,50 @@ class RevenueResourceExportTests(TestCase):
         self.assertEqual(response.status_code, 200)
         sheet = load_workbook(BytesIO(response.content)).active
         self.assertCountEqual([row[0] for row in sheet.iter_rows(min_row=3, values_only=True)], ["КТП", "КТП-1"])
+
+    def add_equipment_and_fuel(self):
+        scope = dict(company=self.company, construction_object=self.child, date=fixtures.JAN)
+        EquipmentFact.objects.create(**scope, equipment_type=self.equipment, actual_count=7)
+        FuelFact.objects.create(**scope, fuel_type="DIESEL", actual_balance=60, actual_liters=9)
+
+    def test_resource_panels_keep_independent_layouts_and_export_only_their_own_rows(self):
+        self.add_equipment_and_fuel()
+        self.client.force_login(self.planner)
+        params = dict(start=fixtures.JAN.isoformat(), end=fixtures.JAN.isoformat(), objects=self.child.pk,
+                      labor_layout="group", equipment_layout="resource", fuel_layout="project",
+                      find_labor="сварщик", find_equipment="кран", find_fuel="бензин")
+        expected = {
+            "labor": ("Должности", ["Вид ресурса", "Группа", "Ресурс"], 4),
+            "equipment": ("Техника", ["Вид ресурса", "Ресурс", "Группа", "Проект"], 7),
+            "fuel": ("ГСМ", ["Объект", "Ресурс"], 60),
+        }
+        with patch("apps.analytics.revenue.timezone.localdate", return_value=fixtures.FEB):
+            page = self.client.get(reverse("dashboard:revenue"), params)
+            sections = {s["kind"]: s for s in page.context["resource_sections"]}
+            self.assertEqual(set(sections), set(expected))
+            for kind, (title, columns, fact) in expected.items():
+                with self.subTest(kind=kind):
+                    self.assertEqual(sections[kind]["layout"], params[f"{kind}_layout"])
+                    url = sections[kind]["export_url"]
+                    query = parse_qs(urlsplit(url).query)
+                    self.assertEqual(query["export"], [kind])
+                    self.assertEqual(query["objects"], [str(self.child.pk)])
+                    self.assertFalse(any(key.startswith("find_") for key in query))
+                    book = load_workbook(BytesIO(self.client.get(url).content))
+                    self.assertEqual(book.sheetnames, [title])
+                    sheet = book.active
+                    headers = [cell.value for cell in sheet[2]]
+                    self.assertEqual(headers[:len(columns)], columns)
+                    rows = sheet.iter_rows(min_row=3, values_only=True)
+                    self.assertEqual([row[headers.index("Факт")] for row in rows if row[0]], [fact])
+                    self.assertEqual("Выработка, ₽/чел.-день" in [cell.value for cell in sheet[1]], kind == "labor")
+
+    def test_combined_resource_export_splits_only_different_layouts_and_honours_legacy_default(self):
+        self.add_equipment_and_fuel()
+        mixed = self.export(export="resources", resource_layout="group", equipment_layout="resource",
+                            fuel_layout="project")
+        self.assertEqual(mixed.sheetnames, ["Должности", "Техника", "ГСМ"])
+        self.assertEqual([sheet["C2"].value for sheet in mixed], ["Ресурс", "Группа", "План"])
+        same = self.export(export="resources", resource_layout="group", equipment_layout="group")
+        self.assertEqual(same.sheetnames, ["Ресурсы"])
+        self.assertEqual(same.active["B2"].value, "Группа")

@@ -32,9 +32,10 @@
       };
       const report = update(new URL(location.href));
       history.replaceState(history.state, '', report);
-      document.querySelectorAll('.revenue-table a[href],a[data-layout],a[data-revenue-export],a[data-resource-export],.revenue-dashboard a[href*="return_to="]').forEach(link => {
+      const downloads = 'a[data-revenue-export],a[data-resource-export],a[data-resource-section-export]';
+      document.querySelectorAll(`.revenue-table a[href],a[data-layout],${downloads},.revenue-dashboard a[href*="return_to="]`).forEach(link => {
         const url = new URL(link.href);
-        if (url.pathname === report.pathname || link.matches('[data-revenue-export],[data-resource-export]')) {
+        if (url.pathname === report.pathname || link.matches(downloads)) {
           link.href = update(url);
         } else if (url.searchParams.has('return_to')) {
           url.searchParams.set('return_to', report.pathname + report.search);
@@ -42,22 +43,21 @@
         }
       });
     }
-    const resourceLayouts = document.querySelectorAll('[data-resource-layout]');
-    resourceLayouts.forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-resource-layout]').forEach(button => button.addEventListener('click', () => {
       if (button.getAttribute('aria-pressed') === 'true') return;
+      const section = button.closest('[data-resource-kind]');
       const layout = button.dataset.resourceLayout;
-      resourceLayouts.forEach(item => {
+      section.querySelectorAll('[data-resource-layout]').forEach(item => {
         item.classList.toggle('btn-primary', item === button);
         item.classList.toggle('btn-outline-primary', item !== button);
         item.setAttribute('aria-pressed', String(item === button));
       });
-      filters.elements.resource_layout.value = layout;
-      filters.elements.resource_layout.disabled = layout === 'project';
-      document.querySelector('[data-resource-path]').textContent = button.title;
-      setReportOption('resource_layout', layout === 'project' ? null : layout);
-      document.getElementById('revenue-resources').dispatchEvent(
-        new CustomEvent('resource-layout-change', {detail: button.dataset})
-      );
+      const field = filters.elements[section.dataset.resourceKind + '_layout'];
+      field.value = layout;
+      field.disabled = layout === filters.elements.resource_layout.value;
+      section.querySelector('[data-resource-path]').textContent = button.title;
+      setReportOption(field.name, field.disabled ? null : layout);
+      section.dispatchEvent(new CustomEvent('resource-layout-change', {detail: button.dataset}));
     }));
     const support = document.querySelector('[data-include-support]');
     if (support) {

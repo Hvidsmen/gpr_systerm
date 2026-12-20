@@ -39,19 +39,21 @@
     });
   }
   window.addEventListener('beforeprint',()=>document.querySelectorAll('[data-resource-trend]').forEach(draw));
-  const resources=document.getElementById('revenue-resources');
-  const searchSections=[];
-  resources?.addEventListener('click',event=>{
-    const control=event.target.closest('[data-resource-expand],[data-resource-collapse]');
-    if(!control)return;
-    const open=control.hasAttribute('data-resource-expand');
-    resources.querySelectorAll('.resource-section').forEach(section=>{
-      section.dispatchEvent(new CustomEvent('resource-expand-all',{detail:open}));
+  const sections=document.querySelectorAll('#revenue-resources .resource-section');
+  // Split a search from a saved link once so each input can be cleared separately.
+  const url=new URL(location.href);
+  if(sections.length&&url.searchParams.has('find_resource')){
+    sections.forEach(section=>{
+      const key='find_'+section.dataset.resourceKind;
+      if(!url.searchParams.has(key))url.searchParams.set(key,url.searchParams.get('find_resource'));
     });
-  });
-  document.querySelectorAll('.resource-section').forEach(section=>{
+    url.searchParams.delete('find_resource');
+    history.replaceState(history.state,'',url);
+  }
+  sections.forEach(section=>{
     const target=section.querySelector('[data-resource-trend]');
     if(!target)return;
+    const content=section.querySelector('.resource-content-layout');
     const overall=target.dataset.resourceTrend;
     const reset=section.querySelector('[data-resource-reset]');
     const shareTitle=section.querySelector('[data-resource-share-title]');
@@ -146,7 +148,7 @@
     const initialProject=defaultSelection();
     if(initialProject)select(initialProject);
     else shares('plan');
-    resources.addEventListener('resource-layout-change',event=>{
+    section.addEventListener('resource-layout-change',event=>{
       const {resourceLayout,shares,reset:resetLabel}=event.detail;
       filterSection(null);
       section.querySelectorAll('[data-resource-view]').forEach(view=>{
@@ -156,6 +158,7 @@
       rootTitle=shares;
       reset.textContent=resetLabel;
       select(defaultSelection());
+      applySearch();
     });
     // Programmatic <details> toggles dispatch async events. Expanding the
     // whole tree must not select the last opened resource or redraw every chart.
@@ -165,15 +168,11 @@
       bulkToggles.add(details);
       details.open=open;
     }
-    section.addEventListener('resource-expand-all',event=>{
-      rootSites.querySelectorAll('details:not([hidden])').forEach(details=>setOpen(details,event.detail));
-      if(!event.detail)select(null);
-    });
     let search=null;
     function filterSection(test){
       if(!test){
         if(!search)return 0;
-        section.hidden=false;
+        content.hidden=false;
         for(const {row} of search.items)row.hidden=false;
         for(const [branch,open] of search.branches){
           branch.hidden=false;
@@ -187,7 +186,7 @@
         const branches=new Map([...rootSites.querySelectorAll('details')].map(d=>[d,d.open]));
         const items=[...rootSites.querySelectorAll('button[data-resource-select]')].map(button=>{
           const parents=[];
-          const labels=[originalTotalLabel,button.dataset.resourceLabel];
+          const labels=[button.dataset.resourceLabel];
           for(let d=button.closest('details');d&&branches.has(d);d=d.parentElement.closest('details')){
             parents.push(d);
             labels.push(d.querySelector(':scope > summary').dataset.resourceLabel);
@@ -208,11 +207,18 @@
         branch.hidden=!visible.has(branch);
         if(!branch.hidden)setOpen(branch,true);
       }
-      section.hidden=count===0;
+      content.hidden=count===0;
       return count;
     }
-    searchSections.push(filterSection);
+    const applySearch=window.GprTreeSearch('resource',filterSection,section);
     section.addEventListener('click',event=>{
+      const control=event.target.closest('[data-resource-expand],[data-resource-collapse]');
+      if(control){
+        const open=control.hasAttribute('data-resource-expand');
+        rootSites.querySelectorAll('details:not([hidden])').forEach(details=>setOpen(details,open));
+        if(!open)select(null);
+        return;
+      }
       if(event.target.closest('[data-resource-reset]')){select(null);return;}
       const selected=event.target.closest('[data-resource-select]');
       if(selected && selected.tagName!=='SUMMARY')select(selected);
@@ -237,10 +243,6 @@
       select(null);
     },true);
   });
-  const applySearch=window.GprTreeSearch('resource',test=>
-    searchSections.reduce((sum,filter)=>sum+filter(test),0));
-  // Each section has switched views by the time this listener runs.
-  resources?.addEventListener('resource-layout-change',applySearch);
   const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){draw(entry.target);observer.unobserve(entry.target);}}),{rootMargin:'100px'});
   document.querySelectorAll('[data-resource-trend]').forEach(target=>observer.observe(target));
 })();

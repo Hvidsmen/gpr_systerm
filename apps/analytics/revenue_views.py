@@ -22,6 +22,19 @@ RESOURCE_LAYOUTS = {
     "resource": ("По ресурсам", "Ресурс → Проект", "Все ресурсы", "Доли по ресурсам"),
     "group": ("Без проекта", "Группа → Ресурс", "Все группы", "Доли по группам"),
 }
+RESOURCE_KINDS = {
+    "labor": ("Должности", "Поиск по должностям и группам", "должностей"),
+    "equipment": ("Техника", "Поиск по технике и группам", "техники"),
+    "fuel": ("ГСМ", "Поиск по видам ГСМ", "ГСМ"),
+}
+SEARCH_PARAMS = {"find_work", "find_resource", *(f"find_{kind}" for kind in RESOURCE_KINDS)}
+LAYOUT_PARAMS = {"resource_layout", *(f"{kind}_layout" for kind in RESOURCE_KINDS)}
+
+
+def section_layouts(params):
+    # Saved reports with one shared layout still open in that view.
+    fallback = params.get("resource_layout", "project")
+    return {kind: params.get(f"{kind}_layout", fallback) for kind in RESOURCE_KINDS}
 
 
 def default_dashboard_objects(objects):
@@ -42,10 +55,11 @@ def dashboard_form(request):
     params = request.GET.copy()
     params.pop("export", None)
     # Quick searches only narrow the visible tree. They never filter the report.
-    params.pop("find_work", None)
-    params.pop("find_resource", None)
-    if params.get("resource_layout") not in RESOURCE_LAYOUTS:
-        params.pop("resource_layout", None)
+    for key in SEARCH_PARAMS:
+        params.pop(key, None)
+    for key in LAYOUT_PARAMS:
+        if params.get(key) not in RESOURCE_LAYOUTS:
+            params.pop(key, None)
     if "objects" in params:
         params.setlist("objects", [value for value in params.getlist("objects") if value])
     # Older saved links can identify a GPR solely by its version.
@@ -72,7 +86,7 @@ def dashboard_form(request):
     params.pop("month", None)
     params.setlist("sections", ["works", "labor", "equipment", "fuel"])
     form = MatrixReportForm(params, user=request.user)
-    if set(request.GET) <= {"layout", "resource_layout", "staff", "export", "find_work", "find_resource"}:
+    if set(request.GET) <= {"layout", "staff", "export"} | SEARCH_PARAMS | LAYOUT_PARAMS:
         defaults = default_dashboard_objects(form.fields["objects"].queryset)
         if defaults:
             params.setlist("objects", defaults)
@@ -128,10 +142,9 @@ class RevenueDashboard(View):
         context = {"form": form, "versions": [form[n] for n in form.version_fields]}
         layout = selected_layout(params)
         context["layout"] = layout
-        resource_layout = params.get("resource_layout", "project")
-        context["resource_layout"] = resource_layout
+        context["resource_layout"] = params.get("resource_layout", "project")
         context["resource_layouts"] = RESOURCE_LAYOUTS
-        context["resource_path"], context["resource_reset"], context["resource_shares"] = RESOURCE_LAYOUTS[resource_layout][1:]
+        context["section_layouts"] = section_layouts(params)
         context["layout_path"] = LAYOUTS[layout][1]
         context["layouts"] = []
         for value, (label, path) in LAYOUTS.items():
@@ -238,6 +251,13 @@ class RevenueDashboard(View):
             context["export_url"] = export_path + export.urlencode()
             export["export"] = "resources"
             context["resource_export_url"] = export_path + export.urlencode()
+            for section in data["resource_sections"]:
+                kind = section["kind"]
+                section["title"], section["search_label"], section["search_scope"] = RESOURCE_KINDS[kind]
+                section["layout"] = context["section_layouts"][kind]
+                section["path"], section["reset"], section["shares"] = RESOURCE_LAYOUTS[section["layout"]][1:]
+                export["export"] = kind
+                section["export_url"] = export_path + export.urlencode()
         # Never expose source snapshots/daily calculation graphs to Django's
         # template resolver: missing optional keys can stringify their entire repr.
         def display_row(row):
@@ -321,8 +341,9 @@ class RevenueExport(View):
         sheet.sheet_properties.outlinePr.summaryBelow = False
 
     @staticmethod
-    def write_resources(resources, data, layout, plan):
-        resources.title = "Ресурсы"
+    def write_resources(resources, data, layout, plan, kind=None):
+        resources.title = RESOURCE_KINDS[kind][0] if kind else "Ресурсы"
+        sections = [s for s in data["resource_sections"] if not kind or s["kind"] == kind]
         resources.append(["Дата среза", str(data["resource_cutoff"]), "План", plan])
         if layout == "resource":
             resources.append(["Вид ресурса", "Ресурс", "Группа", "Проект", "План", "Факт", "Отклонение", "Единица"])
@@ -330,7 +351,7 @@ class RevenueExport(View):
                 resources.column_dimensions[column].width = 40
             for column in "EFG":
                 resources.column_dimensions[column].width = 16
-            for section in data["resource_sections"]:
+            for section in sections:
                 for position in section["positions"]:
                     for site in position["sites"]:
                         total = site["total"]
@@ -356,12 +377,14 @@ class RevenueExport(View):
                             total["plan"], total["fact"], total["delta"], row["unit"],
                         ])
 
-            for section in data["resource_sections"]:
+            for section in sections:
                 append_groups(section["label"], section["groups"])
         else:
             resources.append(["Объект", "Ресурс", "План", "Факт", "Отклонение", "Единица"])
             for obj in data["resource_objects"]:
                 for row in obj["rows"]:
+                    if kind and row["kind"] != kind:
+                        continue
                     resources.append(
                         [
                             obj["name"],
@@ -372,6 +395,8 @@ class RevenueExport(View):
                             row["unit"],
                         ]
                     )
+        if kind and kind != "labor":
+            return
         # Both headcount options are available for comparison in the workbook.
         first = max(8, resources.max_column + 1)
         resources.cell(1, first, "Выработка, ₽/чел.-день")
@@ -400,15 +425,25 @@ class RevenueExport(View):
         from io import BytesIO
 
         data = build_dashboard(request.user, form.cleaned_data)
-        resources_only = request.GET.get("export") == "resources"
+        export = request.GET.get("export")
+        resources_only = export == "resources" or export in RESOURCE_KINDS
         workbook = Workbook()
-        if resources_only:
-            resources = workbook.active
-        else:
+        if not resources_only:
             self.write_revenue(workbook.active, data, selected_layout(params))
-            resources = workbook.create_sheet()
         plan = dict(form.fields["mode"].choices)[form.cleaned_data["mode"]]
-        self.write_resources(resources, data, params.get("resource_layout", "project"), plan)
+        layouts = section_layouts(params)
+        kinds = [section["kind"] for section in data["resource_sections"]]
+        if export in RESOURCE_KINDS:
+            sheets = [(export, layouts[export])]
+        elif len({layouts[kind] for kind in kinds}) > 1:
+            # Different trees have different columns. Keep one header per sheet.
+            sheets = [(kind, layouts[kind]) for kind in kinds]
+        else:
+            layout = layouts[kinds[0]] if kinds else params.get("resource_layout", "project")
+            sheets = [(None, layout)]
+        for index, (kind, layout) in enumerate(sheets):
+            sheet = workbook.active if resources_only and index == 0 else workbook.create_sheet()
+            self.write_resources(sheet, data, layout, plan, kind)
 
         # Spreadsheet text remains literal even when user names begin with '='.
         for sheet in workbook:
@@ -425,6 +460,6 @@ class RevenueExport(View):
             stream.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        filename = "resources.xlsx" if resources_only else "revenue.xlsx"
+        filename = f"{export}.xlsx" if resources_only else "revenue.xlsx"
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response

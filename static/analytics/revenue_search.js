@@ -1,10 +1,10 @@
 // Local searches share the same controls but keep independent tree state.
-window.GprTreeSearch = (kind, filter) => {
-  const field = document.querySelector(`[data-${kind}-search]`);
+window.GprTreeSearch = (kind, filter, scope = document) => {
+  const field = scope.querySelector(`[data-${kind}-search]`);
   if (!field) return;
-  const clear = document.querySelector(`[data-${kind}-search-clear]`);
-  const status = document.querySelector(`[data-${kind}-search-status]`);
-  const param = 'find_' + kind;
+  const clear = scope.querySelector(`[data-${kind}-search-clear]`);
+  const status = scope.querySelector(`[data-${kind}-search-status]`);
+  const param = 'find_' + (scope.dataset?.resourceKind || kind);
   const normalize = text => text.toLowerCase().replace(/ё/g, 'е').replace(/[‐‑–—]/g, '-');
   const initial = new URL(location.href).searchParams.get(param);
   if (initial) field.value = initial.slice(0, field.maxLength);
@@ -18,7 +18,7 @@ window.GprTreeSearch = (kind, filter) => {
     clear.hidden = !field.value;
     status.classList.toggle('is-empty', !!terms.length && !count);
     status.textContent = !terms.length ? '' : (count ? 'Найдено позиций — ' + count + '.' : 'Ничего не найдено.') +
-      ' Итоги и выгрузка Excel остаются по всему отчёту.';
+      ' Поиск не меняет итоги и выгрузку Excel.';
   }
   function update() {
     apply();

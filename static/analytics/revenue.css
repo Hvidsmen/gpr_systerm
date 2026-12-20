@@ -65,7 +65,8 @@
 .dashboard-search button:hover{background:#edf5fc}
 .dashboard-search-status:not(:empty){margin:-4px 0 12px;color:#245ea0}
 .dashboard-search-status.is-empty{padding:10px 12px;background:#f3f7fc;border-radius:6px;color:#40536c}
-.revenue-dashboard .resource-section[hidden],.revenue-dashboard .resource-position[hidden],.revenue-dashboard details[hidden]{display:none!important}
+.resource-section .dashboard-search-status:not(:empty){margin-top:8px}
+.revenue-dashboard .resource-content-layout[hidden],.revenue-dashboard .resource-position[hidden],.revenue-dashboard details[hidden]{display:none!important}
 @media(max-width:1150px){
   .dashboard-search{order:3;flex-basis:100%;max-width:none}
 }

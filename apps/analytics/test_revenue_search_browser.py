@@ -10,7 +10,7 @@ from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.urls import reverse
 
 from apps.planning.test_workspace import JAN
-from apps.production.models import EquipmentFact, LaborFact
+from apps.production.models import EquipmentFact, FuelFact, LaborFact
 from . import test_revenue_layouts as fixtures
 
 
@@ -22,6 +22,8 @@ class RevenueSearchBrowserTests(StaticLiveServerTestCase):
         fixtures.RevenueLayoutTests.setUpTestData.__func__(type(self))
         self.brigade.name = "Сварщик"
         self.brigade.save(update_fields=["name"])
+        self.equipment.name = "Автокран"
+        self.equipment.save(update_fields=["name"])
         for site in (self.first, self.second):
             LaborFact.objects.create(
                 company=self.company, construction_object=site, date=JAN,
@@ -30,6 +32,10 @@ class RevenueSearchBrowserTests(StaticLiveServerTestCase):
         EquipmentFact.objects.create(
             company=self.company, construction_object=self.first, date=JAN,
             equipment_type=self.equipment, actual_count=1,
+        )
+        FuelFact.objects.create(
+            company=self.company, construction_object=self.first, date=JAN,
+            fuel_type="DIESEL", actual_balance=25, actual_liters=5,
         )
         self.client.force_login(self.planner)
         config = {

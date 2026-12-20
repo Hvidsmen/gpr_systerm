@@ -44,6 +44,8 @@ class RevenueDefaultObjectsTests(TestCase):
         for params in (
             {}, {"layout": "work"}, {"resource_layout": "group"}, {"staff": "direct"},
             {"find_work": "Монтаж", "find_resource": "КТП-2 сварщик"},
+            {"labor_layout": "group", "equipment_layout": "resource", "fuel_layout": "project",
+             "find_labor": "маш", "find_equipment": "кран", "find_fuel": "дизель"},
         ):
             with self.subTest(params=params):
                 context = self.dashboard(**params)
@@ -52,8 +54,7 @@ class RevenueDefaultObjectsTests(TestCase):
                 self.assertCountEqual([row["object"] for row in context["object_rows"]], self.branch)
                 self.assertCountEqual(parse_qs(urlsplit(context["export_url"]).query)["objects"], expected)
                 for url in (context["export_url"], context["resource_export_url"]):
-                    self.assertNotIn("find_work", url)
-                    self.assertNotIn("find_resource", url)
+                    self.assertNotIn("find_", url)
 
     def test_direct_and_linked_excel_use_the_same_sites(self):
         for url in (reverse("dashboard:revenue_export"), self.dashboard()["export_url"]):

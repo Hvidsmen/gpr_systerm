@@ -1,30 +1,38 @@
 {% if resource_sections %}
-{% with layout=resource_layout|default:"project" %}
 <section class="card p-3 mb-3" aria-label="Ресурсы за период" id="revenue-resources">
-  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
     <h2 class="h5 mb-0">Ресурсы</h2>
-    <a class="btn btn-sm btn-outline-primary" href="{{ resource_export_url }}" data-resource-export>Экспорт Excel</a>
+    {% if resource_sections|length > 1 %}
+    <a class="btn btn-sm btn-outline-primary" href="{{ resource_export_url }}" data-resource-export>Все ресурсы в Excel</a>
+    {% endif %}
   </div>
-  <div class="dashboard-tree-toolbar d-flex flex-wrap gap-2 justify-content-between align-items-center">
-    <div class="btn-group btn-group-sm" role="group" aria-label="Вид ресурсов">
-      {% for value,option in resource_layouts.items %}
-      <button type="button" class="btn {% if layout == value %}btn-primary{% else %}btn-outline-primary{% endif %}"
-              data-resource-layout="{{ value }}" title="{{ option.1 }}" data-reset="{{ option.2 }}" data-shares="{{ option.3 }}"
-              aria-pressed="{% if layout == value %}true{% else %}false{% endif %}">{{ option.0 }}</button>
-      {% endfor %}
-    </div>
-    {% include 'analytics/revenue_search.html' with kind="resource" label="Поиск по ресурсам и группам" scope="ресурсов" only %}
-    <div class="d-flex gap-2">
-      <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-expand>Развернуть всё</button>
-      <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-collapse>Свернуть всё</button>
-    </div>
-  </div>
-  <p class="small text-muted mt-2 mb-1" data-resource-path aria-live="polite">{{ resource_path }}</p>
   <p class="small text-muted mb-3">Динамика за выбранный период. Карточки и итоги — на {{ resource_cutoff|date:'d.m.Y' }}. План — линия, факт — столбцы.</p>
-  <div class="dashboard-search-status small" data-resource-search-status role="status"></div>
   {% for section in resource_sections %}
-  <section class="resource-section border-top pt-3 mb-3" data-resource-kind="{{ section.kind }}" data-resource-cutoff="{{ resource_cutoff|date:'d.m.Y' }}">
-    <h3 class="h6">{{ section.label }}</h3>
+  {% with layout=section.layout|default:"project" %}
+  <section class="resource-section border-top pt-3 mb-3" aria-labelledby="heading-{{ section.kind }}"
+           data-resource-kind="{{ section.kind }}" data-resource-cutoff="{{ resource_cutoff|date:'d.m.Y' }}">
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
+      <h3 id="heading-{{ section.kind }}" class="h6 mb-0">{{ section.title|default:section.label }}</h3>
+      <a class="btn btn-sm btn-outline-primary" href="{{ section.export_url }}" data-resource-section-export
+         {% if resource_sections|length == 1 %}data-resource-export{% endif %}
+         aria-label="{{ section.title }} в Excel">Экспорт Excel</a>
+    </div>
+    <div class="dashboard-tree-toolbar d-flex flex-wrap gap-2 justify-content-between align-items-center">
+      <div class="btn-group btn-group-sm" role="group" aria-label="Вид ресурсов">
+        {% for value,option in resource_layouts.items %}
+        <button type="button" class="btn {% if layout == value %}btn-primary{% else %}btn-outline-primary{% endif %}"
+                data-resource-layout="{{ value }}" title="{{ option.1 }}" data-reset="{{ option.2 }}" data-shares="{{ option.3 }}"
+                aria-pressed="{% if layout == value %}true{% else %}false{% endif %}">{{ option.0 }}</button>
+        {% endfor %}
+      </div>
+      {% include 'analytics/revenue_search.html' with kind="resource" label=section.search_label scope=section.search_scope only %}
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-expand>Развернуть всё</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-resource-collapse>Свернуть всё</button>
+      </div>
+    </div>
+    <p class="small text-muted mt-2 mb-1" data-resource-path aria-live="polite">{{ section.path }}</p>
+    <div class="dashboard-search-status small" data-resource-search-status role="status"></div>
     <div class="resource-content-layout">
       <div class="resource-details-layout mt-3">
         <div class="resource-table-total">{% include 'analytics/resource_card.html' with label=section.label cell=section.total kind=section.kind %}</div>
@@ -40,14 +48,14 @@
       </div>
       <div class="resource-sticky-header">
         <div class="d-flex justify-content-between align-items-center mb-2">
-          <span class="small text-muted" data-resource-caption>{{ section.label }} · {{ resource_reset }}</span>
-          <button type="button" class="btn btn-sm btn-outline-primary" data-resource-reset>{{ resource_reset }}</button>
+          <span class="small text-muted" data-resource-caption>{{ section.label }} · {{ section.reset }}</span>
+          <button type="button" class="btn btn-sm btn-outline-primary" data-resource-reset>{{ section.reset }}</button>
         </div>
         <div class="resource-overview">
           <div class="resource-graphs">
             <div class="resource-trend" data-resource-trend="{{ section.trend }}" aria-label="Динамика: {{ section.label }}"></div>
             <aside class="resource-share-panel">
-              <h4 class="h6" data-resource-share-title>{{ resource_shares }}</h4>
+              <h4 class="h6" data-resource-share-title>{{ section.shares }}</h4>
               <p class="small text-muted">На {{ resource_cutoff|date:'d.m.Y' }}</p>
               <div class="btn-group btn-group-sm mb-3" aria-label="Доли ресурсов">
                 <button type="button" class="btn btn-primary" data-resource-share-mode="plan" aria-pressed="true">План</button>
@@ -60,7 +68,7 @@
       </div>
     </div>
   </section>
+  {% endwith %}
   {% endfor %}
 </section>
-{% endwith %}
 {% endif %}
