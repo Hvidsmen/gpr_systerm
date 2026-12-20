@@ -4,9 +4,9 @@
   function prepare(){
     clean();
     const copy=dashboard.cloneNode(true);copy.id='gpr-print-document';
+    // Keep the selected layout and its visible rows in the printed report.
+    copy.querySelectorAll('tr[data-tree-key][hidden],.revenue-node details').forEach(item=>item.remove());
     copy.querySelectorAll('details').forEach(item=>item.open=true);
-    copy.querySelectorAll('tr[data-group-child],.revenue-table tbody tr[data-object-child]:not(.revenue-group)').forEach(item=>item.remove());
-    copy.querySelectorAll('[data-group-arrow]').forEach(item=>item.remove());
     copy.querySelectorAll('tr[hidden]').forEach(item=>item.removeAttribute('hidden'));
     copy.querySelectorAll('.resource-section[data-resource-kind="labor"] .resource-group,.resource-section[data-resource-kind="equipment"] .resource-group').forEach(group=>{
       [...group.children].forEach(item=>{if(item.tagName!=='SUMMARY')item.remove();});

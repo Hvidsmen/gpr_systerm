@@ -103,6 +103,11 @@ def _same_label(left,right):
     return ' '.join(str(left or '').split()).casefold()==' '.join(str(right or '').split()).casefold()
 
 
+def duplicate_package_label(package_name, package_unit, item_count, work_name, work_unit):
+    """A filtered subset of a larger package must retain its parent level."""
+    return item_count == 1 and _same_label(package_name, work_name) and _same_label(package_unit, work_unit)
+
+
 def _redundant_single_work_package(entry,visible):
     """Whether a one-item package is only a duplicate presentation level."""
     metadata=_entry_value(entry,'metadata',{}) or {}
@@ -110,7 +115,7 @@ def _redundant_single_work_package(entry,visible):
     item_count=metadata.get('catalog_item_count')
     if item_count is None:item_count=len(metadata.get('items',[]))
     work_name,work_unit=_measure_name_unit(visible[0])
-    return item_count==1 and _same_label(_entry_value(entry,'label'),work_name) and _same_label(metadata.get('unit'),work_unit)
+    return duplicate_package_label(_entry_value(entry,'label'),metadata.get('unit'),item_count,work_name,work_unit)
 
 
 def _hierarchy_fragment(entry,measure,display_label,*,show_actions,collapsed_package=False):

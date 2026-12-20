@@ -63,7 +63,8 @@
       totalFields.forEach(field=>{const value=values[field.dataset.resourceTotal];field.textContent=value===null?'—':number.format(value);field.classList.toggle('text-danger',field.dataset.resourceTotal==='delta'&&value!==null&&value<0);field.classList.toggle('text-success',field.dataset.resourceTotal==='delta'&&value!==null&&value>0);});
       if(totalLabel)totalLabel.textContent=selected.dataset.resourceLabel;
     }
-    let current=null;
+    const rootSites=section.querySelector('.resource-sites');
+    let current=null,shareSites=rootSites,shareMode='plan';
     function select(selected){
       current=selected;
       updateTotals(selected);
@@ -77,13 +78,21 @@
       target.setAttribute('aria-label','Динамика: '+label);
       delete target.dataset.rendered;
       draw(target);
+      // Show siblings for a leaf, or the immediate children of an opened macro object.
+      const site=selected?.closest('.resource-site');
+      const level=site?.querySelector(':scope > .resource-sites')||site?.closest('.resource-sites')||rootSites;
+      if(level!==shareSites){
+        shareSites=level;
+        shares(shareMode);
+      }
     }
     const shareTarget=section.querySelector('[data-resource-shares]');
     function shares(mode){
-      if(!shareTarget)return;
+      if(!shareTarget||!shareSites)return;
+      shareMode=mode;
       shareTarget.replaceChildren();
       const colors=['#087cff','#18b7a5','#8247fa','#ff9800','#26bdf5','#e76588','#718399'];
-      const rows=[...section.querySelectorAll('.resource-site > summary')].map(summary=>({
+      const rows=[...shareSites.querySelectorAll(':scope > .resource-site > summary')].map(summary=>({
         summary,name:summary.dataset.resourceLabel,
         value:Number(mode==='plan'?summary.dataset.resourcePlan:summary.dataset.resourceFact)
       })).filter(row=>Number.isFinite(row.value)&&row.value>0).sort((a,b)=>b.value-a.value);

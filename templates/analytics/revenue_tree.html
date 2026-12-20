@@ -1,0 +1,76 @@
+{% load revenue_tags %}
+<section class="card p-3 mb-3">
+  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+    <h2 class="h5 mb-0">Выручка по объектам и работам</h2>
+    <a class="btn btn-sm btn-outline-primary" href="{{ export_url }}">Экспорт Excel</a>
+  </div>
+  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+    <div class="btn-group btn-group-sm" role="group" aria-label="Вид таблицы">
+      {% for option in layouts %}
+      <a class="btn {% if option.value == layout %}btn-primary{% else %}btn-outline-primary{% endif %}"
+         href="{{ option.url }}" data-layout="{{ option.value }}" title="{{ option.path }}"
+         {% if option.value == layout %}aria-current="true"{% endif %}>{{ option.label }}</a>
+      {% endfor %}
+    </div>
+    <div class="d-flex gap-2">
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-tree-expand>Развернуть всё</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-tree-collapse>Свернуть всё</button>
+    </div>
+  </div>
+  <p class="small text-muted mt-2 mb-3">{{ layout_path }}</p>
+  <div class="table-responsive">
+    <table class="table table-sm revenue-table">
+      <thead><tr>
+        <th>Объект / работа</th><th>План периода, ₽</th><th>План на дату, ₽</th><th>Факт на дату, ₽</th>
+        <th>На дату, %</th><th>Период, %</th><th>Отклонение на дату, ₽</th>
+      </tr></thead>
+      <tbody>
+        {% for node in tree_rows %}
+        <tr class="revenue-{{ node.level }}{% if node.expanded %} revenue-macro{% endif %}"
+            data-tree-key="{{ node.key }}" data-tree-parent="{{ node.parent }}" style="--depth:{{ node.depth }}"
+            {% if not node.visible %}hidden{% endif %}>
+          <td>
+            <div class="revenue-node">
+              {% if node.has_children %}
+              <button type="button" class="revenue-expand" data-tree-toggle aria-label="Вложенные строки {{ node.name }}"
+                      aria-expanded="{{ node.expanded|yesno:'true,false' }}">{% if node.expanded %}▾{% else %}▸{% endif %}</button>
+              {% else %}<span class="revenue-leaf-mark" aria-hidden="true"></span>{% endif %}
+              <div>
+                <small class="revenue-level">{{ node.level_label }}</small>
+                {% if node.url %}<a href="{{ node.url }}" data-revenue-select="{{ node.key }}">{{ node.name }}</a>
+                {% elif node.links|length == 1 %}<a href="{{ node.links.0.url }}" data-revenue-select="{{ node.key }}">{{ node.name }}</a>
+                {% else %}<button type="button" class="revenue-title" data-revenue-select="{{ node.key }}">{{ node.name }}</button>{% endif %}
+                {% if node.plan_label %}<small class="d-block text-muted">{{ node.plan_label }}</small>{% endif %}
+                {% if node.partial_amount %}<small class="d-block text-warning-emphasis">Часть стоимости не распределена</small>{% endif %}
+                {% if node.unit or node.links %}
+                <small class="d-block text-muted">
+                  {% if node.unit %}{{ node.unit }}{% endif %}
+                  {% if node.links|length == 1 %}
+                  {% if node.unit %} · {% endif %}<a href="{% url 'works:work_detail' node.links.0.id %}#price-history">История цен</a>
+                  · <a href="{{ node.links.0.url }}">Разбор</a>
+                  {% endif %}
+                </small>
+                {% if node.links|length > 1 %}
+                <details class="small"><summary>Разбор по объектам · {{ node.links|length }}</summary>
+                  {% for link in node.links %}<a class="d-block" href="{{ link.url }}">{{ link.name }}</a>{% endfor %}
+                </details>
+                {% endif %}
+                {% endif %}
+              </div>
+            </div>
+          </td>
+          <td>{{ node.plan|money }}{% if node.unit %}<small class="revenue-volume">{{ node.volume_plan|volume }} {{ node.unit }}</small>{% endif %}</td>
+          <td>{{ node.plan_to_date|money }}{% if node.unit %}<small class="revenue-volume">{{ node.volume_plan_to_date|volume }} {{ node.unit }}</small>{% endif %}</td>
+          <td>{{ node.fact|money }}{% if node.unit %}<small class="revenue-volume">{{ node.volume_fact|volume }} {{ node.unit }}</small>{% endif %}</td>
+          <td>{{ node.percent_date|percent }}</td><td>{{ node.percent_full|percent }}</td>
+          <td class="{% if node.delta < 0 %}text-danger{% endif %}">
+            {% if node.links|length == 1 %}<a class="text-reset" href="{{ node.links.0.url }}">{{ node.delta|money }}</a>{% else %}{{ node.delta|money }}{% endif %}
+            {% if node.unit %}<small class="revenue-volume {% if node.volume_deviation < 0 %}text-danger{% elif node.volume_deviation > 0 %}text-success{% endif %}">Δ {{ node.volume_deviation|volume }} {{ node.unit }}</small>{% endif %}
+          </td>
+        </tr>
+        {% empty %}<tr><td colspan="7">Нет объектов по выбранным фильтрам.</td></tr>{% endfor %}
+        <tr class="fw-bold"><td>Итого</td><td>{{ plan|money }}</td><td>{{ plan_to_date|money }}</td><td>{{ fact|money }}</td><td>{{ percent_date|percent }}</td><td>{{ percent_full|percent }}</td><td>{{ delta|money }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>

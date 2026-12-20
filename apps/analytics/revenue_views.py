@@ -1,7 +1,6 @@
 import logging
 from time import perf_counter
 from calendar import monthrange
-from datetime import date
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
 from django.shortcuts import render
@@ -11,8 +10,9 @@ from django.views import View
 from core.permissions import READ_ROLES, require_roles
 from apps.planning.report_forms import MatrixReportForm
 from apps.planning.models import ProjectPlanVersion
-from .revenue import build_dashboard, combined_daily, metrics
+from .revenue import build_dashboard, combined_daily, metrics, walk_objects
 from .revenue_detail import work_detail
+from .revenue_layout import LAYOUTS, layout_rows
 
 
 def dashboard_form(request):
@@ -49,6 +49,40 @@ def dashboard_form(request):
     return params, form
 
 
+def selected_layout(params):
+    value = params.get("layout")
+    return value if value in LAYOUTS else "project"
+
+
+def prepare_objects(data):
+    """Use the same visible works and section subtotals on screen and in Excel."""
+    cutoff = data["cutoff"]
+    days = [cell["date"] for cell in data["daily"]]
+
+    def active_work(row):
+        return any(
+            cell.get("plan_quantity") or cell.get("plan")
+            or (cell["date"] <= cutoff and (cell.get("fact_quantity") or cell.get("fact")))
+            for cell in row["daily"]
+        ) or any(active_work(child) for child in row.get("components", []))
+
+    def visible_object(obj):
+        obj["children"] = [child for child in obj.get("children", []) if visible_object(child)]
+        obj["rows"] = [row for row in obj["rows"] if active_work(row)]
+        ids = {row["id"] for row in obj["rows"]}
+        obj["groups"] = {
+            name: visible for name, rows in obj["groups"].items()
+            if (visible := [row for row in rows if row["id"] in ids])
+        }
+        # The previous subtotal owner may have been hidden as a zero row.
+        for rows in obj["groups"].values():
+            if "section_total" not in rows[0]:
+                rows[0]["section_total"] = metrics(combined_daily(rows, days), cutoff)
+        return obj["rows"] or obj["children"] or obj["missing_smg"]
+
+    data["objects"] = [obj for obj in data["objects"] if visible_object(obj)]
+
+
 class RevenueDashboard(View):
     def get(self, request):
         require_roles(request.user, READ_ROLES)
@@ -57,11 +91,23 @@ class RevenueDashboard(View):
         params, form = dashboard_form(request)
         logging.getLogger("gpr.report").warning("GPR revenue: filters ready %.1fs", perf_counter()-started)
         context = {"form": form, "versions": [form[n] for n in form.version_fields]}
+        layout = selected_layout(params)
+        context["layout"] = layout
+        context["layout_path"] = LAYOUTS[layout][1]
+        context["layouts"] = []
+        for value, (label, path) in LAYOUTS.items():
+            query = params.copy()
+            query["layout"] = value
+            query.pop("work", None)
+            context["layouts"].append({
+                "value": value, "label": label, "path": path,
+                "url": "?" + query.urlencode() + "#revenue-works",
+            })
         if form.is_valid():
             data = build_dashboard(request.user, form.cleaned_data)
-            for obj in data["objects"]:
+            for obj in walk_objects(data["objects"]):
                 drill = params.copy()
-                drill.setlist("objects", [str(obj["object"].pk)])
+                drill.setlist("objects", [str(site["object"].pk) for site in walk_objects([obj])])
                 drill.pop("work", None)
                 obj["url"] = reverse("dashboard:revenue") + "?" + drill.urlencode()
                 for row in obj["rows"]:
@@ -83,30 +129,14 @@ class RevenueDashboard(View):
                 context["detail"] = work_detail(
                     request.user, row, data["start"], data["cutoff"]
                 )
-            def active_work(row):
-                return any(cell.get("plan_quantity") or
-                           (cell["date"] <= data["cutoff"] and cell.get("fact_quantity"))
-                           or cell.get("plan") or
-                           (cell["date"] <= data["cutoff"] and cell.get("fact"))
-                           for cell in row["daily"])
-            visible_objects = []
-            for obj in data["objects"]:
-                obj["rows"] = [row for row in obj["rows"] if active_work(row)]
-                obj["groups"] = {name: visible for name, rows in obj["groups"].items()
-                                 if (visible := [row for row in rows if active_work(row)])}
-                # The previous subtotal owner may have been hidden as a zero row.
-                for rows in obj["groups"].values():
-                    rows[0]["section_total"] = metrics(combined_daily(rows, [cell["date"] for cell in data["daily"]]), data["cutoff"])
-                if obj["rows"] or obj["missing_smg"]:
-                    visible_objects.append(obj)
-            data["objects"] = visible_objects
+            prepare_objects(data)
             context.update(data)
             chart = {
                 "labels": [c["date"].strftime("%d.%m.%Y") for c in data["daily"]],
                 "plan": [],
                 "fact": [],
-                "objects": [],
-                "works": [],
+                "selections": {},
+                "shares": [],
             }
             p = f = 0
             for cell in data["daily"]:
@@ -118,67 +148,42 @@ class RevenueDashboard(View):
                 chart["fact"].append(
                     f if cell["date"] <= data["cutoff"] and not data["future"] else None
                 )
-            for obj in data["objects"]:
-                chart["objects"].append(
-                    {
-                        "name": obj["name"],
-                        "plan": float(obj["plan"]) if obj["plan"] is not None else None,
-                        "fact": float(obj["fact"]),
-                        "url": obj["url"],
-                    }
-                )
-                for row in obj["rows"]:
-                    chart["works"].append(
-                        {
-                            "name": row["name"] + " · " + obj["name"],
-                            "plan": float(row["plan"]) if row["plan"] is not None else None,
-                            "fact": float(row["fact"]),
-                            "url": row["url"],
-                        }
-                    )
-            chart["selections"] = {}
-            def selection(key, rows, label, owner, volume=False, unit="₽"):
+
+            def selection(node):
+                volume = node["volume"]
                 plan_key, fact_key = ("plan_quantity", "fact_quantity") if volume else ("plan", "fact")
-                planned = actual = 0
-                trend = {"labels": chart["labels"], "plan": [], "fact": [],
-                         "label": label, "owner": str(owner), "unit": unit, "volume": volume}
-                for index in range(len(chart["labels"])):
-                    cells = [row["daily"][index] for row in rows]
-                    plan_values = [cell[plan_key] for cell in cells if cell.get(plan_key) is not None]
-                    fact_values = [cell[fact_key] for cell in cells if cell.get(fact_key) is not None]
-                    planned += float(sum(plan_values))
-                    actual += float(sum(fact_values))
-                    trend["plan"].append(planned if plan_values else None)
-                    trend["fact"].append(actual if fact_values and cells[0]["date"] <= data["cutoff"] else None)
-                chart["selections"][key] = trend
-            for obj in data["objects"]:
-                selection(f"object-{obj['object'].pk}", [obj], obj["name"], obj["object"].pk)
-                for index, (name, rows) in enumerate(obj["groups"].items()):
-                    key = f"group-{obj['object'].pk}-{index}"
-                    selection(key, rows, obj["name"] + " · " + name, obj["object"].pk)
-                    for row in rows:
-                        row["group_key"] = key
-                        row["chart_key"] = f"work-{obj['object'].pk}-{row['id']}"
-                        volume = not row["has_price"]
-                        selection(row["chart_key"], [row], obj["name"] + " · " + row["name"], obj["object"].pk, volume, row["unit"] if volume else "₽")
+                planned = 0
+                actual = None
+                trend = {"plan": [], "fact": [], "shares": [], "label": node["caption"],
+                         "unit": node["unit"] if volume else "₽", "volume": volume}
+                for cell in node.pop("daily"):
+                    if cell[plan_key] is not None:
+                        planned += float(cell[plan_key])
+                    if cell[fact_key] is not None:
+                        actual = (actual or 0) + float(cell[fact_key])
+                    trend["plan"].append(planned if cell[plan_key] is not None else None)
+                    trend["fact"].append(actual if cell["date"] <= data["cutoff"] else None)
+                chart["selections"][node["key"]] = trend
+
             def share_entry(key, name):
                 trend = chart["selections"][key]
                 return {"key": key, "name": name,
                         "plan": next((v for v in reversed(trend["plan"]) if v is not None), None),
                         "fact": next((v for v in reversed(trend["fact"]) if v is not None), 0)}
-            chart["shares"] = []
-            for obj in data["objects"]:
-                object_key = f"object-{obj['object'].pk}"
-                chart["shares"].append(share_entry(object_key, obj["name"]))
-                object_shares = []
-                for rows in obj["groups"].values():
-                    group_key = rows[0]["group_key"]
-                    object_shares.append(share_entry(group_key, rows[0]["group"]))
-                    chart["selections"][group_key]["shares"] = [
-                        share_entry(row["chart_key"], row["name"]) for row in rows if row["has_price"]]
-                    for row in rows:
-                        chart["selections"][row["chart_key"]]["shares"] = [share_entry(row["chart_key"], row["name"])]
-                chart["selections"][object_key]["shares"] = object_shares
+            days = [cell["date"] for cell in data["daily"]]
+            context["tree_rows"] = []
+            for node in layout_rows(data["objects"], layout, days, data["cutoff"]):
+                selection(node)
+                parent = chart["selections"][node["parent"]] if node["parent"] else chart
+                if node["volume"] == parent.get("volume", False) and (
+                    not node["volume"] or node["unit"] == parent["unit"]
+                ):
+                    parent["shares"].append(share_entry(node["key"], node["name"]))
+                context["tree_rows"].append(node)
+            for node in context["tree_rows"]:
+                trend = chart["selections"][node["key"]]
+                if not trend["shares"]:
+                    trend["shares"].append(share_entry(node["key"], node["name"]))
             if context.get("detail"):
                 trend = context["detail"]["days"]
                 chart["detail"] = {
@@ -196,12 +201,16 @@ class RevenueDashboard(View):
         # Never expose source snapshots/daily calculation graphs to Django's
         # template resolver: missing optional keys can stringify their entire repr.
         def display_row(row):
-            return {key: value for key, value in row.items() if key not in {"sources", "daily", "children"}}
-        context["objects"] = [
-            {**{key: value for key, value in obj.items() if key not in {"daily", "rows", "groups"}},
-             "rows": [display_row(row) for row in obj["rows"]],
-             "groups": {name: [display_row(row) for row in rows] for name, rows in obj["groups"].items()}}
-            for obj in context.get("objects", [])]
+            return {key: value for key, value in row.items() if key not in {"sources", "daily", "children", "components"}}
+        def display_object(obj):
+            return {
+                **{k: v for k, v in obj.items() if k not in {"daily", "rows", "groups", "children"}},
+                "rows": [display_row(row) for row in obj["rows"]],
+                "groups": {name: [display_row(row) for row in rows] for name, rows in obj["groups"].items()},
+                "children": [display_object(child) for child in obj["children"]],
+            }
+        context["objects"] = [display_object(obj) for obj in context.get("objects", [])]
+        context["object_rows"] = list(walk_objects(context["objects"]))
         for key in ("works", "daily", "resource_objects"):
             context.pop(key, None)
         logging.getLogger("gpr.report").warning("GPR revenue: rendering page %.1fs", perf_counter()-started)
@@ -213,13 +222,16 @@ class RevenueDashboard(View):
 class RevenueExport(View):
     def get(self, request):
         require_roles(request.user, READ_ROLES)
-        _, form = dashboard_form(request)
+        params, form = dashboard_form(request)
         if not form.is_valid():
             return HttpResponse("Неверные фильтры", status=400)
         from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Font
         from io import BytesIO
 
         data = build_dashboard(request.user, form.cleaned_data)
+        prepare_objects(data)
+        layout = selected_layout(params)
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = "Выручка"
@@ -230,12 +242,13 @@ class RevenueExport(View):
                 str(data["end"]),
                 "Дата среза",
                 str(data["cutoff"]),
+                LAYOUTS[layout][0],
             ]
         )
         sheet.append(
             [
-                "Объект",
-                "Работа",
+                "Проект",
+                "Строка отчёта",
                 "План периода, ₽",
                 "План на дату, ₽",
                 "Факт на дату, ₽",
@@ -243,30 +256,37 @@ class RevenueExport(View):
                 "Выполнение периода, %",
                 "Отклонение на дату, ₽",
                 "Раздел", "Единица", "Объём: план периода", "Объём: план на дату", "Объём: факт на дату", "Объём: отклонение на дату",
-                "Источник плана",
+                "Источник плана", "Комплексный объект", "Комплексная работа", "Уровень", "Примечание",
             ]
         )
-        for obj in data["objects"]:
-            for row in [obj, *obj["rows"]]:
-                sheet.append(
-                    [
-                        obj["name"],
-                        row["name"] if row is not obj else "Итого по объекту",
-                        *[
-                            row.get(k)
-                            for k in [
-                                "plan",
-                                "plan_to_date",
-                                "fact",
-                                "percent_date",
-                                "percent_full",
-                                "delta",
-                                "group", "unit", "volume_plan", "volume_plan_to_date", "volume_fact", "volume_deviation",
-                            ]
-                        ],
-                        obj["plan_label"],
-                    ]
-                )
+        days = [cell["date"] for cell in data["daily"]]
+        path = []
+        money_fields = ("plan", "plan_to_date", "fact", "percent_date", "percent_full", "delta")
+        for node in layout_rows(data["objects"], layout, days, data["cutoff"]):
+            depth = node["depth"]
+            path = path[:depth] + [node]
+            names = {part["level"]: part["name"] for part in path}
+            source = next((part["plan_label"] for part in reversed(path) if part["plan_label"]), "")
+            sheet.append([
+                names.get("project"), node["name"], *(node[key] for key in money_fields),
+                names.get("section"), node["unit"], node.get("volume_plan"), node.get("volume_plan_to_date"),
+                node.get("volume_fact"), node.get("volume_deviation"), source,
+                names.get("facility"), names.get("package"), node["level_label"],
+                "Часть стоимости не распределена" if node["partial_amount"] else None,
+            ])
+            index = sheet.max_row
+            sheet.row_dimensions[index].outlineLevel = min(7, depth)
+            title = sheet.cell(index, 2)
+            title.alignment = Alignment(indent=min(7, depth), wrap_text=True)
+            title.font = Font(bold=node["has_children"])
+        sheet.append([None, "Итого", *(data[key] for key in money_fields)])
+        for cell in sheet[sheet.max_row]:
+            cell.font = Font(bold=True)
+        for column in "CDEFGHKLMN":
+            sheet.column_dimensions[column].width = 23
+        for column in "IPQRS":
+            sheet.column_dimensions[column].width = 32
+        sheet.sheet_properties.outlinePr.summaryBelow = False
         resources = workbook.create_sheet("Ресурсы")
         resources.append(["Дата среза", str(data["resource_cutoff"]), "План",
                           dict(form.fields["mode"].choices)[form.cleaned_data["mode"]]])
@@ -283,7 +303,24 @@ class RevenueExport(View):
                         row["unit"],
                     ]
                 )
+        # Both headcount options are available for comparison in the workbook.
         sheet.column_dimensions["O"].width = 45
+        resources["H1"] = "Выработка, ₽/чел.-день"
+        resources["I1"] = str(data["start"])
+        resources["J1"] = str(data["resource_cutoff"]) if data["resource_cutoff"] >= data["start"] else "—"
+        for column, heading in enumerate([
+            "Персонал", "План, чел.-дн.", "Факт, чел.-дн.", "Выработка по плану",
+            "Выработка по факту", "Выполнение, %", "Отклонение",
+        ], start=8):
+            cell = resources.cell(2, column, heading)
+            resources.column_dimensions[cell.column_letter].width = 36 if column == 8 else 23
+        for index, (key, label) in enumerate([
+            ("all", "Весь персонал"), ("direct", "Без ИТР и вспомогательного персонала"),
+        ], start=3):
+            resources.cell(index, 8, label)
+            for column, field in enumerate(["plan_days", "fact_days", "plan", "fact", "percent", "delta"], start=9):
+                cell = resources.cell(index, column, data["productivity"][key][field])
+                cell.number_format = "#,##0.00"
         # Spreadsheet text remains literal even when user names begin with '='.
         for sheet in workbook:
             sheet.freeze_panes = "C3"

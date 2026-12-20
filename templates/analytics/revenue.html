@@ -1,10 +1,12 @@
 {% extends 'base.html' %}{% load static revenue_tags %}
 {% block title %}План/Факт дашборд{% endblock %}
-{% block extra_css %}<link href="{% static 'analytics/revenue.css' %}?v=resources17" rel="stylesheet">{% endblock %}
+{% block extra_css %}<link href="{% static 'analytics/revenue.css' %}?v=tree19" rel="stylesheet">{% endblock %}
 {% block content %}
 <div class="revenue-dashboard">
 <header class="d-flex justify-content-between align-items-center mb-3"><h1 class="h3 mb-0">План/Факт дашборд</h1><button type="button" class="btn btn-outline-secondary btn-sm" data-dashboard-print>Печать / PDF</button>{% if cutoff %}<span class="text-muted">Дата среза: <strong>{{ cutoff|date:'d.m.Y' }}</strong></span>{% endif %}</header>
 <form method="get" class="card p-3 mb-3" id="revenue-filters">
+<input type="hidden" name="layout" value="{{ layout }}">
+<input type="hidden" name="staff" value="direct"{% if request.GET.staff != 'direct' %} disabled{% endif %}>
 <div class="revenue-filters">{% for field in form %}{% if field.name == 'project' or field.name == 'objects' or field.name == 'start' or field.name == 'end' or field.name == 'mode' %}<div><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}<button class="btn btn-primary align-self-end">Применить</button></div>
 <fieldset class="mt-3" data-gpr-versions{% if form.mode.value != 'gpr' %} hidden disabled{% endif %}>
   <legend class="h6 mb-1">Версии ГПР</legend>
@@ -27,7 +29,43 @@
 <div class="revenue-kpi"><span>Отклонение на дату</span><strong class="{% if delta < 0 %}text-danger{% endif %}">{{ delta|money }}{% if delta != None %} ₽{% endif %}</strong><small>Факт − план на дату</small></div>
 </div>
 {% if partial_smg %}<p class="small text-muted mt-2">План учитывает только месяцы с применённым СМГ. Факт включён по всем выбранным объектам до даты среза.</p>{% endif %}
-{% for obj in objects %}{% for warning in obj.warning_entries %}
+<section class="mt-3" aria-labelledby="productivity-title" data-productivity>
+  <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
+    <div class="d-flex flex-wrap align-items-baseline gap-2">
+      <h2 class="h6 mb-0" id="productivity-title">Выработка, ₽/чел.-день</h2>
+      <small class="text-muted">{% if resource_cutoff >= start %}{{ start|date:'d.m.Y' }} — {{ resource_cutoff|date:'d.m.Y' }}{% else %}Нет завершённых дней за период{% endif %}</small>
+    </div>
+    <label class="d-flex gap-2 align-items-center small mb-0">
+      <input type="checkbox" class="form-check-input m-0" data-include-support{% if request.GET.staff != 'direct' %} checked{% endif %}>
+      Учитывать ИТР и вспомогательный персонал
+    </label>
+  </div>
+  <div aria-live="polite">
+    {% for scope, rate in productivity.items %}
+    <div data-productivity-scope="{{ scope }}"{% if scope == 'all' and request.GET.staff == 'direct' or scope == 'direct' and request.GET.staff != 'direct' %} hidden{% endif %}>
+      <div class="revenue-kpis">
+        <div class="revenue-kpi">
+          <span>Плановая выработка</span>
+          <strong>{{ rate.plan|number:2 }}</strong>
+          <small>{% if rate.plan != None %}{{ rate.plan_revenue|money }} ₽ / {{ rate.plan_days|volume }} чел.-дн.{% elif smg and plan_to_date == None and resource_cutoff >= start %}Нет СМГ{% else %}Нет плановых человеко-дней{% endif %}</small>
+        </div>
+        <div class="revenue-kpi teal">
+          <span>Фактическая выработка</span>
+          <strong>{{ rate.fact|number:2 }}</strong>
+          <small>{% if rate.fact != None %}{{ rate.fact_revenue|money }} ₽ / {{ rate.fact_days|volume }} чел.-дн.{% elif not rate.fact_days %}Нет фактических человеко-дней{% else %}Нет факта по работам{% endif %}</small>
+        </div>
+        <div class="revenue-kpi purple">
+          <span>Выполнение плана выработки</span>
+          <strong>{{ rate.percent|percent }}</strong>
+          <small{% if rate.delta < 0 %} class="text-danger"{% endif %}>{% if rate.delta != None %}Отклонение {% if rate.delta > 0 %}+{% endif %}{{ rate.delta|number:2 }} ₽/чел.-день{% else %}Недостаточно данных для сравнения{% endif %}</small>
+        </div>
+      </div>
+      {% if rate.fact_incomplete and rate.fact_days %}<p class="small text-muted mt-1">За часть дней с выполненными работами нет данных о численности. Выработка рассчитана по имеющимся данным.</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% for obj in object_rows %}{% for warning in obj.warning_entries %}
 {% if warning.url %}
 <a class="alert alert-warning py-2 mt-2 d-flex flex-wrap align-items-center gap-2 text-body text-decoration-none" href="{{ warning.url }}?return_to={{ request.get_full_path|urlencode }}#work-structure">
   <span class="flex-grow-1" style="flex-basis: 30rem"><strong>{{ obj.name }} · {% if warning.facility %}{{ warning.facility }}{% else %}Работа №{{ warning.work_id }}{% endif %}</strong> · {{ warning.text }}</span>
@@ -35,16 +73,10 @@
 </a>
 {% else %}<div class="alert alert-warning py-2 mt-2">{{ obj.name }}: {{ warning.text }}</div>{% endif %}
 {% endfor %}{% endfor %}
-<div class="revenue-work-block"><div class="card p-3 my-3 revenue-sticky-chart"><div class="d-flex justify-content-between align-items-center"><h2 class="h5" data-revenue-caption>Выручка за период · накопительно</h2><button type="button" class="btn btn-sm btn-outline-primary" data-revenue-reset>Все объекты</button></div><div class="revenue-chart-pair"><div class="revenue-chart" id="revenue-line" aria-label="Накопительный план и факт выручки"></div><aside class="revenue-share-panel"><div class="d-flex justify-content-between align-items-center"><h3 class="h6" data-share-caption>Доли выручки</h3><div class="btn-group btn-group-sm"><button class="btn btn-outline-primary" type="button" data-share-mode="plan">План</button><button class="btn btn-primary" type="button" data-share-mode="fact">Факт</button></div></div><div id="revenue-shares" class="revenue-donut"></div></aside></div><small class="text-muted">План — весь период; факт — до даты среза. Наведите на точку для суммы.</small></div>
-<section class="card p-3 mb-3"><div class="d-flex justify-content-between align-items-center"><h2 class="h5">Выручка по объектам и работам</h2><a class="btn btn-sm btn-outline-primary" href="{{ export_url }}">Экспорт Excel</a></div>
-<div class="table-responsive"><table class="table table-sm revenue-table"><thead><tr><th>Объект / работа</th><th>План периода, ₽</th><th>План на дату, ₽</th><th>Факт на дату, ₽</th><th>На дату, %</th><th>Период, %</th><th>Отклонение на дату, ₽</th></tr></thead><tbody>
-{% for obj in objects %}<tr class="revenue-object"><td>{% if obj.rows %}<button type="button" data-object-toggle="{{ obj.object.pk }}" aria-expanded="false" class="revenue-expand" aria-label="Раскрыть работы объекта">▸</button>{% endif %} <a href="{{ obj.url }}" data-revenue-select="object-{{ obj.object.pk }}">{{ obj.name }}</a>
-{% if obj.plan_label %}<small class="d-block text-muted">{{ obj.plan_label }}</small>{% endif %}</td><td>{{ obj.plan|money }}</td><td>{{ obj.plan_to_date|money }}</td><td>{{ obj.fact|money }}</td><td>{{ obj.percent_date|percent }}</td><td>{{ obj.percent_full|percent }}</td><td class="{% if obj.delta < 0 %}text-danger{% endif %}">{{ obj.delta|money }}</td></tr>
-{% for group, rows in obj.groups.items %}<tr data-object-child="{{ obj.object.pk }}" hidden class="revenue-group"><td><button type="button" class="btn btn-link btn-sm p-0" data-group-toggle="{{ rows.0.group_key }}" data-revenue-select="{{ rows.0.group_key }}" aria-expanded="false"><span data-group-arrow>▸</span> {{ group }}</button></td><td>{{ rows.0.section_total.plan|money }}</td><td>{{ rows.0.section_total.plan_to_date|money }}</td><td>{{ rows.0.section_total.fact|money }}</td><td>{{ rows.0.section_total.percent_date|percent }}</td><td>{{ rows.0.section_total.percent_full|percent }}</td><td class="{% if rows.0.section_total.delta < 0 %}text-danger{% endif %}">{{ rows.0.section_total.delta|money }}</td></tr>{% for row in rows %}<tr data-object-child="{{ obj.object.pk }}" data-group-child="{{ row.group_key }}" hidden><td class="ps-4"><a href="{{ row.url }}" data-revenue-select="{{ row.chart_key }}">{{ row.name }}</a><small class="d-block text-muted">{{ row.work.get_kind_display }} · {{ row.unit }} · <a href="{% url 'works:work_detail' row.id %}#price-history">История цен</a> · <a href="{{ row.url }}">Разбор</a></small></td><td>{{ row.plan|money }}<small class="revenue-volume">{{ row.volume_plan|volume }} {{ row.unit }}</small></td><td>{{ row.plan_to_date|money }}<small class="revenue-volume">{{ row.volume_plan_to_date|volume }} {{ row.unit }}</small></td><td>{{ row.fact|money }}<small class="revenue-volume">{{ row.volume_fact|volume }} {{ row.unit }}</small></td><td>{{ row.percent_date|percent }}</td><td>{{ row.percent_full|percent }}</td><td><a class="{% if row.delta < 0 %}text-danger{% endif %}" href="{{ row.url }}">{{ row.delta|money }}</a><small class="revenue-volume {% if row.volume_deviation < 0 %}text-danger{% elif row.volume_deviation > 0 %}text-success{% endif %}">Δ {{ row.volume_deviation|volume }} {{ row.unit }}</small></td></tr>{% endfor %}{% endfor %}{% empty %}<tr><td colspan="7">Нет объектов по выбранным фильтрам.</td></tr>{% endfor %}
-<tr class="fw-bold"><td>Итого</td><td>{{ plan|money }}</td><td>{{ plan_to_date|money }}</td><td>{{ fact|money }}</td><td>{{ percent_date|percent }}</td><td>{{ percent_full|percent }}</td><td>{{ delta|money }}</td></tr>
-</tbody></table></div></section></div>
+<div class="revenue-work-block" id="revenue-works"><div class="card p-3 my-3 revenue-sticky-chart"><div class="d-flex justify-content-between align-items-center"><h2 class="h5" data-revenue-caption>Выручка за период · накопительно</h2><button type="button" class="btn btn-sm btn-outline-primary" data-revenue-reset>Все объекты</button></div><div class="revenue-chart-pair"><div class="revenue-chart" id="revenue-line" aria-label="Накопительный план и факт выручки"></div><aside class="revenue-share-panel"><div class="d-flex justify-content-between align-items-center"><h3 class="h6" data-share-caption>Доли выручки</h3><div class="btn-group btn-group-sm"><button class="btn btn-outline-primary" type="button" data-share-mode="plan">План</button><button class="btn btn-primary" type="button" data-share-mode="fact">Факт</button></div></div><div id="revenue-shares" class="revenue-donut"></div></aside></div><small class="text-muted">План — весь период; факт — до даты среза. Наведите на точку для суммы.</small></div>
+{% include 'analytics/revenue_tree.html' %}</div>
 {% if detail %}{% include 'analytics/revenue_detail.html' %}{% endif %}
 {% include 'analytics/resource_sections.html' %}{% endif %}</div>
 {{ chart|json_script:'revenue-data' }}
 {% endblock %}
-{% block extra_js %}<script src="{% static 'analytics/chart_tooltips.js' %}?v=1" defer></script><script src="{% static 'analytics/revenue.js' %}?v=plan7" defer></script><script src="{% static 'analytics/resource_trends.js' %}?v=10" defer></script><script src="{% static 'analytics/print_dashboard.js' %}?v=4" defer></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'analytics/chart_tooltips.js' %}?v=1" defer></script><script src="{% static 'analytics/revenue.js' %}?v=tree9" defer></script><script src="{% static 'analytics/resource_trends.js' %}?v=11" defer></script><script src="{% static 'analytics/print_dashboard.js' %}?v=5" defer></script>{% endblock %}

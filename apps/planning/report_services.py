@@ -675,6 +675,28 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                     f"o{obj.pk}-w{work_id}", spec["name"], spec["unit"],
                     plan, fact, buckets, children=children,
                 )
+                if filters.get("dashboard_components") and spec["kind"] == "COMPOSITE":
+                    # Preserve sparse, item-level quantities for the dashboard's
+                    # different layouts without building a second full matrix.
+                    item_plans = defaultdict(dict)
+                    for source in available:
+                        entry = plan_index[id(source)].get(work_id)
+                        if entry:
+                            for item_id, values in entry["items"].items():
+                                item_plans[item_id].update(
+                                    (day, qty) for day, qty in values.items() if chosen.get(day) is source
+                                )
+                    # Keep historical entries even when archived. A sibling with
+                    # no quantities is relevant only if it receives revenue.
+                    has_revenue = any(money.values()) or any(actual_money.values())
+                    row["component_items"] = [
+                        {**item, "plan": item_plans[item_id], "fact": actual_by_item[item_id]}
+                        for item_id, item in items.items()
+                        if item_plans[item_id] or actual_by_item[item_id]
+                        or (has_revenue and Decimal(str(item["weight"])) > 0)
+                    ]
+                    row["catalog_item_count"] = len(work.items.all()) if work else len(items)
+                    row["weight_total"] = share_total(spec)
                 if work_openings[work_id] and not plan_only:
                     initial_totals = defaultdict(lambda: ZERO)
                     for _, item_id, qty in work_openings[work_id]:
@@ -837,6 +859,13 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                 fact = resource_facts[kind].get(identity, {})
                 operation = "sum" if kind == "fuel" else "average"
                 resource_row=make_row(f"o{obj.pk}-{kind}-{key}",row_label if kind != "fuel" else "Расход",unit,plan,fact,buckets,operation)
+                if kind == "labor" and filters.get("dashboard_compact"):
+                    # SMG position rows can have only a label in the snapshot.
+                    # Use the same current classification for planned and actual days.
+                    resource_row["staff_groups"] = (
+                        row.group.name if row and row.group_id else meta.get("group_name"),
+                        row.macro_group.name if row and row.macro_group_id else meta.get("macro_group_name"),
+                    )
                 resource_row.update(catalogue(kind,key if kind=='labor' else pk if kind=='equipment' else None))
                 rows.append((path,resource_row))
                 if kind == "fuel":

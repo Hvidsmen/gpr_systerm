@@ -14,6 +14,36 @@
     for (const field of [mode, objects, consolidated]) field.addEventListener('change', syncVersions);
     window.addEventListener('pageshow', syncVersions);
     syncVersions();
+    const support = document.querySelector('[data-include-support]');
+    if (support) {
+      function syncProductivity() {
+        filters.elements.staff.disabled = support.checked;
+        const scope = support.checked ? 'all' : 'direct';
+        document.querySelectorAll('[data-productivity-scope]').forEach(block => {
+          block.hidden = block.dataset.productivityScope !== scope;
+        });
+      }
+      support.addEventListener('change', () => {
+        syncProductivity();
+        const setScope = url => {
+          if (support.checked) url.searchParams.delete('staff');
+          else url.searchParams.set('staff', 'direct');
+          return url;
+        };
+        const report = setScope(new URL(location.href));
+        history.replaceState(history.state, '', report);
+        document.querySelectorAll('.revenue-table a[href],a[data-layout],.revenue-dashboard a[href*="return_to="]').forEach(link => {
+          const url = new URL(link.href);
+          if (url.pathname === report.pathname) link.href = setScope(url);
+          else if (url.searchParams.has('return_to')) {
+            url.searchParams.set('return_to', report.pathname + report.search);
+            link.href = url;
+          }
+        });
+      });
+      window.addEventListener('pageshow', syncProductivity);
+      syncProductivity();
+    }
   }
   const element = document.getElementById('revenue-data');
   if (!element) return;
@@ -34,6 +64,10 @@
     const canvas=svg('svg',{viewBox:'0 0 1100 270',role:'img','aria-label':chartData.label||'Накопительная выручка: план и факт'});
     const width=1000,height=210,left=70,top=10;
     const maximum=Math.max(1,...chartData.plan.filter(v=>v!==null),...chartData.fact.filter(v=>v!==null));
+    if(unit==='Млн ₽' && maximum < 100000) {
+      divisor=1;
+      unit='₽';
+    }
     const x=i=>left+i*width/Math.max(1,chartData.labels.length-1), y=v=>top+height-v*height/maximum;
     for(let i=0;i<=4;i++) {
       const value=maximum*i/4;
@@ -101,8 +135,9 @@
       if(row.others)row.others.forEach(other=>{const a=document.createElement('a');a.href=other.url;a.style.display='block';a.textContent=`${other.name} — ${format(other[mode]/total*100)}%`;entry.append(a);});
       legend.append(entry);
     });
-    canvas.append(svg('text',{x:100,y:96,'text-anchor':'middle','font-size':20,'font-weight':700},format(unit==="₽"?total/1e6:total)));
-    canvas.append(svg('text',{x:100,y:117,'text-anchor':'middle','font-size':12},unit==="₽"?'млн ₽':unit));
+    const millions=unit==="₽" && total >= 100000;
+    canvas.append(svg('text',{x:100,y:96,'text-anchor':'middle','font-size':20,'font-weight':700},format(millions?total/1e6:total)));
+    canvas.append(svg('text',{x:100,y:117,'text-anchor':'middle','font-size':12},millions?'млн ₽':unit));
     target.append(canvas,legend);
   }
   let shareMode='fact';
@@ -116,52 +151,56 @@
     document.querySelectorAll('[data-share-mode]').forEach(b=>{b.classList.toggle('btn-primary',b===button);b.classList.toggle('btn-outline-primary',b!==button);b.setAttribute('aria-pressed',String(b===button));});
     shares(button.dataset.shareMode);
   }));
-  let currentOwner=null,currentKey=null;
+  let currentKey=null;
   function selectRevenue(key){
     const trend=key?data.selections?.[key]:null;
     if(key&&!trend)return;
-    currentOwner=trend?.owner||null;currentKey=key;
+    currentKey=key;
     document.querySelectorAll('[data-revenue-select]').forEach(item=>{
       item.classList.toggle('revenue-selected',item.dataset.revenueSelect===key);
       if(item.dataset.revenueSelect===key)item.setAttribute('aria-current','true');else item.removeAttribute('aria-current');
     });
     document.querySelector('[data-revenue-caption]').textContent=trend?
       `${trend.label} · ${trend.volume?'Объём':'Выручка'} · накопительно`:'Выручка за период · накопительно';
-    lineChart(trend||data,'revenue-line',trend?.volume?1:1e6,trend?.volume?trend.unit:'Млн ₽');
+    lineChart(trend?{...trend,labels:data.labels}:data,'revenue-line',trend?.volume?1:1e6,trend?.volume?trend.unit:'Млн ₽');
     shares(shareMode);
   }
   document.querySelectorAll('[data-revenue-select]').forEach(item=>item.addEventListener('click',event=>{
-    if(item.hasAttribute('data-group-toggle')||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
     event.preventDefault();selectRevenue(item.dataset.revenueSelect);
   }));
   document.querySelector('[data-revenue-reset]')?.addEventListener('click',()=>selectRevenue(null));
-  const objectButtons=new Map([...document.querySelectorAll('[data-object-toggle]')].map(button=>[button.dataset.objectToggle,button]));
-  const groupButtons=new Map([...document.querySelectorAll('[data-group-toggle]')].map(button=>[button.dataset.groupToggle,button]));
+  const tree = new Map([...document.querySelectorAll('tr[data-tree-key]')].map(row => [
+    row.dataset.treeKey, {row, parent:row.dataset.treeParent, toggle:row.querySelector('[data-tree-toggle]')}
+  ]));
   function syncRows(){
-    document.querySelectorAll('[data-object-child]').forEach(row=>{
-      const objectOpen=objectButtons.get(row.dataset.objectChild)?.getAttribute('aria-expanded')==='true';
-      const groupOpen=!row.dataset.groupChild||groupButtons.get(row.dataset.groupChild)?.getAttribute('aria-expanded')==='true';
-      row.hidden=!objectOpen||!groupOpen;
+    const expanded=new Set();
+    tree.forEach(({row,parent,toggle},key)=>{
+      row.hidden=!!parent&&!expanded.has(parent);
+      if(!row.hidden&&toggle?.getAttribute('aria-expanded')==='true') expanded.add(key);
     });
   }
-  groupButtons.forEach((button,key)=>button.addEventListener('click',()=>{
-    const open=button.getAttribute('aria-expanded')!=='true';
-    button.setAttribute('aria-expanded',String(open));
-    button.querySelector('[data-group-arrow]').textContent=open?'▾':'▸';
-    if(open)selectRevenue(key);
-    else {
-      const selected=[...document.querySelectorAll('[data-revenue-select]')].find(item=>item.dataset.revenueSelect===currentKey);
-      if(currentKey===key||selected?.closest('[data-group-child]')?.dataset.groupChild===key)
-        selectRevenue('object-'+button.closest('[data-object-child]').dataset.objectChild);
-    }
+  function expand(toggle,open){
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.textContent=open?'▾':'▸';
+  }
+  tree.forEach(({parent,toggle},key)=>{
+    toggle?.addEventListener('click',()=>{
+      const open=toggle.getAttribute('aria-expanded')!=='true';
+      expand(toggle,open);
+      syncRows();
+      if(open)selectRevenue(key);
+      else if(currentKey===key||tree.get(currentKey)?.row.hidden)selectRevenue(parent||null);
+    });
+  });
+  function expandAll(open){
+    tree.forEach(({toggle})=>{if(toggle)expand(toggle,open);});
     syncRows();
-  }));
-  objectButtons.forEach(button=>button.addEventListener('click',()=>{
-    const open=button.getAttribute('aria-expanded')!=='true';
-    if(open)selectRevenue('object-'+button.dataset.objectToggle);else if(currentOwner===button.dataset.objectToggle)selectRevenue(null);
-    button.setAttribute('aria-expanded',String(open));button.textContent=open?'▾':'▸';
-    syncRows();
-  }));
+    if(!open)selectRevenue(null);
+  }
+  document.querySelector('[data-tree-expand]')?.addEventListener('click',()=>expandAll(true));
+  document.querySelector('[data-tree-collapse]')?.addEventListener('click',()=>expandAll(false));
+  syncRows();
   lineChart();
   if(data.detail && data.detail.labels.length)lineChart(data.detail,'work-trend',1,'Объём');
   shares('fact');
