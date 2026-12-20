@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load access static %}
 {% block title %}{{ work.name }} — справочник работ{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'works/catalogue.css' %}?v=20261203-archive">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'works/catalogue.css' %}?v=20261217-shares">{% endblock %}
 {% block content %}
 <section class="work-catalogue" data-catalogue-page>
 <header class="catalogue-header catalogue-detail-header">
@@ -17,40 +17,58 @@
 </div>
 <div class="catalogue-header-actions">
 {% if not work.merged_source %}{% if request.user|may:'production:work_opening_edit' %}<a class="btn btn-outline-primary" href="{% url 'production:work_opening_edit' work.pk %}">Входящий остаток</a>{% endif %}{% endif %}
-{% if not archive_mode and work.kind == 'COMPOSITE' and items %}{% if request.user|may:'works:work_structure_update' %}<span class="catalogue-save-state" data-save-state role="status">{% if structure_form.errors %}Есть ошибки{% else %}Сохранено{% endif %}</span>
-<button class="btn btn-primary" type="submit" form="work-structure-form">Сохранить состав</button>{% endif %}
+{% if can_edit_shares and items %}
+<span class="catalogue-save-state" data-save-state role="status">{% if structure_form.errors or cost_shares_form.errors %}Есть ошибки{% else %}Сохранено{% endif %}</span>
+<button class="btn btn-primary" type="submit" form="work-structure-form">{% if archive_mode %}Сохранить доли{% else %}Сохранить состав{% endif %}</button>
 {% endif %}
-{% if not archive_mode and work.kind == 'COMPOSITE' %}{% if request.user|may:'works:work_item_create' %}<a class="btn btn-outline-primary" href="{% url 'works:work_item_create' work.pk %}?return_to={{ request.get_full_path|urlencode }}">Добавить работу</a>{% endif %}
-{% endif %}
-{% if request.user|may:'works:work_update' %}<details class="catalogue-menu">
+{% if can_edit_structure and work.kind == 'COMPOSITE' and request.user|may:'works:work_item_create' %}<a class="btn btn-outline-primary" href="{% url 'works:work_item_create' work.pk %}?return_to={{ request.get_full_path|urlencode }}">Добавить работу</a>{% endif %}
+{% if can_edit_structure and request.user|may:'works:work_update' %}<details class="catalogue-menu">
 <summary class="btn btn-outline-secondary">Ещё</summary>
 <div class="catalogue-menu-panel">
-{% if archive_mode %}
-{% if work.is_archived %}<form method="post" action="{% url 'works:catalogue_archive' 'work' work.pk %}">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="return_to" value="{{ catalogue_return }}"><button type="submit">Восстановить комплекс / работу</button></form>{% endif %}
-{% else %}
 <a href="{% url 'works:work_update' work.pk %}?return_to={{ request.get_full_path|urlencode }}">{% if work.kind == 'COMPOSITE' %}Изменить свойства комплекса{% else %}Изменить работу{% endif %}</a>
-<a href="{% url 'works:catalogue_copy' 'package' work.pk %}">{% if work.kind == 'COMPOSITE' %}Копировать в другие комплексные объекты{% else %}Копировать{% endif %}</a>{% if not work.merged_source %}{% if request.user|may:'works:price_change' %}<a href="{% url 'works:price_change' work.pk %}">Изменить цену с сохранением истории</a>{% endif %}
-{% endif %}{% if request.user|may:'works:work_delete' %}<a class="text-danger catalogue-menu-danger" href="{% url 'works:work_delete' work.pk %}">Удалить</a>{% endif %}
-{% endif %}</div>
+{% if request.user|may:'works:catalogue_copy' %}<a href="{% url 'works:catalogue_copy' 'package' work.pk %}">{% if work.kind == 'COMPOSITE' %}Копировать в другие комплексные объекты{% else %}Копировать{% endif %}</a>{% endif %}{% if request.user|may:'works:price_change' %}<a href="{% url 'works:price_change' work.pk %}">Изменить цену с сохранением истории</a>{% endif %}
+{% if request.user|may:'works:work_delete' %}<a class="text-danger catalogue-menu-danger" href="{% url 'works:work_delete' work.pk %}">Удалить</a>{% endif %}
+</div>
 </details>{% endif %}
 </div>
 </header>
-{% if work.merged_source %}<div class="alert alert-info">Исходная работа объединена в <a href="{% url 'works:work_detail' work.merged_source.item.project_work_id %}">{{ work.merged_source.item.project_work }}</a>. Запись сохранена для истории.</div>{% endif %}
+{% if work.merged_source %}<div class="alert alert-info">Исходная работа объединена в <a href="{% url 'works:work_detail' work.merged_source.item.project_work_id %}">{{ work.merged_source.item.project_work }}</a>. Запись сохранена для истории.</div>
+{% elif archive_subset %}
+<div class="alert alert-info">Здесь показаны только архивные работы комплекса. Чтобы изменить доли, <a href="{% url 'works:work_detail' work.pk %}#work-structure">откройте действующий состав</a>.</div>
+{% elif archive_mode %}
+<div class="alert alert-warning">
+{% if work.complex_object.is_archived %}Комплексный объект «{{ work.complex_object }}» в архиве.{% if work.is_archived %} Сам комплекс работ тоже в архиве.{% endif %}
+{% elif work.kind == 'COMPOSITE' %}Комплекс работ в архиве.{% else %}Работа в архиве.{% endif %}
+{% if can_edit_shares and items %}Можно изменить только доли стоимости. Для изменения состава восстановите {% if work.complex_object.is_archived %}объект{% if work.is_archived %}, затем комплекс{% endif %}{% else %}комплекс{% endif %}.{% endif %}
+{% if can_manage_work and request.user|may:'works:catalogue_archive' %}
+<form method="post" class="mt-2" action="{% if work.complex_object.is_archived %}{% url 'works:catalogue_archive' 'object' work.complex_object_id %}{% else %}{% url 'works:catalogue_archive' 'work' work.pk %}{% endif %}">
+{% csrf_token %}<input type="hidden" name="action" value="restore">
+<input type="hidden" name="return_to" value="{% url 'works:work_detail' work.pk %}{% if return_to_revenue %}?return_to={{ catalogue_return|urlencode }}{% endif %}">
+<button class="btn btn-sm btn-outline-primary" type="submit">{% if work.complex_object.is_archived %}Восстановить комплексный объект «{{ work.complex_object }}»{% elif work.kind == 'COMPOSITE' %}Восстановить комплекс работ{% else %}Восстановить работу{% endif %}</button>
+</form>
+{% endif %}
+</div>
+{% endif %}
 <div class="catalogue-work-meta">
 <span>{% if work.kind == 'COMPOSITE' %}Единица комплекса:{% else %}Единица работы:{% endif %} <strong>{{ work.unit|default:'не задана' }}</strong>
 </span>
 <span>Цена за единицу: <strong>{{ current_price|floatformat:'2g' }} ₽</strong>
 </span>{% if work.kind == 'COMPOSITE' %}<span>Работ в составе: <strong>{{ items|length }}</strong>
 </span>
-<span class="catalogue-share-status" data-share-status>Распределено <strong data-cost-share-total>{{ total_weight|floatformat:2 }}</strong>%</span>{% endif %}</div>
+{% if not archive_subset %}<span class="catalogue-share-status" data-share-status>Распределено <strong data-cost-share-total>{{ total_weight|floatformat:2 }}</strong>%</span>{% endif %}{% endif %}</div>
 {% if work.kind == 'COMPOSITE' %}
 <section class="catalogue-structure" id="work-structure">
 <div class="catalogue-section-heading">
 <h2>Состав комплекса</h2>
-<p>Норматив — на одну единицу комплекса.{% if not archive_mode and request.user|may:'works:work_structure_update' %} Все изменения таблицы сохраняются вместе.{% endif %}</p>
+<p>Норматив — на одну единицу комплекса.{% if can_edit_structure %} Все изменения таблицы сохраняются вместе.{% endif %}</p>
 </div>
 {% if items %}
-{% if not archive_mode and request.user|may:'works:work_structure_update' %}<form method="post" id="work-structure-form" action="{% url 'works:work_structure_update' work.pk %}" data-cost-shares data-catalogue-edit>{% csrf_token %}{{ structure_form.revision }}{{ structure_form.revision.errors }}<input type="hidden" name="return_to" value="{{ catalogue_return }}">{{ structure_form.non_field_errors }}{{ cost_shares_form.non_field_errors }}{% endif %}
+{% if can_edit_shares %}
+<form method="post" id="work-structure-form" action="{% if archive_mode %}{% url 'works:work_cost_shares' work.pk %}{% else %}{% url 'works:work_structure_update' work.pk %}{% endif %}" data-cost-shares data-catalogue-edit>
+{% csrf_token %}<input type="hidden" name="return_to" value="{{ catalogue_return }}">
+{% if archive_mode %}{{ cost_shares_form.revision }}{{ cost_shares_form.revision.errors }}{% else %}{{ structure_form.revision }}{{ structure_form.revision.errors }}{% endif %}
+{{ structure_form.non_field_errors }}{{ cost_shares_form.non_field_errors }}
+{% endif %}
 <div class="table-responsive">
 <table class="table catalogue-structure-table">
 <thead>
@@ -68,23 +86,29 @@
 {% for item in items %}<tr id="work-item-{{ item.pk }}">
 <td class="catalogue-item-title">{% if item.parent_id %}<span class="catalogue-meta">В составе: {{ item.parent.name }}</span>{% endif %}<strong>{{ item.name }}</strong>
 </td>
-<td>{% if not archive_mode and request.user|may:'works:work_structure_update' %}{{ item.structure_unit }}{{ item.structure_unit.errors }}{% else %}{{ item.unit }}{% endif %}</td>
-<td>{% if not archive_mode and request.user|may:'works:work_structure_update' %}{{ item.structure_norm }}{{ item.structure_norm.errors }}{% else %}{{ item.quantity_per_unit }}{% endif %}</td>
-<td>{% if not archive_mode and request.user|may:'works:work_structure_update' %}{{ item.structure_profile }}{{ item.structure_profile.errors }}{% else %}{{ item.load_profile.name|default:'Не задан' }}{% endif %}</td>
-<td>{% if not archive_mode and request.user|may:'works:work_structure_update' %}{{ item.structure_share }}{{ item.structure_share.errors }}{% else %}{{ item.weight|floatformat:2 }}{% endif %}</td>
-<td>{% include 'works/_item_actions.html' %}</td>
+<td>{% if can_edit_structure %}{{ item.structure_unit }}{{ item.structure_unit.errors }}{% else %}{{ item.unit }}{% endif %}</td>
+<td>{% if can_edit_structure %}{{ item.structure_norm }}{{ item.structure_norm.errors }}{% else %}{{ item.quantity_per_unit }}{% endif %}</td>
+<td>{% if can_edit_structure %}{{ item.structure_profile }}{{ item.structure_profile.errors }}{% else %}{{ item.load_profile.name|default:'Не задан' }}{% endif %}</td>
+<td>{% if can_edit_shares %}{{ item.structure_share }}{{ item.structure_share.errors }}{% else %}{{ item.weight|floatformat:2 }}{% endif %}</td>
+<td>{% if can_manage_work %}{% include 'works/_item_actions.html' with on_card=True %}{% endif %}</td>
 </tr>{% endfor %}
 </tbody>
 </table>
 </div>
 <div class="catalogue-structure-footer">
-<p data-share-hint {% if total_weight == 100 %}hidden{% endif %}>Распределите 100% стоимости между работами. Сейчас сумма долей: <strong data-cost-share-total>{{ total_weight|floatformat:2 }}</strong>%.</p>
-<p class="catalogue-meta">Расчётная сумма плана / факта = объём работы / норматив × цена комплекса × доля / 100. Утверждённые версии плана сохраняют свои значения.</p>
+{% if not archive_subset %}<p data-share-hint {% if total_weight == 100 %}hidden{% endif %}>Распределите 100% стоимости между работами. Сейчас сумма долей: <strong data-cost-share-total>{{ total_weight|floatformat:2 }}</strong>%.</p>{% endif %}
+<p class="catalogue-meta">Расчётная сумма плана / факта = объём работы / норматив × цена комплекса × доля / 100. Объёмы утверждённых планов сохраняются. Для расчёта на дашборде используются текущие доли.</p>
 </div>
-{% if not archive_mode and request.user|may:'works:work_structure_update' %}</form>{% endif %}
+{% if can_edit_shares %}</form>{% endif %}
+{% if can_edit_structure and request.user|may:'works:catalogue_archive' %}
+<form method="post" id="archive-work-item" hidden>
+{% csrf_token %}<input type="hidden" name="action" value="archive">
+<input type="hidden" name="return_to" value="{% url 'works:work_detail' work.pk %}?return_to={{ catalogue_return|urlencode }}">
+</form>
+{% endif %}
 {% else %}<div class="catalogue-empty">
-<strong>В комплексе пока нет работ.</strong>{% if request.user|may:'works:work_item_create' %}<p>Добавьте работу, задайте норматив, профиль нагрузки и долю стоимости.</p>{% endif %}
-{% if request.user|may:'works:work_item_create' %}<a class="btn btn-primary" href="{% url 'works:work_item_create' work.pk %}?return_to={{ request.get_full_path|urlencode }}">Добавить первую работу</a>{% endif %}</div>{% endif %}
+<strong>В комплексе пока нет работ.</strong>{% if can_edit_structure and request.user|may:'works:work_item_create' %}<p>Добавьте работу, задайте норматив, профиль нагрузки и долю стоимости.</p>{% endif %}
+{% if can_edit_structure and request.user|may:'works:work_item_create' %}<a class="btn btn-primary" href="{% url 'works:work_item_create' work.pk %}?return_to={{ request.get_full_path|urlencode }}">Добавить первую работу</a>{% endif %}</div>{% endif %}
 </section>
 {% endif %}
 <details class="catalogue-secondary" id="price-history">
@@ -128,5 +152,5 @@
 </details>{% endif %}
 </section>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'works/catalogue.js' %}?v=20261026-ux" defer>
+{% block extra_js %}<script src="{% static 'works/catalogue.js' %}?v=20261217-shares" defer>
 </script>{% endblock %}

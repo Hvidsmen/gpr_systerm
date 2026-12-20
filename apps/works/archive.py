@@ -74,6 +74,8 @@ def catalogue_archive(request, kind, pk):
             elif model is ProjectWorkItem:
                 queryset = queryset.select_related('project_work__complex_object', 'parent')
             target = get_object_or_404(queryset, pk=pk)
+            if isinstance(target, ProjectWork) and hasattr(target, 'merged_source'):
+                raise PermissionDenied('Исходная работа объединена и хранится для истории.')
             if restore:
                 _validate_restore(target)
             before = target.is_archived

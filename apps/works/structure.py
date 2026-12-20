@@ -80,7 +80,7 @@ class WorkStructureUpdate(WorkDetailView):
         self.object = self.get_object()
         with transaction.atomic():
             type(self.object).objects.filter(pk=self.object.pk).update(name=F('name'))
-            items = list(self.object.items.select_for_update().order_by('sequence', 'pk'))
+            items = self.locked_composition()
             form = WorkStructureForm(request.POST, items=items, company=request.user.company)
             if self.object.kind != 'COMPOSITE':
                 form.is_valid()

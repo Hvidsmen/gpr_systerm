@@ -22,8 +22,8 @@ from .models import ProjectWork, ProjectWorkItem
 from ..projects.models import Section
 from .forms import ProjectWorkForm, ProjectWorkItemForm, WorkSectionForm
 from core.mixins import CompanyRequiredMixin, CompanyScopedMixin
-from core.permissions import scope_queryset,require_roles,PLAN_ROLES
-from django.core.exceptions import ValidationError
+from core.permissions import scope_queryset, require_roles, role_codes, PLAN_ROLES
+from django.core.exceptions import PermissionDenied, ValidationError
 
 
 class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
@@ -197,10 +197,44 @@ class WorkListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
         return context
 
 
+def _archived_work(work):
+    return bool(work.is_archived or (work.complex_object_id and work.complex_object.is_archived))
+
+
+def _require_active_work(work, item=None):
+    if hasattr(work, 'merged_source') or _archived_work(work) or (item and item.is_archived):
+        raise PermissionDenied('Состав можно менять только у действующего комплекса и его действующих работ.')
+
+
 class WorkDetailView(CompanyScopedMixin, DetailView):
     model = ProjectWork
     template_name = "works/work_tree.html"
     context_object_name = "work"
+
+    def composition_mode(self):
+        from .navigation import return_path
+        if _archived_work(self.object):
+            return 'archived'
+        if return_path(self.request).partition('?')[0] == reverse_lazy('works:work_archive_list'):
+            return 'archive_subset'
+        return 'active'
+
+    def composition_items(self, mode):
+        # A wholly archived package still contributes all its items to revenue.
+        # The archive list for an active package shows only the removed rows.
+        items = self.object.items.order_by('sequence', 'pk')
+        if mode != 'archived':
+            items = items.filter(is_archived=mode == 'archive_subset')
+        return items
+
+    def locked_composition(self, *, shares_only=False):
+        self.object.refresh_from_db()
+        mode = self.composition_mode()
+        if mode == 'archive_subset' or hasattr(self.object, 'merged_source'):
+            raise PermissionDenied('Изменения доступны только в полном составе комплекса.')
+        if mode == 'archived' and not shares_only:
+            raise PermissionDenied('В архиве можно изменить только доли стоимости.')
+        return list(self.composition_items(mode).select_for_update())
 
     def get_context_data(self, **kwargs):
         from apps.works.progress import WorkProgressService
@@ -212,9 +246,13 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
         work = self.object
         from .navigation import return_path
         catalogue_return=return_path(self.request)
-        archive_context=(catalogue_return.startswith(str(reverse_lazy('works:work_archive_list'))) or
-            work.is_archived or work.complex_object_id and work.complex_object.is_archived)
-        context['archive_mode']=archive_context
+        mode = self.composition_mode()
+        context['archive_mode'] = mode != 'active'
+        context['archive_subset'] = mode == 'archive_subset'
+        planner = not role_codes(self.request.user).isdisjoint(PLAN_ROLES) and not hasattr(work, 'merged_source')
+        context['can_manage_work'] = planner
+        context['can_edit_structure'] = planner and mode == 'active'
+        context['can_edit_shares'] = planner and mode != 'archive_subset' and work.kind == 'COMPOSITE'
         from .prices import price_on
         context["current_price"] = price_on(work)
         context["price_history"] = work.price_history.select_related("created_by", "corrects").order_by("-effective_from", "-pk")
@@ -223,23 +261,19 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
         total = (
             next(reversed(planned.values()))["cumulative"] if planned else Decimal("0")
         )
-        item_query=work.items.select_related("load_profile", "parent").order_by('sequence', 'pk')
-        if archive_context:
-            if not work.is_archived and not (work.complex_object_id and work.complex_object.is_archived):
-                item_query=item_query.filter(is_archived=True)
-        else:item_query=item_query.filter(is_archived=False)
-        items = list(item_query)
+        items = list(self.composition_items(mode).select_related("load_profile", "parent"))
         from .cost_shares import CostSharesForm
         from .structure import WorkStructureForm
         shares_form = getattr(self, 'cost_shares_form', None)
         if shares_form is None:shares_form = CostSharesForm(items=items)
         structure_form = getattr(self, 'structure_form', None)
         if structure_form is None:structure_form = WorkStructureForm(items=items, company=self.request.user.company)
+        share_fields = shares_form if mode == 'archived' or shares_form.is_bound else structure_form
         for item in items:
             item.structure_unit = structure_form[f'unit_{item.pk}']
             item.structure_norm = structure_form[f'norm_{item.pk}']
             item.structure_profile = structure_form[f'profile_{item.pk}']
-            item.structure_share = shares_form[f'share_{item.pk}'] if getattr(self, 'cost_shares_form', None) is not None else structure_form[f'share_{item.pk}']
+            item.structure_share = share_fields[f'share_{item.pk}']
             item.cost_share_input = shares_form[f'share_{item.pk}']
             item.children_count = item.children.count()
             qty = (item.daily_facts.aggregate(total=Sum("actual_quantity"))["total"] or 0) + (item.opening_balances.aggregate(total=Sum("quantity"))["total"] or 0)
@@ -353,6 +387,10 @@ class WorkUpdateView(WorkLocationMixin, CompanyScopedMixin, UpdateView):
     template_name = "works/work_form.html"
     success_url = reverse_lazy("works:work_list")
 
+    def get_form_kwargs(self):
+        _require_active_work(self.object)
+        return super().get_form_kwargs()
+
     def get_success_url(self):
         from .navigation import return_path
         return return_path(self.request)
@@ -414,6 +452,7 @@ class WorkItemDeleteView(CompanyScopedMixin, DeleteView):
     def form_valid(self, form):
         from django.core.exceptions import PermissionDenied
 
+        _require_active_work(self.object.project_work, self.object)
         if self.object.resource_assignments.exists() or self.object.shared_resource_links.exists():
             raise PermissionDenied('Сначала снимите назначения ресурсов с этой работы в планах.')
         if hasattr(self.object,'merge_origin'):
@@ -454,6 +493,7 @@ class WorkItemCreateView(CompanyRequiredMixin, CreateView):
         work = get_object_or_404(
             scope_queryset(ProjectWork.objects.all(),self.request.user), pk=self.kwargs["work_pk"]
         )
+        _require_active_work(work)
         kwargs["instance"] = ProjectWorkItem(
             project_work=work, company=self.request.user.company
         )
@@ -515,6 +555,7 @@ from django.views.generic import UpdateView
 # Добавьте этот класс после WorkItemCreateView
 class WorkItemUpdateView(CompanyScopedMixin, UpdateView):
     def get_form_kwargs(self):
+        _require_active_work(self.object.project_work, self.object)
         self.object._catalogue_preview=True
         return {**super().get_form_kwargs(),'user':self.request.user}
 

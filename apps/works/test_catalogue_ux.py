@@ -310,3 +310,134 @@ class CatalogueUXTests(TestCase):
         self.assertFalse(by_id[self.composite.pk].has_approved_smg)
         self.assertContains(response,'Есть ГПР',count=1)
         self.assertContains(response,'Есть СМГ',count=1)
+
+    def test_archived_object_allows_only_confirmed_shares_and_preserves_dashboard(self):
+        from urllib.parse import parse_qs, urlsplit
+        from .cost_shares import revision
+        facility = ComplexObject.objects.create(company=self.company, construction_object=self.obj,
+            section=self.composite.section, name='УЗА 26', is_archived=True)
+        self.composite.complex_object = facility
+        self.composite.save()
+        self.a.is_archived = True
+        self.a.save()
+        detail = reverse('works:work_detail', args=[self.composite.pk])
+        shares = reverse('works:work_cost_shares', args=[self.composite.pk])
+        target = reverse('dashboard:revenue') + '?start=2026-01-01&object=6'
+        page = self.client.get(detail, {'return_to':target})
+        self.assertContains(page, 'Комплексный объект «УЗА 26» в архиве')
+        self.assertContains(page, 'Восстановить комплексный объект')
+        self.assertContains(page, 'Сохранить доли')
+        self.assertContains(page, f'action="{shares}"')
+        self.assertNotContains(page, 'Сохранить состав')
+        self.assertNotContains(page, 'В архив</button>')
+        self.assertNotContains(page, 'Название и дополнительные данные')
+        self.assertNotContains(page, 'class="catalogue-menu"')
+        for item in [self.a, self.b]:
+            self.assertContains(page, f'href="#id_share_{item.pk}" data-edit-share>Изменить долю')
+            self.assertContains(page, f'name="share_{item.pk}"')
+            self.assertNotContains(page, f'name="norm_{item.pk}"')
+        self.assertEqual(self.client.post(self.url, self.data()).status_code, 403)
+        self.assertEqual(self.client.post(reverse('works:work_update', args=[self.composite.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('works:work_item_update', args=[self.b.pk])).status_code, 403)
+        data = {'revision':revision(page.context['items']), 'return_to':target,
+            f'share_{self.a.pk}':'33,50', f'share_{self.b.pk}':'66,50', f'norm_{self.b.pk}':'8'}
+        self.assertContains(page, f'value="{data["revision"]}"')
+        invalid = self.client.post(shares, {**data, f'share_{self.a.pk}':'0'})
+        self.assertContains(invalid, 'Сумма долей всех работ комплекса должна быть 100%', status_code=400)
+        preview = self.client.post(shares, data)
+        self.assertContains(preview, 'Подтвердить')
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.weight, 40)
+        saved = self.client.post(reverse('works:work_change_confirm'), {'token':preview.context['token']})
+        url = urlsplit(saved.url)
+        self.assertEqual((url.path, parse_qs(url.query), url.fragment),
+            (detail, {'return_to':[target]}, 'work-structure'))
+        self.a.refresh_from_db()
+        self.b.refresh_from_db()
+        facility.refresh_from_db()
+        self.assertTrue(facility.is_archived and self.a.is_archived)
+        self.assertEqual((self.a.weight, self.b.weight, self.b.quantity_per_unit),
+            (Decimal('33.50'), Decimal('66.50'), 3))
+        self.assertContains(self.client.post(shares, data), 'изменились в другой вкладке', status_code=400)
+
+    def test_archived_package_requires_restoration_for_structure_and_rechecks_parent(self):
+        facility = ComplexObject.objects.create(company=self.company, construction_object=self.obj,
+            section=self.composite.section, name='Архив', is_archived=True)
+        self.composite.complex_object = facility
+        self.composite.is_archived = True
+        self.composite.save()
+        detail = reverse('works:work_detail', args=[self.composite.pk])
+        parent_restore = reverse('works:catalogue_archive', args=['object', facility.pk])
+        work_restore = reverse('works:catalogue_archive', args=['work', self.composite.pk])
+        before = self.client.get(detail)
+        self.assertContains(before, parent_restore)
+        self.assertNotContains(before, work_restore)
+        response = self.client.post(parent_restore, {'action':'restore', 'return_to':detail}, follow=True)
+        self.assertContains(response, work_restore)
+        self.assertContains(response, 'Сохранить доли')
+        self.assertEqual(self.client.post(self.url, self.data()).status_code, 403)
+        response = self.client.post(work_restore, {'action':'restore', 'return_to':detail}, follow=True)
+        self.assertContains(response, 'Сохранить состав')
+        preview = self.client.post(self.url, self.data(**{f'norm_{self.b.pk}':'8'}))
+        facility.is_archived = True
+        facility.save()
+        rejected = self.client.post(reverse('works:work_change_confirm'), {'token':preview.context['token']})
+        self.assertContains(rejected, 'Справочник изменился', status_code=400)
+        self.b.refresh_from_db()
+        self.assertEqual(self.b.quantity_per_unit, 3)
+
+    def test_active_composition_excludes_archived_rows_and_subset_is_read_only(self):
+        from .cost_shares import revision
+        self.b.is_archived = True
+        self.b.save()
+        detail = reverse('works:work_detail', args=[self.composite.pk])
+        shares = reverse('works:work_cost_shares', args=[self.composite.pk])
+        target = reverse('works:work_archive_list') + '?view=tree'
+        subset = self.client.get(detail, {'return_to':target})
+        self.assertContains(subset, 'показаны только архивные работы')
+        self.assertContains(subset, 'Открыть состав')
+        self.assertNotContains(subset, 'data-catalogue-edit')
+        self.assertNotContains(subset, 'data-share-hint')
+        self.assertEqual([x.pk for x in subset.context['items']], [self.b.pk])
+        for url in [shares, self.url]:
+            self.assertEqual(self.client.post(url, {'return_to':target}).status_code, 403)
+        page = self.client.get(detail)
+        self.assertNotContains(page, f'name="share_{self.b.pk}"')
+        self.assertContains(page, 'form="archive-work-item"')
+        content = page.content.decode()
+        structure = content.split('id="work-structure-form"',1)[1].split('</form>',1)[0]
+        self.assertNotIn('<form', structure)
+        self.assertIn('</table>', structure)
+        self.assertNotIn('name="action"', structure)
+        visible = page.context['items']
+        self.assertEqual([item.pk for item in visible], [self.a.pk])
+        self.assertEqual(self.post_confirmed(shares, {'revision':revision(visible),
+            f'share_{self.a.pk}':'100'}).status_code, 302)
+        page = self.client.get(detail)
+        data = self.data(**{f'norm_{self.a.pk}':'9', f'share_{self.a.pk}':'100',
+            'revision':page.context['structure_form']['revision'].value()})
+        data = {k:v for k,v in data.items() if not k.endswith(f'_{self.b.pk}')}
+        self.assertEqual(self.post_confirmed(self.url, data).status_code, 302)
+        self.a.refresh_from_db()
+        self.b.refresh_from_db()
+        self.assertEqual((self.a.weight, self.a.quantity_per_unit, self.b.weight), (100, 9, 60))
+
+    def test_archive_observer_and_merged_source_cannot_edit_or_restore_from_card(self):
+        from .models import WorkMergeSource
+        WorkMergeSource.objects.create(company=self.company, source_work=self.simple, item=self.a)
+        card = self.client.get(reverse('works:work_detail', args=[self.simple.pk]))
+        self.assertContains(card, 'Исходная работа объединена')
+        self.assertNotContains(card, 'class="catalogue-menu"')
+        self.assertEqual(self.client.post(reverse('works:work_cost_shares', args=[self.simple.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('works:catalogue_archive', args=['work', self.simple.pk]),
+            {'action':'restore'}).status_code, 403)
+        self.composite.is_archived = True
+        self.composite.save()
+        self.planner.role = Role.objects.get(code='OBSERVER')
+        self.planner.save()
+        page = self.client.get(reverse('works:work_detail', args=[self.composite.pk]))
+        self.assertContains(page, 'Комплекс работ в архиве')
+        self.assertNotContains(page, 'data-row-menu')
+        self.assertNotContains(page, 'Восстановить комплекс работ')
+        self.assertNotContains(page, 'data-catalogue-edit')
+        self.assertEqual(self.client.post(reverse('works:work_cost_shares', args=[self.composite.pk])).status_code, 403)

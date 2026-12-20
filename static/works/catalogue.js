@@ -19,7 +19,14 @@
     panel.style.top = `${Math.max(8, rect.bottom + 4 + panel.offsetHeight > innerHeight ? rect.top - panel.offsetHeight - 4 : rect.bottom + 4)}px`;
   }));
   document.addEventListener('click', event => {
-    if (!event.target.closest('.catalogue-row-menu')) closeRows();
+    const edit = event.target.closest('[data-edit-share]');
+    if (edit) {
+      event.preventDefault();
+      closeRows();
+      const input = document.getElementById(edit.hash.slice(1));
+      input?.focus();
+      input?.select();
+    } else if (!event.target.closest('.catalogue-row-menu')) closeRows();
     page.querySelectorAll('.catalogue-menu[open]').forEach(menu => {
       if (!menu.contains(event.target)) menu.open = false;
     });

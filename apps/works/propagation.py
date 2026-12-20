@@ -80,7 +80,9 @@ def state(user,work):
     # Include the whole project graph: concurrent imports, edits and new branches
     # invalidate a preview rather than silently expanding the confirmed scope.
     raw=[[(obj.pk,obj.parent_id) for obj in objects],edges,
-         [(w.pk,w.updated_at,str(w.unit_price),w.is_legacy_structure,[(i.pk,i.updated_at,str(i.quantity_per_unit),str(i.weight),i.unit,i.load_profile_id,i.parent_id) for i in w.items.all()]) for w in catalogue],
+         [(w.pk,w.updated_at,str(w.unit_price),w.is_legacy_structure,w.is_archived,
+           w.complex_object_id and w.complex_object.is_archived,
+           [(i.pk,i.updated_at,i.is_archived,str(i.quantity_per_unit),str(i.weight),i.unit,i.load_profile_id,i.parent_id) for i in w.items.all()]) for w in catalogue],
          list(WorkPrice.objects.filter(company=user.company,work_id__in=by_id).order_by('pk').values_list('pk','work_id','price','effective_from','corrects_id'))]
     digest=hashlib.sha256(json.dumps(raw,default=str,ensure_ascii=False).encode()).hexdigest()
     return selected,digest,edges
@@ -155,11 +157,11 @@ def preview(request,work,changes):
     from .navigation import return_path
     route=request.resolver_match.url_name
     payload['return_to']=return_path(request,reverse('works:work_detail',args=[work.pk])) if route=='work_item_update' else ''
-    payload['catalogue_return']=return_path(request) if route=='work_structure_update' else ''
+    payload['catalogue_return']=return_path(request) if route in {'work_structure_update','work_cost_shares'} else ''
     payload['anchor']='#work-structure' if route in {'work_structure_update','work_cost_shares'} else ''
     token=signing.dumps(payload,salt=SALT,compress=True)
     return render(request,'works/propagation_preview.html',{
-        'work':work,'plans':plans,'token':token,
+        'work':work,'plans':plans,'token':token,'catalogue_return':payload['catalogue_return'],
         'shared_price':bool(changes.get('price',{}).get('apply_to_matches')),
     })
 

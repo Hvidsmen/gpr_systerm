@@ -47,7 +47,7 @@ class CostSharesUpdate(WorkDetailView):
         self.object = self.get_object()
         with transaction.atomic():
             type(self.object).objects.filter(pk=self.object.pk).update(name=F('name'))
-            items = list(self.object.items.select_for_update().order_by('sequence', 'pk'))
+            items = self.locked_composition(shares_only=True)
             form = CostSharesForm(request.POST, items=items)
             if form.is_valid():
                 if form.cleaned_data['revision'] != revision(items):
