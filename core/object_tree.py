@@ -35,6 +35,7 @@ def tree_options(options):
                 option.update(value='',selected=False,index=f'context-{pk}')
             option['label'] = ('　' * depth + '└ ' if depth else '') + catalog[pk]['name']
             option['attrs'].update({'data-object-id':str(pk),'data-object-label':catalog[pk]['name'],
+                'data-object-project':str(catalog[pk]['project_id']),
                 'data-object-path':' → '.join(catalog[key]['name'] for key in path),
                 'data-object-ancestors':json.dumps(path[:-1]),'data-object-depth':str(depth)})
             if original is None:option['attrs']['data-object-context']='true'

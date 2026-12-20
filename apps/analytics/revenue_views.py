@@ -1,3 +1,4 @@
+import json
 import logging
 from time import perf_counter
 from calendar import monthrange
@@ -7,6 +8,7 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
+from core.object_tree import options_for
 from core.permissions import READ_ROLES, require_roles
 from apps.planning.report_forms import MatrixReportForm
 from apps.planning.models import ProjectPlanVersion
@@ -15,8 +17,24 @@ from .revenue_detail import work_detail
 from .revenue_layout import LAYOUTS, layout_rows
 
 
+def default_dashboard_objects(objects):
+    roots = [obj for obj in objects if obj.parent_id is None and obj.name.strip().casefold() == "ктп"]
+    if len(roots) != 1:
+        return []
+    root = roots[0]
+    # The selector may include disabled ancestors between two accessible sites.
+    return [
+        str(option["value"])
+        for option in options_for(objects, selected=root.pk)
+        if not option["attrs"].get("disabled")
+        and (option["selected"] or root.pk in json.loads(option["attrs"]["data-object-ancestors"]))
+    ]
+
+
 def dashboard_form(request):
     params = request.GET.copy()
+    if "objects" in params:
+        params.setlist("objects", [value for value in params.getlist("objects") if value])
     # Older saved links can identify a GPR solely by its version.
     version_keys = [key for key in params if key.startswith("version_") or key == "consolidated"]
     if not params.get("mode"):
@@ -41,6 +59,10 @@ def dashboard_form(request):
     params.pop("month", None)
     params.setlist("sections", ["works", "labor", "equipment", "fuel"])
     form = MatrixReportForm(params, user=request.user)
+    if set(request.GET) <= {"layout", "resource_layout", "staff"}:
+        defaults = default_dashboard_objects(form.fields["objects"].queryset)
+        if defaults:
+            params.setlist("objects", defaults)
     form.fields["mode"].choices = [
         ("smg", "СМГ"),
         ("gpr", "ГПР"),
@@ -290,19 +312,40 @@ class RevenueExport(View):
         resources = workbook.create_sheet("Ресурсы")
         resources.append(["Дата среза", str(data["resource_cutoff"]), "План",
                           dict(form.fields["mode"].choices)[form.cleaned_data["mode"]]])
-        resources.append(["Объект", "Ресурс", "План", "Факт", "Отклонение", "Единица"])
-        for obj in data["resource_objects"]:
-            for row in obj["rows"]:
-                resources.append(
-                    [
-                        obj["name"],
-                        row["label"],
-                        row["cell"]["plan"],
-                        row["cell"]["fact"],
-                        row["cell"]["delta"],
-                        row["unit"],
-                    ]
-                )
+        if params.get("resource_layout") == "group":
+            resources.append(["Вид ресурса", "Группа", "Ресурс", "План", "Факт", "Отклонение", "Единица"])
+            resources.column_dimensions["C"].width = 40
+            for column in "DEF":
+                resources.column_dimensions[column].width = 16
+
+            def append_groups(label, groups, path=()):
+                # Export one row per resource. Group totals would double-count the same quantities.
+                for group in groups:
+                    names = (*path, group["label"])
+                    append_groups(label, group["children"], names)
+                    for row in group["rows"]:
+                        total = row["total"]
+                        resources.append([
+                            label, " → ".join(names), row["label"],
+                            total["plan"], total["fact"], total["delta"], row["unit"],
+                        ])
+
+            for section in data["resource_sections"]:
+                append_groups(section["label"], section["groups"])
+        else:
+            resources.append(["Объект", "Ресурс", "План", "Факт", "Отклонение", "Единица"])
+            for obj in data["resource_objects"]:
+                for row in obj["rows"]:
+                    resources.append(
+                        [
+                            obj["name"],
+                            row["label"],
+                            row["cell"]["plan"],
+                            row["cell"]["fact"],
+                            row["cell"]["delta"],
+                            row["unit"],
+                        ]
+                    )
         # Both headcount options are available for comparison in the workbook.
         sheet.column_dimensions["O"].width = 45
         resources["H1"] = "Выработка, ₽/чел.-день"

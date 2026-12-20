@@ -1,8 +1,8 @@
-{% load revenue_tags %}
+{% load revenue_tags static %}
 <section class="card p-3 mb-3">
   <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
     <h2 class="h5 mb-0">Выручка по объектам и работам</h2>
-    <a class="btn btn-sm btn-outline-primary" href="{{ export_url }}">Экспорт Excel</a>
+    <a class="btn btn-sm btn-outline-primary" href="{{ export_url }}" data-revenue-export>Экспорт Excel</a>
   </div>
   <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
     <div class="btn-group btn-group-sm" role="group" aria-label="Вид таблицы">
@@ -19,7 +19,7 @@
   </div>
   <p class="small text-muted mt-2 mb-3">{{ layout_path }}</p>
   <div class="table-responsive">
-    <table class="table table-sm revenue-table">
+    <table class="table table-sm revenue-table" data-revenue-sticky-header>
       <thead><tr>
         <th>Объект / работа</th><th>План периода, ₽</th><th>План на дату, ₽</th><th>Факт на дату, ₽</th>
         <th>На дату, %</th><th>Период, %</th><th>Отклонение на дату, ₽</th>
@@ -74,3 +74,4 @@
     </table>
   </div>
 </section>
+<script defer src="{% static 'analytics/revenue_header.js' %}?v=1"></script>

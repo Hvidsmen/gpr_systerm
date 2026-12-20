@@ -477,7 +477,7 @@ def resource_group_totals(groups, kind):
 def resource_sections(objects, totals, days, cutoff, *, smg=False):
     labels = [day.strftime("%d.%m.%Y") for day in days]
 
-    def trend(rows, kind):
+    def trend(rows):
         plan, fact = [], []
         for index, day in enumerate(days):
             cells = [row["cells"][index] for row in rows]
@@ -500,12 +500,47 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
                 result.append({**node, "rows": rows, "children": children})
         return result
 
-    def groups(nodes, kind):
+    def groups(nodes):
         return [{
-            **node, "trend": trend(rows_in([node]), kind),
-            "children": groups(node["children"], kind),
-            "rows": [{**row, "trend": trend([row], kind)} for row in node["rows"]],
+            **node, "trend": trend(rows_in([node])),
+            "children": groups(node["children"]),
+            "rows": [{**row, "trend": trend([row])} for row in node["rows"]],
         } for node in nodes]
+
+    def summary(rows, kind):
+        total = resource_totals([{"kind": kind, "cell": row["total"]} for row in rows])[kind]
+        return {"total": total, "trend": trend(rows)}
+
+    def combined_groups(nodes, kind):
+        # Merge matching paths in the filtered matrix, before site subtotals.
+        # The equipment label includes its number when tracked individually.
+        by_name = defaultdict(list)
+
+        def clean(text):
+            return " ".join((text or "").split())
+
+        for node in nodes:
+            by_name[clean(node["label"]).casefold()].append(node)
+        result = []
+        for matches in by_name.values():
+            children = combined_groups(
+                [child for node in matches for child in node["children"]], kind,
+            )
+            positions = defaultdict(list)
+            for node in matches:
+                for row in node["rows"]:
+                    key = clean(row["label"]).casefold(), clean(row["unit"]).casefold()
+                    positions[key].append(row)
+            rows = [
+                {"label": clean(parts[0]["label"]), "unit": clean(parts[0]["unit"]), **summary(parts, kind)}
+                for _, parts in sorted(positions.items()) if any(active(part) for part in parts)
+            ]
+            if rows or children:
+                result.append({
+                    "label": clean(matches[0]["label"]), "children": children, "rows": rows,
+                    **summary(rows_in(matches), kind),
+                })
+        return result
 
     def resource_sites(nodes, kind):
         sites, all_rows = [], []
@@ -514,7 +549,7 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
             original = section["groups"] if section else []
             visible = visible_groups(original)
             children, nested_rows = resource_sites(obj["children"], kind) if smg and obj["children"] else ([], [])
-            own_rows = rows_in(original if smg else visible)
+            own_rows = rows_in(original)
             # Only pass raw rows up the tree. Reusing the displayed subtotals
             # would count grandchildren twice and lose missing vs zero values.
             rows = own_rows + nested_rows
@@ -527,13 +562,12 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
                 own = {
                     "name": f"{name} · Собственные ресурсы" if children else name,
                     "label": "Собственные ресурсы" if children else name,
-                    "total": obj["totals"][kind], "trend": trend(own_rows, kind),
-                    "groups": groups(visible, kind), "children": [],
+                    "total": obj["totals"][kind], "trend": trend(own_rows),
+                    "groups": groups(visible), "children": [],
                 }
             if children:
-                total = resource_totals([{"kind": kind, "cell": row["total"]} for row in rows])[kind]
                 sites.append({
-                    "name": name, "label": name, "total": total, "trend": trend(rows, kind),
+                    "name": name, "label": name, **summary(rows, kind),
                     "children": children, "own": own, "groups": [],
                 })
             else:
@@ -546,6 +580,9 @@ def resource_sections(objects, totals, days, cutoff, *, smg=False):
         sites, all_rows = resource_sites(roots, kind)
         if not sites:
             continue
+        source_groups = [group for obj in objects for section in obj["groups"]
+                         if section["kind"] == kind for group in section["groups"]]
         sections.append({"kind": kind, "label": label, "total": totals[kind],
-                         "trend": trend(all_rows, kind), "objects": sites})
+                         "trend": trend(all_rows), "objects": sites,
+                         "groups": combined_groups(source_groups, kind)})
     return sections

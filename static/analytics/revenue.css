@@ -56,3 +56,15 @@
   #gpr-print-document .revenue-table tr[data-tree-key]>td:first-child { padding-left:calc(var(--depth)*10px + 3px)!important; }
   #gpr-print-document .revenue-node { min-width:0; }
 }
+[data-resource-view="group"] > .resource-group{margin:0 0 10px!important}
+
+@media screen {
+  [data-revenue-sticky-header] > thead {
+    position:relative;
+    z-index:2;
+    transform:translateY(var(--revenue-header-y, 0px));
+    background:#edf5fc;
+    box-shadow:0 1px 0 #dce5ef;
+    overflow-anchor:none;
+  }
+}

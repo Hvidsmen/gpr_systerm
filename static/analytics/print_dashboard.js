@@ -5,7 +5,7 @@
     clean();
     const copy=dashboard.cloneNode(true);copy.id='gpr-print-document';
     // Keep the selected layout and its visible rows in the printed report.
-    copy.querySelectorAll('tr[data-tree-key][hidden],.revenue-node details').forEach(item=>item.remove());
+    copy.querySelectorAll('tr[data-tree-key][hidden],.revenue-node details,[data-resource-view][hidden]').forEach(item=>item.remove());
     copy.querySelectorAll('details').forEach(item=>item.open=true);
     copy.querySelectorAll('tr[hidden]').forEach(item=>item.removeAttribute('hidden'));
     copy.querySelectorAll('.resource-section[data-resource-kind="labor"] .resource-group,.resource-section[data-resource-kind="equipment"] .resource-group').forEach(group=>{

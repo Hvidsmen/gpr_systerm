@@ -2,7 +2,17 @@
   const filters = document.getElementById('revenue-filters');
   if (filters) {
     const versions = filters.querySelector('[data-gpr-versions]');
-    const {mode, objects, consolidated} = filters.elements;
+    const {mode, project, objects, consolidated} = filters.elements;
+    project.addEventListener('change', () => {
+      // The default branch must not follow the user into a different project.
+      for (const option of objects.options) {
+        const owner = option.dataset.objectProject;
+        if (!owner) continue;
+        option.hidden = Boolean(project.value && project.value !== owner);
+        if (option.hidden) option.selected = false;
+      }
+      objects.dispatchEvent(new Event('change', {bubbles:true}));
+    });
     function syncVersions() {
       versions.hidden = versions.disabled = mode.value !== 'gpr';
       const selected = new Set([...objects.selectedOptions].map(option => option.value));
@@ -14,6 +24,39 @@
     for (const field of [mode, objects, consolidated]) field.addEventListener('change', syncVersions);
     window.addEventListener('pageshow', syncVersions);
     syncVersions();
+    function setReportOption(key, value) {
+      const update = url => {
+        if (value) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+        return url;
+      };
+      const report = update(new URL(location.href));
+      history.replaceState(history.state, '', report);
+      document.querySelectorAll('.revenue-table a[href],a[data-layout],a[data-revenue-export],.revenue-dashboard a[href*="return_to="]').forEach(link => {
+        const url = new URL(link.href);
+        if (url.pathname === report.pathname || link.hasAttribute('data-revenue-export')) {
+          link.href = update(url);
+        } else if (url.searchParams.has('return_to')) {
+          url.searchParams.set('return_to', report.pathname + report.search);
+          link.href = url;
+        }
+      });
+    }
+    const resourceLayouts = document.querySelectorAll('[data-resource-layout]');
+    resourceLayouts.forEach(button => button.addEventListener('click', () => {
+      if (button.getAttribute('aria-pressed') === 'true') return;
+      const layout = button.dataset.resourceLayout;
+      resourceLayouts.forEach(item => {
+        item.classList.toggle('btn-primary', item === button);
+        item.classList.toggle('btn-outline-primary', item !== button);
+        item.setAttribute('aria-pressed', String(item === button));
+      });
+      filters.elements.resource_layout.disabled = layout !== 'group';
+      setReportOption('resource_layout', layout === 'group' ? layout : null);
+      document.querySelectorAll('.resource-section').forEach(section => {
+        section.dispatchEvent(new CustomEvent('resource-layout-change', {detail: layout}));
+      });
+    }));
     const support = document.querySelector('[data-include-support]');
     if (support) {
       function syncProductivity() {
@@ -25,21 +68,7 @@
       }
       support.addEventListener('change', () => {
         syncProductivity();
-        const setScope = url => {
-          if (support.checked) url.searchParams.delete('staff');
-          else url.searchParams.set('staff', 'direct');
-          return url;
-        };
-        const report = setScope(new URL(location.href));
-        history.replaceState(history.state, '', report);
-        document.querySelectorAll('.revenue-table a[href],a[data-layout],.revenue-dashboard a[href*="return_to="]').forEach(link => {
-          const url = new URL(link.href);
-          if (url.pathname === report.pathname) link.href = setScope(url);
-          else if (url.searchParams.has('return_to')) {
-            url.searchParams.set('return_to', report.pathname + report.search);
-            link.href = url;
-          }
-        });
+        setReportOption('staff', support.checked ? null : 'direct');
       });
       window.addEventListener('pageshow', syncProductivity);
       syncProductivity();

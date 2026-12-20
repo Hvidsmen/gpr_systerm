@@ -1,11 +1,12 @@
 {% extends 'base.html' %}{% load static revenue_tags %}
 {% block title %}План/Факт дашборд{% endblock %}
-{% block extra_css %}<link href="{% static 'analytics/revenue.css' %}?v=tree19" rel="stylesheet">{% endblock %}
+{% block extra_css %}<link href="{% static 'analytics/revenue.css' %}?v=tree20" rel="stylesheet">{% endblock %}
 {% block content %}
 <div class="revenue-dashboard">
 <header class="d-flex justify-content-between align-items-center mb-3"><h1 class="h3 mb-0">План/Факт дашборд</h1><button type="button" class="btn btn-outline-secondary btn-sm" data-dashboard-print>Печать / PDF</button>{% if cutoff and cutoff >= start %}<span class="text-muted">Дата среза: <strong>{{ cutoff|date:'d.m.Y' }}</strong></span>{% endif %}</header>
 <form method="get" class="card p-3 mb-3" id="revenue-filters">
 <input type="hidden" name="layout" value="{{ layout }}">
+<input type="hidden" name="resource_layout" value="group"{% if request.GET.resource_layout != 'group' %} disabled{% endif %}>
 <input type="hidden" name="staff" value="direct"{% if request.GET.staff != 'direct' %} disabled{% endif %}>
 <div class="revenue-filters">{% for field in form %}{% if field.name == 'project' or field.name == 'objects' or field.name == 'start' or field.name == 'end' or field.name == 'mode' %}<div><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}<button class="btn btn-primary align-self-end">Применить</button></div>
 <fieldset class="mt-3" data-gpr-versions{% if form.mode.value != 'gpr' %} hidden disabled{% endif %}>
@@ -80,4 +81,4 @@
 {% include 'analytics/resource_sections.html' %}{% endif %}</div>
 {{ chart|json_script:'revenue-data' }}
 {% endblock %}
-{% block extra_js %}<script src="{% static 'analytics/chart_tooltips.js' %}?v=1" defer></script><script src="{% static 'analytics/revenue.js' %}?v=tree9" defer></script><script src="{% static 'analytics/resource_trends.js' %}?v=11" defer></script><script src="{% static 'analytics/print_dashboard.js' %}?v=5" defer></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'analytics/chart_tooltips.js' %}?v=1" defer></script><script src="{% static 'analytics/revenue.js' %}?v=tree10" defer></script><script src="{% static 'analytics/resource_trends.js' %}?v=12" defer></script><script src="{% static 'analytics/print_dashboard.js' %}?v=6" defer></script>{% endblock %}

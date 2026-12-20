@@ -43,7 +43,8 @@
     const target=section.querySelector('[data-resource-trend]');
     if(!target)return;
     const overall=target.dataset.resourceTrend;
-    const initialLabel=section.querySelector('[data-resource-caption]').textContent;
+    const reset=section.querySelector('[data-resource-reset]');
+    const shareTitle=section.querySelector('[data-resource-share-title]');
     const totalFields=[...section.querySelectorAll('[data-resource-total]')];
     const totalLabel=section.querySelector('[data-resource-total-label]');
     const originalTotals=totalFields.map(field=>({field,text:field.textContent,negative:field.classList.contains('text-danger'),positive:field.classList.contains('text-success')}));
@@ -63,7 +64,7 @@
       totalFields.forEach(field=>{const value=values[field.dataset.resourceTotal];field.textContent=value===null?'—':number.format(value);field.classList.toggle('text-danger',field.dataset.resourceTotal==='delta'&&value!==null&&value<0);field.classList.toggle('text-success',field.dataset.resourceTotal==='delta'&&value!==null&&value>0);});
       if(totalLabel)totalLabel.textContent=selected.dataset.resourceLabel;
     }
-    const rootSites=section.querySelector('.resource-sites');
+    let rootSites=section.querySelector('[data-resource-view]:not([hidden])');
     let current=null,shareSites=rootSites,shareMode='plan';
     function select(selected){
       current=selected;
@@ -72,13 +73,17 @@
         item.classList.toggle('resource-selected',item===selected);
         if(item===selected)item.setAttribute('aria-current','true');else item.removeAttribute('aria-current');
       });
-      const label=selected?selected.dataset.resourceLabel:initialLabel;
+      const label=selected?selected.dataset.resourceLabel:originalTotalLabel+' · '+reset.textContent;
       section.querySelector('[data-resource-caption]').textContent=label;
-      target.dataset.resourceTrend=selected?selected.dataset.resourceSelect:overall;
       target.setAttribute('aria-label','Динамика: '+label);
-      delete target.dataset.rendered;
-      draw(target);
-      // Show siblings for a leaf, or the immediate children of an opened macro object.
+      const trend=selected?selected.dataset.resourceSelect:overall;
+      if(target.dataset.resourceTrend!==trend){
+        target.dataset.resourceTrend=trend;
+        delete target.dataset.rendered;
+        draw(target);
+      }
+      // The grouped view always compares top-level groups. A site may instead
+      // show the next level of its own project tree.
       const site=selected?.closest('.resource-site');
       const level=site?.querySelector(':scope > .resource-sites')||site?.closest('.resource-sites')||rootSites;
       if(level!==shareSites){
@@ -92,13 +97,13 @@
       shareMode=mode;
       shareTarget.replaceChildren();
       const colors=['#087cff','#18b7a5','#8247fa','#ff9800','#26bdf5','#e76588','#718399'];
-      const rows=[...shareSites.querySelectorAll(':scope > .resource-site > summary')].map(summary=>({
+      const rows=[...shareSites.querySelectorAll(':scope > details > summary[data-resource-select]')].map(summary=>({
         summary,name:summary.dataset.resourceLabel,
         value:Number(mode==='plan'?summary.dataset.resourcePlan:summary.dataset.resourceFact)
       })).filter(row=>Number.isFinite(row.value)&&row.value>0).sort((a,b)=>b.value-a.value);
       const total=rows.reduce((sum,row)=>sum+row.value,0);
       if(!total){shareTarget.textContent='Нет данных для диаграммы';return;}
-      const chart=node('svg',{viewBox:'0 0 220 220',role:'img','aria-label':'Доли ресурсов по объектам: '+(mode==='plan'?'план':'факт')});
+      const chart=node('svg',{viewBox:'0 0 220 220',role:'img','aria-label':shareTitle.textContent+' · '+(mode==='plan'?'план':'факт')});
       const circumference=2*Math.PI*76;let offset=0;
       const legend=document.createElement('div');legend.className='resource-share-legend';
       rows.forEach((row,index)=>{
@@ -120,6 +125,16 @@
       });shares(button.dataset.resourceShareMode);
     }));
     shares('plan');
+    section.addEventListener('resource-layout-change',event=>{
+      const grouped=event.detail==='group';
+      section.querySelectorAll('[data-resource-view]').forEach(view=>{
+        view.hidden=view.dataset.resourceView!==event.detail;
+        if(!view.hidden)rootSites=view;
+      });
+      shareTitle.textContent=grouped?'Доли по группам':'Доли по объектам';
+      reset.textContent=grouped?'Все группы':'Все объекты';
+      select(null);
+    });
     section.addEventListener('click',event=>{
       if(event.target.closest('[data-resource-reset]')){select(null);return;}
       const selected=event.target.closest('[data-resource-select]');
@@ -127,7 +142,7 @@
     });
     section.addEventListener('toggle',event=>{
       const details=event.target;
-      if(details.tagName!=='DETAILS')return;
+      if(details.tagName!=='DETAILS'||!rootSites.contains(details))return;
       const summary=details.querySelector(':scope > summary[data-resource-select]');
       if(!summary)return;
       if(details.open){select(summary);return;}
