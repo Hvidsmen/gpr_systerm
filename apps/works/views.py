@@ -258,6 +258,7 @@ class WorkDetailView(CompanyScopedMixin, DetailView):
             cost_shares_form=shares_form,
             structure_form=structure_form,
             catalogue_return=catalogue_return,
+            return_to_revenue=catalogue_return.partition("?")[0] == reverse_lazy("dashboard:revenue"),
         )
         return context
 

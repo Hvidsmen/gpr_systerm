@@ -535,12 +535,15 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             rows = []
             for work_id, stored in work_specs.items():
                 spec = dict(stored)
+                work = work_catalog.get(work_id)
                 if spec['kind']=='COMPOSITE' and Decimal(str(spec.get('unit_price') or 0))>0 and sum((Decimal(str(item['weight'])) for item in spec.get('items',[])),ZERO)!=100:
                     valuation_warnings.append({
                         'text':f"{spec['name']}: сумма долей стоимости работ должна быть 100%. Оценочная стоимость рассчитана по введённым долям; реальная стоимость по составляющим пока не распределена.",
-                        'url':reverse('works:work_detail',args=[work_id]),
+                        'url':reverse('works:work_detail',args=[work_id]) if work else '',
+                        'facility':spec.get('complex_object_name') or (
+                            work.complex_object.name if work and work.complex_object_id else ''),
+                        'work_id':work_id,
                     })
-                work = work_catalog.get(work_id)
                 if "group_name" not in spec:
                     spec.update(
                         group_id=work.work_group_id if work else None,

@@ -205,6 +205,7 @@ def build_dashboard(user, filters, today=None):
                 "rows": rows,
                 "groups": dict(sorted(groups.items(), key=lambda group: (-sum((row["plan"] or ZERO for row in group[1]), ZERO), group[0].casefold()))),
                 "warnings": obj["warnings"],
+                "warning_entries": obj["warning_entries"],
                 "daily": daily,
                 **metrics(daily, cutoff),
             }

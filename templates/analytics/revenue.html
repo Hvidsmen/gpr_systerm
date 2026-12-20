@@ -18,7 +18,14 @@
 <div class="revenue-kpi purple"><span>Выполнение всего периода</span><strong>{{ percent_full|percent }}</strong><small>Факт / план всего периода</small></div>
 <div class="revenue-kpi"><span>Отклонение на дату</span><strong class="{% if delta < 0 %}text-danger{% endif %}">{{ delta|money }} ₽</strong><small>Факт − план на дату</small></div>
 </div>
-{% for obj in objects %}{% for warning in obj.warnings %}<div class="alert alert-warning py-2 mt-2">{{ obj.name }}: {{ warning }}</div>{% endfor %}{% endfor %}
+{% for obj in objects %}{% for warning in obj.warning_entries %}
+{% if warning.url %}
+<a class="alert alert-warning py-2 mt-2 d-flex flex-wrap align-items-center gap-2 text-body text-decoration-none" href="{{ warning.url }}?return_to={{ request.get_full_path|urlencode }}#work-structure">
+  <span class="flex-grow-1" style="flex-basis: 30rem"><strong>{{ obj.name }} · {% if warning.facility %}{{ warning.facility }}{% else %}Работа №{{ warning.work_id }}{% endif %}</strong> · {{ warning.text }}</span>
+  <strong class="text-primary text-nowrap">Перейти к работе →</strong>
+</a>
+{% else %}<div class="alert alert-warning py-2 mt-2">{{ obj.name }}: {{ warning.text }}</div>{% endif %}
+{% endfor %}{% endfor %}
 <div class="revenue-work-block"><div class="card p-3 my-3 revenue-sticky-chart"><div class="d-flex justify-content-between align-items-center"><h2 class="h5" data-revenue-caption>Выручка за период · накопительно</h2><button type="button" class="btn btn-sm btn-outline-primary" data-revenue-reset>Все объекты</button></div><div class="revenue-chart-pair"><div class="revenue-chart" id="revenue-line" aria-label="Накопительный план и факт выручки"></div><aside class="revenue-share-panel"><div class="d-flex justify-content-between align-items-center"><h3 class="h6" data-share-caption>Доли выручки</h3><div class="btn-group btn-group-sm"><button class="btn btn-outline-primary" type="button" data-share-mode="plan">План</button><button class="btn btn-primary" type="button" data-share-mode="fact">Факт</button></div></div><div id="revenue-shares" class="revenue-donut"></div></aside></div><small class="text-muted">План — весь период; факт — до даты среза. Наведите на точку для суммы.</small></div>
 <section class="card p-3 mb-3"><div class="d-flex justify-content-between align-items-center"><h2 class="h5">Выручка по объектам и работам</h2><a class="btn btn-sm btn-outline-primary" href="{{ export_url }}">Экспорт Excel</a></div>
 <div class="table-responsive"><table class="table table-sm revenue-table"><thead><tr><th>Объект / работа</th><th>План периода, ₽</th><th>План на дату, ₽</th><th>Факт на дату, ₽</th><th>На дату, %</th><th>Период, %</th><th>Отклонение на дату, ₽</th></tr></thead><tbody>

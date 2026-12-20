@@ -6,7 +6,7 @@
 <section class="work-catalogue" data-catalogue-page>
 <header class="catalogue-header catalogue-detail-header">
 <div class="catalogue-detail-heading">
-<a class="catalogue-back" href="{{ catalogue_return }}">← Вернуться к списку</a>
+<a class="catalogue-back" href="{{ catalogue_return }}">← {% if return_to_revenue %}Вернуться к дашборду{% else %}Вернуться к списку{% endif %}</a>
 <nav class="catalogue-breadcrumb" aria-label="Расположение работы">
 <span>{{ work.section.construction_object.project }}</span>
 <span>{{ work.section.construction_object }}</span>

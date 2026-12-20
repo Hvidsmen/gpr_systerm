@@ -311,6 +311,31 @@ class RevenueTests(TestCase):
         with self.assertRaises(ValidationError):
             change_price(self.planner, work.pk, D(-1), date(2027, 1, 1))
 
+    def test_warning_links_to_structure_and_back_with_filters(self):
+        from apps.works.models import ComplexObject
+        from django.utils.html import escape
+        from urllib.parse import quote
+
+        self.composite.complex_object = ComplexObject.objects.create(
+            company=self.company, construction_object=self.obj,
+            section=self.composite.section, name="УЗА 33")
+        self.composite.save()
+        self.b.weight = 50
+        self.b.save(update_fields=["weight", "updated_at"])
+        self.approve(self.create([self.composite]).baseline_version)
+        self.client.force_login(self.planner)
+        dashboard = reverse("dashboard:revenue") + "?start=2026-01-01&end=2026-01-31"
+        response = self.client.get(dashboard)
+        detail = reverse("works:work_detail", args=[self.composite.pk])
+        link = detail + "?return_to=" + quote(dashboard) + "#work-structure"
+        self.assertContains(response, link)
+        self.assertContains(response, "Перейти к работе →")
+        self.assertContains(response, "УЗА 33")
+        page = self.client.get(link)
+        self.assertContains(page, 'id="work-structure"')
+        self.assertContains(page, 'href="' + escape(dashboard) + '"')
+        self.assertContains(page, "Вернуться к дашборду")
+
     def test_ui_drill_export_and_company_filters(self):
         workspace = self.create([self.simple, self.composite])
         self.approve(workspace.baseline_version)
