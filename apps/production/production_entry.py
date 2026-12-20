@@ -17,7 +17,9 @@ GENERAL_PATH = 'employee__position__planning_mapping__brigade__group__is_general
 
 @transaction.atomic
 def inherit_parent_works(obj, user):
-    """Materialise parent catalogue entries locally so facts remain owned by the child object."""
+    """Only internal objects automatically inherit ancestor works during fact entry."""
+    if obj.is_external:
+        return
     from apps.projects.models import ConstructionObject,Section
     from apps.works.models import ComplexObject,ProjectWorkItem
     rows={row.pk:row for row in ConstructionObject.objects.filter(company=obj.company,project=obj.project)}

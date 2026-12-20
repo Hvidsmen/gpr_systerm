@@ -35,7 +35,7 @@ from core.permissions import (
 from .daily_schedule import bounds
 from .daily_schedule_table import locked, save_table, add_entry
 from .meeting_import import meeting_book, parse_sheet
-from .models import DailySchedule
+from .models import DailySchedule, DailyScheduleEntry, SubobjectWorkOrigin
 from .suzun_excel import UZA, facility
 from .suzun_mapping import review, KINDS, resource_label
 
@@ -60,6 +60,46 @@ def fact_period(data, default_day):
     if end < start:
         raise ValidationError('Конец периода не может быть раньше начала.')
     return start, end
+
+
+def inherited_work_scope(obj, schedule, dates, include_inherited):
+    """Limit existing local copies to the works/items used by this contractor.
+
+    An empty set hides a copy. Works absent from the mapping are ordinary
+    object catalogue entries, available even before their first SMG.
+    """
+    if not obj.is_external or not dates:
+        return {}, False
+    origins = dict(SubobjectWorkOrigin.objects.filter(
+        company=obj.company, local_work__section__construction_object=obj,
+    ).values_list('local_work_id', 'source_work__section__construction_object__project_id'))
+    # A reassigned object can retain links to the old project. Even expanding
+    # the list must not make those works available for the new project.
+    current = {pk for pk, project in origins.items() if project == obj.project_id}
+    if include_inherited or not current:
+        return {pk: set() for pk in origins.keys() - current}, bool(current)
+
+    scope = {pk: set() for pk in origins}
+    if schedule:
+        entries = schedule.entries.filter(kind='work')
+    else:
+        months = {date.fromisoformat(value).replace(day=1) for value in dates}
+        entries = DailyScheduleEntry.objects.filter(
+            schedule__company=obj.company, schedule__construction_object=obj, kind='work',
+            schedule__month__in=months, schedule__status='APPLIED', schedule__is_archived=False,
+        )
+        recorded = DailyFact.objects.filter(
+            company=obj.company, project_work__section__construction_object=obj, date__in=dates,
+        ).values_list('project_work_id', 'work_item_id')
+        for work_id, item_id in recorded:
+            if work_id in current:
+                scope[work_id].add(item_id)
+    for metadata in entries.values_list('metadata', flat=True):
+        work_id = metadata.get('id')
+        if work_id in current:
+            scope[work_id].add(None)
+            scope[work_id].update(item['id'] for item in metadata.get('items', []))
+    return scope, True
 
 
 def read_sheet(sheet, start, end, facts, kinds):
@@ -326,7 +366,6 @@ def import_sheet(request, pk=None):
                 query = request.GET.copy()
                 query['start'], query['end'] = payload['period']
                 ctx['restart_url'] = '?' + query.urlencode()
-                ctx['work_dates'] = sorted({e['month'] for e in payload['entries'] if e['kind'] == 'work'})
             if action == 'preview':
                 payload['stamp'] = stamp(obj, dates, schedule)
                 token = signing.dumps(payload, salt=SALT, compress=True)
@@ -341,7 +380,13 @@ def import_sheet(request, pk=None):
                     ctx['external_error'] = ' '.join(exc.messages)
                 except IntegrityError:
                     ctx['external_error'] = 'Не удалось сохранить ресурс. Проверьте название в справочнике.'
-            result = review(user, obj, payload, data)
+            work_dates = {e['month'] for e in payload['entries'] if e['kind'] == 'work'}
+            include_inherited = request.POST.get('include_inherited') == 'on'
+            if action == 'toggle_inherited':
+                include_inherited = not include_inherited
+            inherited, has_copies = inherited_work_scope(obj, schedule, work_dates, include_inherited)
+            ctx.update(has_copies=has_copies, include_inherited=include_inherited, work_dates=sorted(work_dates))
+            result = review(user, obj, payload, data, inherited=inherited)
             for line in result['lines']:
                 if obj.is_external and line['kind'] in ('equipment', 'labor'):
                     line['external_name'] = request.POST.get(f"external_name_{line['row']}", line['name'])

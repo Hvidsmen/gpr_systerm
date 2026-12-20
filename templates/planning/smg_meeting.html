@@ -49,6 +49,21 @@
 {% endif %}
 <input type="hidden" name="preview_token"  value="{{ token }}">
 {% include 'planning/_suzun_options.html' %}
+{% if work_dates %}
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+  <strong>Работы объекта «{{ object.name }}»</strong>
+  {% if has_copies %}
+    {% if include_inherited %}
+      <input type="hidden" name="include_inherited" value="on">
+      <span class="text-muted small">Показаны также работы, скопированные в справочник объекта из родительского.</span>
+      <button type="submit" name="action" value="toggle_inherited" class="btn btn-sm btn-outline-secondary">Скрыть неиспользуемые копии</button>
+    {% else %}
+      <span class="text-muted small">Показаны свои работы и копии, которые уже есть {% if schedule %}в этом СМГ{% else %}в применённом СМГ или в факте за выбранные даты{% endif %}.</span>
+      <button type="submit" name="action" value="toggle_inherited" class="btn btn-sm btn-outline-secondary">Показать остальные копии из родительского объекта</button>
+    {% endif %}
+  {% endif %}
+</div>
+{% endif %}
 <p>Выберите соответствие в справочнике или пропустите строку. Одинаковые должности и виды техники суммируются за каждый день. Пустые ячейки пропускаются, явный ноль учитывается.</p>
 {% if schedule %}
 <p>В черновике обновятся заполненные дни. Недостающие позиции из справочника добавятся в СМГ.</p>

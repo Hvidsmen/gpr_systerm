@@ -29,7 +29,7 @@ def resource_label(kind, item):
     return f'{item.name} · {marker}{getattr(group, "name", "")} #{item.pk}'
 
 
-def catalogs(user, obj):
+def catalogs(user, obj, *, inherited=None):
     units = aliases(user.company)
 
     def unit_key(value):
@@ -46,15 +46,20 @@ def catalogs(user, obj):
         return key
 
     choices = defaultdict(dict)
+    inherited = inherited or {}
     works = planning_works(ProjectWork.objects.filter(company=user.company,
         section__construction_object=obj, merged_source__isnull=True), user).select_related(
         'section', 'complex_object').prefetch_related(Prefetch('items',
         queryset=ProjectWorkItem.objects.filter(company=user.company)))
+    if inherited:
+        works = works.exclude(pk__in=[pk for pk, items in inherited.items() if not items])
     for work in works:
         place = work.complex_object.name if work.complex_object_id else ''
         path = f'{place or work.section.name} / {work.name}'
         category = 'комплекс' if work.kind == 'COMPOSITE' else 'работа'
         allowed = allowed_item_ids(work, user)
+        if work.pk in inherited:
+            allowed &= inherited[work.pk]
         if all(item.pk in allowed for item in work.items.all()):
             choices['work', unit_key(work.unit)][f'{path} · {work.unit or "без ед."} · {category} #{work.pk}'] = ('work', work, place)
         for item in work.items.all():
@@ -92,8 +97,8 @@ def auto_choice(row, options):
     return found
 
 
-def review(user, obj, payload, data=None):
-    choices, unit_key = catalogs(user, obj)
+def review(user, obj, payload, data=None, *, inherited=None):
+    choices, unit_key = catalogs(user, obj, inherited=inherited)
     if payload.get('daily'):
         # Daily cells belong to individual work items, never to their subtotal.
         for key, options in choices.items():
@@ -133,6 +138,9 @@ def review(user, obj, payload, data=None):
             matches = auto_choice(entry, options)
             suggested = matches[0] if len(matches) == 1 else ''
             selected = data.get(f'map_{index}', '') if data is not None else suggested
+            if kind == 'work' and payload.get('daily') and selected not in options and selected not in manual:
+                # Never echo a stale or out-of-scope work as a selected option.
+                selected = ''
             if kind == 'equipment' and selected not in options:
                 selected = ''
             skip = data is not None and data.get(f'skip_{index}') == 'on'
