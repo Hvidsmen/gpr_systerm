@@ -46,13 +46,44 @@ def selected_objects(user, filters):
     if filters.get("objects"):
         query = query.filter(pk__in=filters["objects"].values("pk"))
     result = list(query.order_by("project__name", "name", "pk"))
+    if filters.get("flat_objects"):
+        return result
     from .models import PlanningWorkspace
     selected_ids = {obj.pk for obj in result}
     subobjects = set(PlanningWorkspace.objects.filter(company=user.company, parent_gpr__construction_object_id__in=selected_ids, start_date__lte=filters['end'], end_date__gte=filters['start']).values_list('construction_object_id', flat=True))
-    return result if filters.get('flat_objects') else [obj for obj in result if obj.pk not in subobjects or obj.parent_id not in selected_ids]
+    return [obj for obj in result if obj.pk not in subobjects or obj.parent_id not in selected_ids]
+
+
+def schedule_sources(user, object_ids, start, end, *, selected=None):
+    """One applied SMG per object and month, or the pivot's explicitly selected revision."""
+    from .daily_schedule import bounds, overlay_schedules
+    from .models import DailySchedule
+
+    query = [selected] if selected else (
+        DailySchedule.objects.filter(
+            company=user.company, construction_object_id__in=object_ids,
+            status="APPLIED", month__gte=start.replace(day=1), month__lte=end,
+        ).prefetch_related("entries").order_by("construction_object_id", "month", "-revision", "-pk")
+    )
+    result = defaultdict(list)
+    seen = set()
+    for schedule in query:
+        key = (schedule.construction_object_id, schedule.month)
+        if key in seen:
+            continue
+        seen.add(key)
+        snapshot = overlay_schedules({"works": [], "resources": {}}, [schedule], start, end)
+        labels = {e.metadata.get("id"): e.label for e in schedule.entries.all() if e.kind == "work"}
+        for spec in snapshot.get("works", []):
+            if not spec.get("name"):
+                spec["name"] = labels.get(spec.get("id"), "Работа")
+        result[schedule.construction_object_id].append(Source(schedule, snapshot, *bounds(schedule.month)))
+    return result
 
 
 def select_sources(user, filters, objects):
+    if filters.get("mode") == "smg":
+        return schedule_sources(user, [obj.pk for obj in objects], filters["start"], filters["end"])
     from .report_projection import period_snapshot
     result = defaultdict(list)
     if filters.get("consolidated"):
@@ -102,7 +133,7 @@ def select_sources(user, filters, objects):
                     explicit, period_snapshot(explicit, filters["start"], filters["end"]), explicit.start_date, explicit.end_date
                 )
             ]
-    if filters.get('mode') != 'baseline':
+    if filters.get('mode') not in {'baseline', 'gpr'}:
         from .models import DailySchedule
         from .daily_schedule import overlay_schedules, bounds
         schedules = DailySchedule.objects.filter(company=user.company,construction_object__in=objects,status='APPLIED',month__lte=filters['end'],month__gte=filters['start'].replace(day=1)).select_related('source').defer('source__snapshot').prefetch_related('entries')
@@ -297,7 +328,8 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             object_id: [
                 Source(
                     source.version,
-                    overlay_snapshot(source.snapshot, user.company, start=start, end=end),
+                    overlay_snapshot(source.snapshot, user.company, start=start, end=end)
+                    if "works" in filters["sections"] else source.snapshot,
                     source.start,
                     source.end,
                     source.member,
@@ -399,7 +431,9 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
         key = (row["construction_object_id"], row["fuel_type"])
         resource_facts["fuel"][key][row["date"]] += row["actual_liters"]
         resource_facts["balance"][key][row["date"]] += row["actual_balance"]
-    if not plan_only:
+    # Each SMG has its own facts. Rolling them into a parent GPR as well
+    # would double count subobjects on the dashboard.
+    if not plan_only and filters.get("mode") != "smg":
         from .hierarchy_services import rollup_subobject_facts
         rollup_subobject_facts(user, objects, sources, start, end, work_facts, resource_facts, work_openings)
     if not plan_only:
@@ -531,7 +565,8 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                 start <= day <= end and actual_visible(work_id, day) for day, _, _ in work_facts[work_id]
             ):
                 if work_id not in work_specs:
-                    work_specs[work_id] = current_cost_shares(work_specification(work), work)
+                    spec = work_specification(work, items=work.items.all(), prices=actual_prices[work_id])
+                    work_specs[work_id] = current_cost_shares(spec, work)
         valuation_warnings=[]
         sections = []
         if "works" in filters["sections"]:
@@ -852,12 +887,12 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                 ):
                     text=f"План объекта v{source.version.version_number} пересогласован. Используется сохранённый раунд сводной версии."
                     warnings.append(text);warning_entries.append({'text':text,'url':''})
-        if not covered:
-            text="Согласованный план для выбранного периода отсутствует; план показан прочерком."
-            warnings.append(text);warning_entries.append({'text':text,'url':''})
-        elif len(covered) < len(all_days):
-            text=f"План покрывает {len(covered)} из {len(all_days)} дней периода."
-            warnings.append(text);warning_entries.append({'text':text,'url':''})
+        # The dashboard labels the missing SMG months next to each object.
+        if len(covered) < len(all_days) and filters.get("mode") != "smg":
+            text = (f"План покрывает {len(covered)} из {len(all_days)} дней периода." if covered
+                    else "Согласованный план для выбранного периода отсутствует; план показан прочерком.")
+            warnings.append(text)
+            warning_entries.append({"text": text, "url": ""})
         result.append(
             {
                 "object": obj,

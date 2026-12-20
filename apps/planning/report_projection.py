@@ -50,7 +50,7 @@ def period_snapshot(version, start, end, *, member=None, source_key="version"):
 def work_snapshot_spec(source, work_id):
     """Load one frozen work for historical detail, not the entire plan."""
     company = source.version.company
-    if connection.vendor != 'sqlite':
+    if connection.vendor != 'sqlite' or source.snapshot.get('daily_schedule_applied'):
         spec = next((spec for spec in source.snapshot.get('works', []) if spec['id'] == work_id), None)
         if not spec:return None
         from apps.works.live_catalogue import overlay_snapshot

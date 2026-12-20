@@ -7,7 +7,8 @@ from datetime import date, timedelta
 import json
 from decimal import Decimal
 from django.utils import timezone
-from apps.planning.report_services import build_matrix, days_between
+from apps.planning.report_services import build_matrix, days_between, select_sources, selected_objects
+from apps.planning.workspace_services import months_between
 from apps.works.models import ProjectWork, WorkPrice
 from apps.works.prices import rate_on
 
@@ -93,8 +94,17 @@ def build_dashboard(user, filters, today=None):
     cutoff = min(current_day, end)
     resource_cutoff = min(current_day - timedelta(days=1), end) if (start.year, start.month) == (current_day.year, current_day.month) else cutoff
     days = days_between(start, end)
+    smg = filters.get("mode", "smg") == "smg"
+    overrides = None
+    if smg:
+        # Use the same applied schedules for both matrices, including standalone
+        # schedules on subobjects. An empty mapping deliberately means no plan.
+        filters = {**filters, "mode": "smg", "flat_objects": True, "consolidated": None}
+        overrides = select_sources(user, filters, selected_objects(user, filters))
+    months = months_between(start, end) if smg else []
     report = build_matrix(
-        user, {**filters, "daily": True, "month": None, "dashboard_compact": True, "sections": ["works"]}
+        user, {**filters, "daily": True, "month": None, "dashboard_compact": True, "sections": ["works"]},
+        source_overrides=overrides,
     )
     log.warning("GPR revenue: work matrix ready %.1fs", perf_counter()-started)
     work_ids = {int(row["key"].split("-w")[1]) for obj in report["objects"]
@@ -114,6 +124,17 @@ def build_dashboard(user, filters, today=None):
     for obj in report["objects"]:
         rows = []
         sources = obj["sources"]
+        covered_months = {source.start for source in sources}
+        missing_smg = [month.strftime("%m.%Y") for month in months if month not in covered_months]
+        if smg:
+            plan_label = "СМГ" if sources else ""
+            if len(sources) == 1:
+                plan_label = f"СМГ {sources[0].start:%m.%Y} · ред. {sources[0].version.revision}"
+            if missing_smg:
+                plan_label = (plan_label + " · " if plan_label else "") + "Нет СМГ за " + ", ".join(missing_smg)
+        else:
+            versions = [f"v{s.version.version_number}" for s in sources if hasattr(s.version, "version_number")]
+            plan_label = "ГПР · " + ", ".join(versions) if versions else ""
         chosen = {
             day: next((s for s in sources if s.start <= day <= s.end), None)
             for day in days
@@ -168,6 +189,7 @@ def build_dashboard(user, filters, today=None):
                 )
             entry = {
                 "id": work_id,
+                "smg": smg,
                 "name": row["label"],
                 "unit": row["unit"],
                 "work": work,
@@ -202,6 +224,8 @@ def build_dashboard(user, filters, today=None):
             {
                 "object": obj["object"],
                 "name": obj["name"],
+                "missing_smg": missing_smg,
+                "plan_label": plan_label,
                 "rows": rows,
                 "groups": dict(sorted(groups.items(), key=lambda group: (-sum((row["plan"] or ZERO for row in group[1]), ZERO), group[0].casefold()))),
                 "warnings": obj["warnings"],
@@ -215,6 +239,9 @@ def build_dashboard(user, filters, today=None):
     total_daily = combined_daily(objects, days)
     data = {
         "objects": objects,
+        "smg": smg,
+        "partial_smg": smg and any(obj["missing_smg"] for obj in objects)
+                       and any(obj["plan"] is not None for obj in objects),
         "works": all_rows,
         "start": start,
         "end": end,
@@ -232,7 +259,8 @@ def build_dashboard(user, filters, today=None):
     if cutoff >= start:
         resource_report = build_matrix(
             user, {**filters, "start": start, "end": end, "daily": True,
-                   "month": None, "dashboard_compact": True, "sections": ["labor", "equipment", "fuel"]}
+                   "month": None, "dashboard_compact": True, "sections": ["labor", "equipment", "fuel"]},
+            source_overrides=overrides,
         )
         cutoff_index = (resource_cutoff - start).days
         for original in resource_report["objects"]:

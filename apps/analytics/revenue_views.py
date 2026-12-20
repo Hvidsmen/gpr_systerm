@@ -17,6 +17,15 @@ from .revenue_detail import work_detail
 
 def dashboard_form(request):
     params = request.GET.copy()
+    # Older saved links can identify a GPR solely by its version.
+    version_keys = [key for key in params if key.startswith("version_") or key == "consolidated"]
+    if not params.get("mode"):
+        params["mode"] = "gpr" if any(params[key] for key in version_keys) else "smg"
+    elif params["mode"] == "latest":
+        params["mode"] = "gpr"
+    if params["mode"] != "gpr":
+        for key in version_keys:
+            params.pop(key)
     today = timezone.localdate()
     default_start, default_end = today.replace(day=1), today.replace(
         day=monthrange(today.year, today.month)[1]
@@ -29,10 +38,14 @@ def dashboard_form(request):
             default_start, default_end = parent.start_date, parent.end_date
     params.setdefault("start", default_start.isoformat())
     params.setdefault("end", default_end.isoformat())
-    params.setdefault("mode", "latest")
     params.pop("month", None)
     params.setlist("sections", ["works", "labor", "equipment", "fuel"])
     form = MatrixReportForm(params, user=request.user)
+    form.fields["mode"].choices = [
+        ("smg", "СМГ"),
+        ("gpr", "ГПР"),
+        ("baseline", "Базовый ГПР"),
+    ]
     return params, form
 
 
@@ -84,7 +97,7 @@ class RevenueDashboard(View):
                 # The previous subtotal owner may have been hidden as a zero row.
                 for rows in obj["groups"].values():
                     rows[0]["section_total"] = metrics(combined_daily(rows, [cell["date"] for cell in data["daily"]]), data["cutoff"])
-                if obj["rows"]:
+                if obj["rows"] or obj["missing_smg"]:
                     visible_objects.append(obj)
             data["objects"] = visible_objects
             context.update(data)
@@ -109,7 +122,7 @@ class RevenueDashboard(View):
                 chart["objects"].append(
                     {
                         "name": obj["name"],
-                        "plan": float(obj["plan"] or 0),
+                        "plan": float(obj["plan"]) if obj["plan"] is not None else None,
                         "fact": float(obj["fact"]),
                         "url": obj["url"],
                     }
@@ -118,7 +131,7 @@ class RevenueDashboard(View):
                     chart["works"].append(
                         {
                             "name": row["name"] + " · " + obj["name"],
-                            "plan": float(row["plan"] or 0),
+                            "plan": float(row["plan"]) if row["plan"] is not None else None,
                             "fact": float(row["fact"]),
                             "url": row["url"],
                         }
@@ -151,7 +164,7 @@ class RevenueDashboard(View):
             def share_entry(key, name):
                 trend = chart["selections"][key]
                 return {"key": key, "name": name,
-                        "plan": next((v for v in reversed(trend["plan"]) if v is not None), 0),
+                        "plan": next((v for v in reversed(trend["plan"]) if v is not None), None),
                         "fact": next((v for v in reversed(trend["fact"]) if v is not None), 0)}
             chart["shares"] = []
             for obj in data["objects"]:
@@ -170,7 +183,7 @@ class RevenueDashboard(View):
                 trend = context["detail"]["days"]
                 chart["detail"] = {
                     "labels": [d["date"].strftime("%d.%m.%Y") for d in trend],
-                    "plan": [float(d["cumulative_plan"]) for d in trend],
+                    "plan": [float(d["cumulative_plan"]) if d["cumulative_plan"] is not None else None for d in trend],
                     "fact": [float(d["cumulative_fact"]) for d in trend],
                 }
             logging.getLogger("gpr.report").warning("GPR revenue: charts ready %.1fs; selections=%s", perf_counter()-started, len(chart["selections"]))
@@ -230,6 +243,7 @@ class RevenueExport(View):
                 "Выполнение периода, %",
                 "Отклонение на дату, ₽",
                 "Раздел", "Единица", "Объём: план периода", "Объём: план на дату", "Объём: факт на дату", "Объём: отклонение на дату",
+                "Источник плана",
             ]
         )
         for obj in data["objects"]:
@@ -250,10 +264,12 @@ class RevenueExport(View):
                                 "group", "unit", "volume_plan", "volume_plan_to_date", "volume_fact", "volume_deviation",
                             ]
                         ],
+                        obj["plan_label"],
                     ]
                 )
         resources = workbook.create_sheet("Ресурсы")
-        resources.append(["Дата среза", str(data["resource_cutoff"])])
+        resources.append(["Дата среза", str(data["resource_cutoff"]), "План",
+                          dict(form.fields["mode"].choices)[form.cleaned_data["mode"]]])
         resources.append(["Объект", "Ресурс", "План", "Факт", "Отклонение", "Единица"])
         for obj in data["resource_objects"]:
             for row in obj["rows"]:
@@ -267,6 +283,7 @@ class RevenueExport(View):
                         row["unit"],
                     ]
                 )
+        sheet.column_dimensions["O"].width = 45
         # Spreadsheet text remains literal even when user names begin with '='.
         for sheet in workbook:
             sheet.freeze_panes = "C3"

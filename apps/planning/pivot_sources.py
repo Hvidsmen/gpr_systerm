@@ -73,18 +73,8 @@ def sources(user,filters):
             snapshot=build_snapshot(version,validate_inputs=False) if version.status in {'DRAFT','REJECTED'} else period_snapshot(version,filters['start'],filters['end'])
             result[version.construction_object_id].append(Source(version,snapshot,version.start_date,version.end_date))
     elif kind=='smg':
-        from .daily_schedule import overlay_schedules,bounds
-        query=[selected] if selected else DailySchedule.objects.filter(company=user.company,construction_object_id__in=ids,status='APPLIED',month__gte=filters['start'].replace(day=1),month__lte=filters['end']).select_related('source').defer('source__snapshot').prefetch_related('entries').order_by('construction_object_id','month','-revision','-pk')
-        seen=set()
-        for schedule in query:
-            key=(schedule.construction_object_id,schedule.month)
-            if key in seen:continue
-            seen.add(key);start,end=bounds(schedule.month)
-            snapshot=overlay_schedules({'works':[],'resources':{}},[schedule],filters['start'],filters['end'])
-            labels={e.metadata.get('id'):e.label for e in schedule.entries.all() if e.kind=='work'}
-            for spec in snapshot.get('works',[]):
-                if not spec.get('name'):spec['name']=labels.get(spec.get('id'),'Работа')
-            result[schedule.construction_object_id].append(Source(schedule,snapshot,start,end))
+        from .report_services import schedule_sources
+        return schedule_sources(user, ids, filters['start'], filters['end'], selected=selected)
     return result
 
 

@@ -1,4 +1,20 @@
 (() => {
+  const filters = document.getElementById('revenue-filters');
+  if (filters) {
+    const versions = filters.querySelector('[data-gpr-versions]');
+    const {mode, objects, consolidated} = filters.elements;
+    function syncVersions() {
+      versions.hidden = versions.disabled = mode.value !== 'gpr';
+      const selected = new Set([...objects.selectedOptions].map(option => option.value));
+      versions.querySelectorAll('[data-version-object]').forEach(container => {
+        container.hidden = selected.size > 0 && !selected.has(container.dataset.versionObject);
+        container.querySelector('select').disabled = container.hidden || !!consolidated.value;
+      });
+    }
+    for (const field of [mode, objects, consolidated]) field.addEventListener('change', syncVersions);
+    window.addEventListener('pageshow', syncVersions);
+    syncVersions();
+  }
   const element = document.getElementById('revenue-data');
   if (!element) return;
   const data = JSON.parse(element.textContent);

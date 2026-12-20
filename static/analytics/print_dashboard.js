@@ -16,7 +16,7 @@
       const summary=document.createElement('p');summary.className='print-filter-summary';
       const labels=[];
       dashboard.querySelectorAll('#revenue-filters select,#revenue-filters input').forEach(field=>{
-        if(!field.name||field.type==='hidden'||field.type==='checkbox'&&!field.checked)return;
+        if(!field.name||field.matches(':disabled')||field.type==='hidden'||field.type==='checkbox'&&!field.checked)return;
         const label=dashboard.querySelector(`label[for="${field.id}"]`)?.textContent.trim();
         const value=field.tagName==='SELECT'?[...field.selectedOptions].filter(option=>option.value).map(option=>option.textContent.trim()).join(', '):field.value;
         if(label&&value)labels.push(`${label}: ${value}`);

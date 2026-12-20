@@ -42,7 +42,7 @@ class RevenueTests(TestCase):
         version = self.approve(self.create([self.simple]).baseline_version)
         DailyFact.objects.create(company=self.company, project_work=self.simple, date=JAN, actual_quantity=4)
         self.client.force_login(self.planner)
-        response = self.client.get(reverse("dashboard:revenue"), {"start": str(JAN), "end": str(END)})
+        response = self.client.get(reverse("dashboard:revenue"), {"mode": "gpr", "start": str(JAN), "end": str(END)})
         self.assertEqual(response.status_code, 200)
         key = f"work-{self.obj.pk}-{self.simple.pk}"
         trend = response.context["chart"]["selections"][key]
@@ -138,7 +138,7 @@ class RevenueTests(TestCase):
         report["works"] = [zero, visible]
         self.client.force_login(self.planner)
         with patch("apps.analytics.revenue_views.build_dashboard", return_value=report):
-            response = self.client.get(reverse("dashboard:revenue"), {"start": str(JAN), "end": str(END)})
+            response = self.client.get(reverse("dashboard:revenue"), {"mode": "gpr", "start": str(JAN), "end": str(END)})
         self.assertEqual(response.status_code, 200)
         rendered = response.context["objects"][0]["rows"][0]
         self.assertNotIn("sources", rendered)
@@ -155,13 +155,13 @@ class RevenueTests(TestCase):
             cell.update(plan=D(0), fact=D(0), plan_quantity=D(0), fact_quantity=D(0))
         self.client.force_login(self.planner)
         with patch("apps.analytics.revenue_views.build_dashboard", return_value=deepcopy(report)):
-            response = self.client.get(reverse("dashboard:revenue"), {"start": str(JAN), "end": str(END)})
+            response = self.client.get(reverse("dashboard:revenue"), {"mode": "gpr", "start": str(JAN), "end": str(END)})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["objects"], [])
         self.assertEqual(response.context["chart"]["shares"], [])
         row["daily"][0]["plan_quantity"] = D(1)
         with patch("apps.analytics.revenue_views.build_dashboard", return_value=report):
-            response = self.client.get(reverse("dashboard:revenue"), {"start": str(JAN), "end": str(END)})
+            response = self.client.get(reverse("dashboard:revenue"), {"mode": "gpr", "start": str(JAN), "end": str(END)})
         self.assertEqual(len(response.context["objects"][0]["rows"]), 1)
 
     def test_month_plan_and_cutoff_percentages_and_price_history(self):
@@ -358,7 +358,7 @@ class RevenueTests(TestCase):
         self.b.save(update_fields=["weight", "updated_at"])
         self.approve(self.create([self.composite]).baseline_version)
         self.client.force_login(self.planner)
-        dashboard = reverse("dashboard:revenue") + "?start=2026-01-01&end=2026-01-31"
+        dashboard = reverse("dashboard:revenue") + "?mode=gpr&start=2026-01-01&end=2026-01-31"
         response = self.client.get(dashboard)
         detail = reverse("works:work_detail", args=[self.composite.pk])
         link = detail + "?return_to=" + quote(dashboard) + "#work-structure"
@@ -374,7 +374,7 @@ class RevenueTests(TestCase):
         workspace = self.create([self.simple, self.composite])
         self.approve(workspace.baseline_version)
         self.client.force_login(self.planner)
-        params = {"start": str(JAN), "end": str(END), "work": self.composite.pk}
+        params = {"mode": "gpr", "start": str(JAN), "end": str(END), "work": self.composite.pk}
         response = self.client.get(reverse("dashboard:revenue"), params)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Разбор отклонения")
@@ -386,7 +386,7 @@ class RevenueTests(TestCase):
             self.client.get(reverse("dashboard:revenue"), params).status_code, 403
         )
         response = self.client.get(
-            reverse("dashboard:revenue_export"), {"start": str(JAN), "end": str(END)}
+            reverse("dashboard:revenue_export"), {"mode": "gpr", "start": str(JAN), "end": str(END)}
         )
         self.assertEqual(response.status_code, 200)
         workbook = load_workbook(BytesIO(response.content))
@@ -541,7 +541,7 @@ class RevenueTests(TestCase):
         self.client.force_login(self.planner)
         response = self.client.get(
             reverse("dashboard:revenue_export"),
-            {"start": str(JAN), "end": str(END), "works_q": "Simple"},
+            {"mode": "gpr", "start": str(JAN), "end": str(END), "works_q": "Simple"},
         )
         book = load_workbook(BytesIO(response.content))
         text = str(list(book["Выручка"].values))
