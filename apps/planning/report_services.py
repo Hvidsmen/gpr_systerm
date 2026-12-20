@@ -14,6 +14,7 @@ from apps.resources.models import Brigade, EquipmentType
 from apps.production.models import DailyFact, LaborFact, EquipmentFact, FuelFact
 from .models import GlobalPlanVersion
 from .workspace_services import months_between
+from .valuation import add_valuations, current_cost_shares, share_total
 
 ZERO = Decimal(0)
 
@@ -434,6 +435,7 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             idx = id(source)
             plan_index[idx] = {}
             for spec in source.snapshot.get("works", []):
+                spec = current_cost_shares(spec, work_catalog.get(spec["id"]))
                 work_specs.setdefault(spec["id"], spec)
                 plan_index[idx][spec["id"]] = {
                     "spec": spec,
@@ -524,11 +526,12 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             if historical_link and work_id not in work_specs and any(start<=day<=end and historical_link['start']<=day.isoformat()<=historical_link['end'] for day,_,_ in work_facts[work_id]):
                 inherited=work_specification(work)
                 inherited.update(history_source_object_id=historical_link['object_id'],history_end=historical_link['end'])
-                work_specs[work_id]=inherited
+                work_specs[work_id] = current_cost_shares(inherited, work)
             if work.section.construction_object_id == obj.pk and any(
                 start <= day <= end and actual_visible(work_id, day) for day, _, _ in work_facts[work_id]
             ):
-                work_specs.setdefault(work_id, work_specification(work))
+                if work_id not in work_specs:
+                    work_specs[work_id] = current_cost_shares(work_specification(work), work)
         valuation_warnings=[]
         sections = []
         if "works" in filters["sections"]:
@@ -536,9 +539,12 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
             for work_id, stored in work_specs.items():
                 spec = dict(stored)
                 work = work_catalog.get(work_id)
-                if spec['kind']=='COMPOSITE' and Decimal(str(spec.get('unit_price') or 0))>0 and sum((Decimal(str(item['weight'])) for item in spec.get('items',[])),ZERO)!=100:
+                if spec['kind']=='COMPOSITE' and Decimal(str(spec.get('unit_price') or 0))>0 and share_total(spec) != 100:
+                    percent = format(share_total(spec), '.2f').replace('.', ',')
                     valuation_warnings.append({
-                        'text':f"{spec['name']}: сумма долей стоимости работ должна быть 100%. Оценочная стоимость рассчитана по введённым долям; реальная стоимость по составляющим пока не распределена.",
+                        'text': (f"{spec['name']}: сумма долей стоимости работ должна быть 100%. "
+                                 f"Сейчас распределено {percent}%. Оценочная стоимость рассчитана "
+                                 "по введённым долям. Реальная стоимость по составляющим пока не распределена."),
                         'url':reverse('works:work_detail',args=[work_id]) if work else '',
                         'facility':spec.get('complex_object_name') or (
                             work.complex_object.name if work and work.complex_object_id else ''),
@@ -653,7 +659,6 @@ def build_matrix(user, filters, *, source_overrides=None, plan_only=False):
                             fact_amount, _, _ = aggregate(actual_money, dates, "sum")
                             cell["fact_amount"] = fact_amount
                             cell["delta_amount"] = fact_amount - cell["amount"] if fact_amount is not None and cell["amount"] is not None else None
-                from .valuation import add_valuations
                 add_valuations(row,children,spec,chosen,plan_index,work_id,actual_by_item,actual_prices,work,all_days,buckets,money,actual_money,plan_only,filters.get('money_basis','real'))
                 row['decomposition']={'complex_object_id':spec.get('complex_object_id') or (work.complex_object_id if work else None),'complex_object_name':spec.get('complex_object_name') or (work.complex_object.name if work and work.complex_object_id else None),'package_id':work_id,'package_name':spec['name'],'kind':spec['kind']}
                 group_label = (

@@ -3,6 +3,25 @@ from decimal import Decimal
 ZERO=Decimal(0)
 
 
+def current_cost_shares(spec, work):
+    """Use the same composition as the work card, without changing scheduled quantities."""
+    if spec['kind'] != 'COMPOSITE' or not work or work.kind != 'COMPOSITE':
+        return spec
+    archived = work.is_archived or (work.complex_object_id and work.complex_object.is_archived)
+    weights = {item.pk: item.weight for item in work.items.all() if archived or not item.is_archived}
+    # A schedule can contain only part of the package. Check the full catalogue
+    # total, but do not add unplanned components to the quantity calculation.
+    return dict(spec, cost_share_total=sum(weights.values(), ZERO), items=[
+        dict(item, weight=str(weights.get(item['id'], ZERO))) for item in spec.get('items', [])
+    ])
+
+
+def share_total(spec):
+    if 'cost_share_total' in spec:
+        return spec['cost_share_total']
+    return sum((Decimal(str(item['weight'])) for item in spec.get('items', [])), ZERO)
+
+
 def weighted_value(spec, quantities, price):
     if spec['kind']=='SIMPLE':return quantities.get(None,ZERO)*price
     return sum((quantities.get(item['id'],ZERO)*price*Decimal(str(item['weight']))/100/Decimal(str(item['norm'])) for item in spec.get('items',[]) if Decimal(str(item['norm']))>0),ZERO)
@@ -25,12 +44,12 @@ def add_valuations(row,children,spec,chosen,plan_index,work_id,actual_by_item,ac
         facts={i['id']:actual_by_item[i['id']].get(day,ZERO) for i in current.get('items',[])}
         estimated_plan[day]=weighted_value(current,quantities,rate) if real_plan.get(day) is not None else None
         estimated_fact[day]=weighted_value(current,facts,fact_rate) if day in real_fact else None
+        valid_weights = share_total(current) == 100
         for item in current.get('items',[]):
             if item['id'] not in item_money:item_money[item['id']]=({}, {}, {}, {})
             a,b,c,d=item_money[item['id']]
             ratio=Decimal(str(item['weight']))/100/Decimal(str(item['norm']))
             weight=Decimal(str(item['weight']))/100
-            valid_weights=sum((Decimal(str(i['weight'])) for i in current.get('items',[])),ZERO)==100
             c[day]=real_plan[day]*weight if real_plan.get(day) is not None and (valid_weights or real_plan[day]==0) else None
             d[day]=real_fact[day]*weight if real_fact.get(day) is not None and (valid_weights or real_fact[day]==0) else None
             a[day]=quantities[item['id']]*rate*ratio if real_plan.get(day) is not None else None

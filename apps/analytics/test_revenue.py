@@ -311,6 +311,40 @@ class RevenueTests(TestCase):
         with self.assertRaises(ValidationError):
             change_price(self.planner, work.pk, D(-1), date(2027, 1, 1))
 
+    def test_dashboard_uses_corrected_shares_after_applied_schedule(self):
+        from apps.planning.daily_schedule import create
+        from apps.planning.models import DailySchedule
+
+        self.b.weight = 50
+        self.b.save(update_fields=["weight"])
+        version = self.approve(self.create([self.composite]).baseline_version)
+        schedule = create(self.planner, version, JAN)
+        DailySchedule.objects.filter(pk=schedule.pk).update(status="APPLIED")
+        entry = schedule.entries.get(kind="work")
+        original = deepcopy(entry.metadata)
+        before = build_dashboard(self.planner, self.data())["objects"][0]
+        self.assertTrue(any("90,00%" in text for text in before["warnings"]))
+        self.b.weight = 60
+        self.b.save(update_fields=["weight"])
+        after = build_dashboard(self.planner, self.data())["objects"][0]
+        self.assertFalse(any("сумма долей" in text for text in after["warnings"]))
+        self.assertEqual(before["plan"], after["plan"])
+        entry.refresh_from_db()
+        self.assertEqual(entry.metadata, original)
+
+    def test_dashboard_shares_exclude_archived_components(self):
+        self.approve(self.create([self.composite]).baseline_version)
+        self.a.weight = 100
+        self.a.save(update_fields=["weight"])
+        self.b.is_archived = True
+        self.b.save(update_fields=["is_archived"])
+        report = build_dashboard(self.planner, self.data())["objects"][0]
+        self.assertFalse(any("сумма долей" in text for text in report["warnings"]))
+        self.a.weight = 40
+        self.a.save(update_fields=["weight"])
+        report = build_dashboard(self.planner, self.data())["objects"][0]
+        self.assertTrue(any("сумма долей" in text for text in report["warnings"]))
+
     def test_warning_links_to_structure_and_back_with_filters(self):
         from apps.works.models import ComplexObject
         from django.utils.html import escape
