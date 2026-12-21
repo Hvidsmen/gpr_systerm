@@ -39,6 +39,8 @@ class ComplexObjectDetailTests(TestCase):
         self.assertNotContains(response,'Удалить комплексный объект целиком')
         self.assertEqual(self.client.post(self.url,{'name':'Запрет'}).status_code,403)
         user.role=Role.objects.get(code='PLANNER');user.save()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        user.assigned_objects.add(other_object)
         self.assertEqual(self.client.get(self.url).status_code,404)
 
     def test_table_tree_switch_preserves_preference_and_composition(self):

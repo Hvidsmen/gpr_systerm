@@ -71,4 +71,6 @@ class GroupConversionTests(TestCase):
         self.client.force_login(user)
         self.assertEqual(self.client.get(reverse('works:group_conversion',args=['object',self.facility.pk])).status_code,403)
         user.role=Role.objects.get(code='PLANNER');user.save()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        user.assigned_objects.add(other_object)
         self.assertEqual(self.client.get(reverse('works:group_conversion',args=['object',self.facility.pk])).status_code,404)

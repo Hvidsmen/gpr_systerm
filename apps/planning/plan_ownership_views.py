@@ -16,7 +16,10 @@ class PlannerForm(forms.Form):
         self.fields['planner'].queryset = eligible_planners(owner)
         self.fields['planner'].initial = owner.planner_id
         self.fields['planner'].widget.attrs['class'] = 'form-select'
-        self.fields['planner'].help_text = 'Показываются активные планировщики, которым назначен объект плана.'
+        self.fields['planner'].help_text = (
+            'Сначала показаны планировщики, которым назначен этот объект, затем планировщики '
+            'с доступом ко всем объектам компании.'
+        )
 
 
 class PlannerAssign(View):

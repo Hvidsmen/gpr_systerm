@@ -74,6 +74,42 @@ class AccessGroupTests(TestCase):
         with self.assertRaises(ValidationError):
             self.group.assigned_objects.add(foreign)
 
+    def test_planner_clearing_both_lists_opens_company_scope_for_all_group_members(self):
+        from apps.projects.models import Project, ConstructionObject
+        from core.permissions import planner_fact_object_allowed, scope_queryset, role_codes
+        project = Project.objects.create(company=self.company, name='КТП')
+        site = ConstructionObject.objects.create(company=self.company, project=project, name='КТП')
+        sub = ConstructionObject.objects.create(company=self.company, project=project, name='Бурводстрой',
+                                                parent=site, is_external=True)
+        other = Project.objects.create(company=self.other, name='Другая компания')
+        foreign = ConstructionObject.objects.create(company=self.other, project=other, name='Чужой объект')
+        observer = AccessGroup.objects.create(company=self.company, role=Role.objects.get(code='OBSERVER'),
+                                              name='Наблюдатель')
+        writer = User.objects.create_user(username='combined-planner', company=self.company)
+        writer.access_groups.set([self.group, observer])
+        self.user.access_groups.add(self.group)
+        self.group.assigned_objects.add(site)
+        self.assertFalse(planner_fact_object_allowed(writer, sub))
+        url = reverse('accounts:access_group_edit', args=[self.group.pk])
+        data = {'name': self.group.name, 'role': self.role.pk, 'members': [writer.pk, self.user.pk]}
+        self.assertRedirects(self.client.post(url, data), self.url)
+        page = self.client.get(self.url, {'q': self.group.name})
+        self.assertContains(page, 'Без ограничения по объектам')
+        self.assertNotContains(page, 'Объекты не назначены')
+        self.assertNotContains(page, 'Доступ к объектам закрыт')
+        self.user.refresh_from_db()
+        writer.refresh_from_db()
+        self.assertCountEqual(scope_queryset(ConstructionObject.objects.all(), self.user), [site, sub])
+        self.assertEqual(role_codes(writer), {'PLANNER', 'OBSERVER'})
+        self.assertTrue(planner_fact_object_allowed(writer, sub))
+        self.assertTrue(planner_fact_object_allowed(writer, site))
+        self.assertFalse(planner_fact_object_allowed(writer, foreign))
+        self.assertFalse(planner_fact_object_allowed(self.user, site))
+        self.assertRedirects(self.client.post(url, {**data, 'production_additional_objects': [sub.pk]}), self.url)
+        self.assertTrue(planner_fact_object_allowed(writer, sub))
+        self.assertFalse(planner_fact_object_allowed(writer, site))
+        self.assertContains(self.client.get(self.url), 'Дополнительные объекты производства')
+
     def test_empty_mechanization_group_is_presented_as_company_wide(self):
         from apps.projects.models import Project, ConstructionObject
         from core.permissions import scope_queryset

@@ -43,7 +43,9 @@ class SMGDeleteTests(TestCase):
     def test_manager_foreign_company_and_unassigned_planner_cannot_delete(self):
         token=self.token();self.client.force_login(self.manager)
         self.assertEqual(self.confirm(token).status_code,403)
-        self.client.force_login(self.planner);self.planner.assigned_objects.clear()
+        self.client.force_login(self.planner)
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         self.assertEqual(self.client.post(self.url,{'preview_token':token,'confirm':'1'}).status_code,404)
         foreign=fixtures.Company.objects.create(name='Foreign deletion')
         user=User.objects.create_user(username='foreign-delete-admin',company=foreign,role=Role.objects.get(code='ADMIN'))

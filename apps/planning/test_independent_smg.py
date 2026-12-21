@@ -99,7 +99,8 @@ class IndependentSMGTests(TestCase):
 
     def test_scope_and_invalid_reference(self):
         schedule=self.schedule()
-        self.planner.assigned_objects.clear()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         for name in ['daily_schedule_detail','smg_reference','smg_revise']:
             response=self.client.get(reverse('planning:'+name,args=[schedule.pk]))
             self.assertEqual(response.status_code,404)

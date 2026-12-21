@@ -88,7 +88,8 @@ class WorkResourceTests(TestCase):
     def test_invalid_cross_work_dates_and_hours_are_rejected(self):
         for values in [{'hours_per_shift':13},{'count':0},{'work':self.simple,'work_item':self.a},{'end_date':date(2026,2,1)}]:
             with self.subTest(values=values),self.assertRaises(ValidationError):self.assignment(self.version,**values)
-        self.planner.assigned_objects.clear()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         with self.assertRaises(PermissionDenied):service.save(self.planner,self.version,WorkResourceAssignment())
         self.assertEqual(self.client.get(reverse('planning:work_resources_gpr',args=[self.version.pk])).status_code,404)
 

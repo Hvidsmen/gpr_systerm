@@ -118,12 +118,12 @@ def ensure(company,key,**defaults):
 
 def visible(user):
     require_roles(user,ASSIGNABLE_ROLES)
-    from core.permissions import scope_queryset
+    from core.permissions import object_scope_is_unrestricted, scope_queryset
     q=scope_queryset(WorkTask.objects.all(),user)
     from core.permissions import CATALOG_MANAGER_ROLES
     if role_code(user) in CATALOG_MANAGER_ROLES:
         return q.filter(Q(kind='TRAINING',assigned_to=user)|Q(kind='CATALOGUE',target_role=role_code(user))|Q(kind='MANUAL',key__startswith='zup-schedule-change:',target_role=role_code(user))).filter(Q(assigned_to=user)|Q(assigned_to__isnull=True))
-    if role_code(user)=='PLANNER':
+    if role_code(user)=='PLANNER' and not object_scope_is_unrestricted(user):
         q=q.filter(Q(construction_object__in=user.assigned_objects.filter(company=user.company))|Q(construction_object__isnull=True))
     codes=role_codes(user)
     from core.permissions import can_handle_pass_tasks

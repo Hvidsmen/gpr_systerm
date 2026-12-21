@@ -83,7 +83,7 @@ def invitation_identities(guids):
 class AccessForm(forms.Form):
     access_groups=forms.ModelMultipleChoiceField(label='Группа доступа (можно несколько)',queryset=AccessGroup.objects.none(),required=False,widget=forms.SelectMultiple(attrs={'class':'form-select'}),help_text='Можно выбрать несколько групп: их роли и объекты будут объединены.')
     role=forms.ModelChoiceField(label='Роль в ГПР',queryset=Role.objects.none(),required=False,widget=forms.Select(attrs={'class':'form-select'}))
-    objects=forms.ModelMultipleChoiceField(label='Объекты / субобъекты',help_text='Для планировщика, мастера и диспетчеров доступ ограничен назначенными объектами; пустой список означает отсутствие доступа. Руководящие роли видят все объекты компании. При выборе группы права наследуются.',queryset=ConstructionObject.objects.none(),required=False,widget=forms.SelectMultiple(attrs={'class':'form-select'}))
+    objects=forms.ModelMultipleChoiceField(label='Объекты / субобъекты',queryset=ConstructionObject.objects.none(),required=False,widget=forms.SelectMultiple(attrs={'class':'form-select'}))
     production_additional_objects=forms.ModelMultipleChoiceField(label='Производство: дополнительные объекты без ежедневных заданий',queryset=ConstructionObject.objects.none(),required=False)
     def __init__(self,*args,company,**kwargs):
         source=args[0] if args else kwargs.get('data')

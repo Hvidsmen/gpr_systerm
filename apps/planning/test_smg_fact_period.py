@@ -108,11 +108,15 @@ class MeetingFactPeriodTests(TestCase):
 
     def test_planner_observer_import_rechecks_assignment_and_roles_on_apply(self):
         planning, observers = self.login_planner_observer()
+        planning.assigned_objects.clear()
         data, _ = self.preview()
-        planning.assigned_objects.remove(self.obj)
+        other = ConstructionObject.objects.create(
+            company=self.company, project=self.obj.project, name="Other assignment",
+        )
+        planning.assigned_objects.add(other)
         self.assertIn(self.client.post(self.url, data).status_code, (403, 404))
         self.assert_no_changes()
-        planning.assigned_objects.add(self.obj)
+        planning.assigned_objects.clear()
         self.planner.access_groups.remove(observers)
         self.assertEqual(self.client.post(self.url, data).status_code, 403)
         self.assert_no_changes()

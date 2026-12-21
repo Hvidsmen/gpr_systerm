@@ -8,7 +8,7 @@ from apps.planning.models import PlanningWorkspace,GlobalPlanVersion,DailySchedu
 from apps.planning.workspace_services import WorkspaceService
 from apps.planning.report_services import selected_objects
 from apps.planning.workspace_forms import WorkspaceForm
-from core.permissions import scope_queryset
+from core.permissions import require_planning_object, scope_queryset
 
 
 class PlannerScopeTests(TestCase):
@@ -45,8 +45,39 @@ class PlannerScopeTests(TestCase):
         self.assertEqual(self.client.get(reverse('planning:daily_schedule_detail',args=[schedule.pk])).status_code,404)
         self.assertEqual(self.client.post(reverse('planning:daily_schedule_apply',args=[schedule.pk])).status_code,404)
         self.planner.assigned_objects.clear()
-        self.assertFalse(scope_queryset(PlanningWorkspace.objects.all(),self.planner).exists())
-        self.assertEqual(self.client.get(reverse('planning:workspace_detail',args=[self.a.pk])).status_code,404)
+        self.assertCountEqual(scope_queryset(PlanningWorkspace.objects.all(),self.planner),[self.a,self.b])
+        self.assertEqual(self.client.get(reverse('planning:workspace_detail',args=[self.a.pk])).status_code,200)
+        self.assertEqual(self.client.get(reverse('planning:daily_schedule_detail',args=[schedule.pk])).status_code,200)
+
+    def test_empty_selection_keeps_company_boundary_and_stops_at_first_assignment(self):
+        company = Company.objects.create(name='Other company')
+        project = Project.objects.create(company=company, name='Outside project')
+        foreign = ConstructionObject.objects.create(company=company, project=project, name='Outside site')
+        self.planner.assigned_objects.clear()
+        self.assertCountEqual(scope_queryset(ConstructionObject.objects.all(), self.planner),
+                              [self.allowed, self.denied])
+        require_planning_object(self.planner, self.denied.pk)
+        with self.assertRaises(PermissionDenied):
+            require_planning_object(self.planner, foreign.pk)
+        self.planner.production_additional_objects.add(self.allowed)
+        with self.assertRaises(PermissionDenied):
+            require_planning_object(self.planner, self.allowed.pk)
+        self.planner.assigned_objects.add(self.allowed)
+        require_planning_object(self.planner, self.allowed.pk)
+        with self.assertRaises(PermissionDenied):
+            require_planning_object(self.planner, self.denied.pk)
+
+    def test_planner_sees_own_task_on_any_site_when_both_lists_empty(self):
+        from apps.planning.models import WorkTask
+        from apps.planning.task_services import visible
+        task = WorkTask.objects.create(company=self.company, kind='MANUAL', key='planner-scope',
+                                       title='Уточнить план', assigned_to=self.planner,
+                                       construction_object=self.denied)
+        self.assertNotIn(task, visible(self.planner))
+        self.planner.assigned_objects.clear()
+        self.assertIn(task, visible(self.planner))
+        self.planner.assigned_objects.add(self.allowed)
+        self.assertNotIn(task, visible(self.planner))
 
 
     def test_overview_uses_target_assignments_when_admin_impersonates(self):

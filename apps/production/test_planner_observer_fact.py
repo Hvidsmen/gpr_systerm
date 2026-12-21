@@ -96,8 +96,16 @@ class PlannerObserverFactTests(PlannerFactSetup, TestCase):
 
     def test_edit_lock_claim_and_save_while_acting_as_planner(self):
         writer = self.login('PLANNER', 'OBSERVER')
+        self.obj.parent = self.other
+        self.obj.save(update_fields=['parent'])
+        writer.access_groups.get(role__code='PLANNER').assigned_objects.clear()
         self.client.force_login(self.users['ADMIN'])
         self.assertEqual(self.client.post(reverse('accounts:impersonation_start', args=[writer.pk])).status_code, 302)
+        page = self.client.get(self.url, self.params())
+        self.assertContains(page, 'Ввод доступен')
+        self.assertContains(page, 'Загрузить факт из Excel')
+        self.assertContains(page, 'data-readonly="0"')
+        self.assertContains(self.client.get(self.url, self.params(obj=self.other)), 'Ввод доступен')
         scope = dict(self.params(), session=str(uuid4()), actor_id=writer.pk, company_id=self.company.pk)
         poll = self.post_json('production_live', **scope)
         self.assertEqual(poll.status_code, 200)
@@ -120,7 +128,7 @@ class PlannerObserverFactTests(PlannerFactSetup, TestCase):
         self.assertEqual(self.post_json('production_links', **scope).status_code, 403)
         self.assertEqual(self.post_json('production_batch_save', **scope, rows=[{'kind': 'labor'}]).status_code, 400)
         self.assertContains(self.client.get(self.url, self.params()), 'Ввод доступен')
-        writer.access_groups.get(role__code='PLANNER').assigned_objects.remove(self.obj)
+        writer.access_groups.get(role__code='PLANNER').assigned_objects.set([self.other])
         for route in ('production_live', 'work_claims', 'production_batch_save'):
             with self.subTest(route=route):
                 result = self.post_json(route, **scope, key=f'work:{self.work.pk}', action='take', rows=[])
@@ -149,6 +157,21 @@ class PlannerObserverFactTests(PlannerFactSetup, TestCase):
         self.assertNotContains(page, 'Ввод и повторные исправления доступны')
         self.assertEqual(self.client.post(self.url, self.resource_payload(obj=self.other)).status_code, 403)
         self.assertFalse(LaborFact.objects.exists())
+
+    def test_empty_lists_cover_company_and_extra_assignment_narrows_fact_scope(self):
+        user = self.login('OBSERVER', 'PLANNER')
+        group = user.access_groups.get(role__code='PLANNER')
+        group.assigned_objects.clear()
+        self.assertContains(self.client.get(self.url, self.params()), 'Ввод доступен')
+        self.assertContains(self.client.get(self.url, self.params(obj=self.other)), 'Ввод доступен')
+        data = self.resource_payload()
+        group.production_additional_objects.add(self.other)
+        self.assertContains(self.client.get(self.url, self.params()), 'Только просмотр')
+        self.assertEqual(self.client.post(self.url, data).status_code, 403)
+        self.assertContains(self.client.get(self.url, self.params(obj=self.other)), 'Ввод доступен')
+        group.production_additional_objects.clear()
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.assertEqual(LaborFact.objects.get(construction_object=self.obj).actual_workers, 5)
 
     def test_additional_internal_assignment_is_editable(self):
         self.obj.is_external = False

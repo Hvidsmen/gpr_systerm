@@ -108,10 +108,12 @@ def is_planner_observer(user):
     return {'PLANNER', 'OBSERVER'} <= codes and 'ADMIN' not in codes
 
 
-def has_production_assignment(user, obj):
-    """Observer visibility is company-wide. Writing requires an explicit assignment."""
-    if not user.company_id or obj.company_id != user.company_id:
+def planner_fact_object_allowed(user, obj):
+    """Observer visibility alone never grants entry. Both empty lists mean all company sites."""
+    if not is_planner_observer(user) or not user.company_id or obj.company_id != user.company_id:
         return False
+    if object_scope_is_unrestricted(user):
+        return True
     assignments = user.assigned_objects.all() | user.production_additional_objects.all()
     return assignments.filter(pk=obj.pk, company_id=user.company_id).exists()
 
@@ -120,7 +122,7 @@ def require_day_entry(user, obj, roles=FACT_ROLES, *, employee_details=False):
     """Keep regular editor permissions and limit the extra grant to this object."""
     if not is_planner_observer(user):
         return require_roles(user, roles)
-    if not has_production_assignment(user, obj):
+    if not planner_fact_object_allowed(user, obj):
         raise PermissionDenied('Для ввода факта объект должен быть назначен пользователю.')
     if employee_details and obj.is_external:
         raise PermissionDenied('На внешнем объекте вводится численность по должностям.')
@@ -154,13 +156,13 @@ def require_global_action(user, action):
 
 
 PRODUCTION_DISPATCHERS = {'DISPATCHER', 'MECHANIZATION_DISPATCHER', 'ALL_FACT_DISPATCHER'}
-EMPTY_OBJECT_SCOPE_MEANS_ALL = {'MECHANIZATION_DISPATCHER'}
+EMPTY_OBJECT_SCOPE_MEANS_ALL = {'MECHANIZATION_DISPATCHER', 'PLANNER'}
 
 
 def object_scope_is_unrestricted(user, codes=None):
-    """Mechanization without an explicit object selection works company-wide."""
+    """With neither main nor extra assignments these roles cover the company."""
     codes = role_codes(user) if codes is None else codes
-    if codes.isdisjoint(EMPTY_OBJECT_SCOPE_MEANS_ALL):
+    if codes.isdisjoint(EMPTY_OBJECT_SCOPE_MEANS_ALL) or not user.company_id:
         return False
     company = user.company
     return (
@@ -645,5 +647,10 @@ def check_route(user, match, method):
 
 
 def require_planning_object(user, object_id):
-    if 'PLANNER' in role_codes(user) and not user.assigned_objects.filter(company=user.company, pk=object_id).exists():
+    codes = role_codes(user)
+    if 'PLANNER' not in codes:
+        return
+    from apps.projects.models import ConstructionObject
+    objects = ConstructionObject.objects if object_scope_is_unrestricted(user, codes) else user.assigned_objects
+    if not user.company_id or not objects.filter(company_id=user.company_id, pk=object_id).exists():
         raise PermissionDenied('Объект не назначен планировщику. Обратитесь к администратору.')

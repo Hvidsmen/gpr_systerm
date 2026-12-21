@@ -136,6 +136,9 @@ class PivotSourceTests(TestCase):
         self.assertEqual(self.client.get(reverse('planning:pivot_report_list'),self.params('object',plan)|{'export':'xlsx'}).status_code,200)
     def test_unknown_version_and_changed_scope_are_rejected(self):
         response=self.client.get(reverse('planning:pivot_report_list'),{'plan_type':'smg','plan_version':'999999'});self.assertIn('plan_version',response.context['form'].errors)
-        self.planner.assigned_objects.clear();response=self.client.get(reverse('planning:pivot_report_list'),self.params('gpr',self.version));self.assertIn('plan_version',response.context['form'].errors)
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
+        response=self.client.get(reverse('planning:pivot_report_list'),self.params('gpr',self.version))
+        self.assertIn('plan_version',response.context['form'].errors)
     def test_selected_version_sets_period_if_not_given_and_friendly_months(self):
         response=self.page({'plan_type':'gpr','plan_version':self.version.pk});self.assertEqual(str(response.context['form']['start'].value()),'2026-01-01');self.assertContains(response,'Январь 2026')

@@ -2,6 +2,18 @@
 from .models import AccessGroup
 
 
+def configure_object_fields(form, objects_name):
+    form.fields[objects_name].label = 'Основные объекты'
+    form.fields[objects_name].help_text = (
+        'По основным объектам диспетчер получает ежедневные задания. '
+        'Для планировщика и диспетчера по механизации оба пустых списка означают доступ ко всем объектам компании в пределах роли.'
+    )
+    form.fields['production_additional_objects'].help_text = (
+        'Дополнительные объекты учитываются при вводе производственного факта без ежедневных заданий. '
+        'Основные объекты здесь можно не повторять.'
+    )
+
+
 def configure_access(form, company, objects_name):
     groups = list(AccessGroup.objects.filter(company=company).select_related('role').prefetch_related('assigned_objects','production_additional_objects'))
     form.fields['access_groups'].queryset = AccessGroup.objects.filter(company=company)
@@ -10,9 +22,7 @@ def configure_access(form, company, objects_name):
     form.fields['role'].label = 'Роль'
     form.fields['role'].empty_label = 'Выберите роль'
     form.fields['role'].help_text = 'Определяет доступные разделы и действия.'
-    form.fields[objects_name].label = 'Основные объекты · с ежедневными заданиями'
-    form.fields[objects_name].help_text = 'По этим объектам диспетчер заполняет факт и получает ежедневные задания. Для диспетчера по механизации оба пустых списка означают доступ ко всем объектам компании без ежедневных заданий.'
-    form.fields['production_additional_objects'].help_text = 'Можно просматривать и изменять факт, сотрудников, связи и акты, но ежедневные задания по этим объектам не создаются. Для диспетчера по механизации оба пустых списка означают доступ ко всем объектам.'
+    configure_object_fields(form, objects_name)
     form.group_options = {
         'groups': [{'id': group.pk, 'name': group.name, 'role': group.role_id, 'role_name': group.role.name, 'objects': [obj.pk for obj in group.assigned_objects.all()], 'production_additional_objects': [obj.pk for obj in group.production_additional_objects.all()]} for group in groups],
         'roles': {str(role.pk): role.code for role in form.fields['role'].queryset},

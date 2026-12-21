@@ -90,7 +90,9 @@ class PlanWorkbenchTests(TestCase):
         other=User.objects.create_user(username='other-workbench-manager',company=self.company,role=Role.objects.get(code='MANAGER'))
         self.client.force_login(other)
         self.assertEqual(self.client.post(self.url,{'action':'add_table_resource','kind':'labor','brigade':self.brigade.pk}).status_code,403)
-        self.client.force_login(self.planner);self.planner.assigned_objects.clear()
+        self.client.force_login(self.planner)
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         self.assertEqual(self.client.post(self.url,{'action':'add_table_resource','kind':'labor','brigade':self.brigade.pk}).status_code,404)
 
     def test_common_smg_branch_adds_only_selected_work(self):

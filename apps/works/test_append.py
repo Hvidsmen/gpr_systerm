@@ -98,7 +98,8 @@ class AppendTests(TestCase):
         self.assertEqual(self.composite.items.count(),3)
 
     def test_denied_objects_and_legacy_target_fail_without_changing_data(self):
-        self.planner.assigned_objects.clear()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         form=AppendForm({'target':self.composite.pk,f'norm_{self.simple.pk}':'2',f'profile_{self.simple.pk}':self.profile.pk},user=self.planner,works=[self.simple])
         self.assertFalse(form.is_valid());self.assertIn('target',form.errors)
         self.planner.assigned_objects.add(self.obj)

@@ -54,7 +54,8 @@ class CostSharesTests(TestCase):
         self.a.refresh_from_db();self.assertEqual(self.a.weight,30)
 
     def test_scope_and_read_only_roles(self):
-        self.planner.assigned_objects.clear()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         self.assertEqual(self.post_confirmed(self.url,self.data()).status_code,404)
         self.planner.role=Role.objects.get(code='OBSERVER');self.planner.save()
         self.assertEqual(self.post_confirmed(self.url,self.data()).status_code,403)

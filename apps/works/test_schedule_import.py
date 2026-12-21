@@ -100,10 +100,16 @@ class ScheduleImportTests(TestCase):
     def test_company_and_assignment_scope_rechecked_on_confirmation(self):
         token=self.preview().context['token']
         self.user.role=Role.objects.get(code='PLANNER');self.user.save()
-        form=ImportForm(user=self.user)
+        params = {'construction_object': self.obj.pk}
+        self.assertIn(self.section, ImportForm(params, user=self.user).fields['section'].queryset)
+        # Access to all sites does not grant administrator-only catalogue import.
+        self.assertEqual(self.client.post(self.url, {'action':'confirm','token':token}).status_code, 403)
+        other = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.user.assigned_objects.add(other)
+        form=ImportForm(params, user=self.user)
         self.assertFalse(form.fields['section'].queryset.exists())
         response=self.client.post(self.url,{'action':'confirm','token':token})
-        self.assertContains(response,'больше недоступен')
+        self.assertEqual(response.status_code, 403)
         self.assertFalse(ProjectWork.objects.exists())
 
     def test_observer_cannot_import(self):

@@ -11,7 +11,7 @@ from .forms import ProjectForm, ConstructionObjectForm, SectionForm
 
 
 from core.mixins import CompanyScopedMixin
-from core.permissions import scope_queryset, role_code
+from core.permissions import object_scope_is_unrestricted, scope_queryset, role_code
 
 class ProjectListView(CatalogueExcelMixin, CompanyScopedMixin, ListView):
     model = Project
@@ -60,7 +60,7 @@ class ProjectDeleteView(CompanyScopedMixin, DeleteView):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        if role_code(self.request.user) == 'PLANNER':
+        if role_code(self.request.user) == 'PLANNER' and not object_scope_is_unrestricted(self.request.user):
             # Deleting a project would cascade into every object, including hidden ones.
             other_objects = ConstructionObject.objects.filter(company=self.request.user.company).exclude(pk__in=self.request.user.assigned_objects.values('pk'))
             queryset = queryset.exclude(construction_objects__in=other_objects)

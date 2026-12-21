@@ -17,7 +17,7 @@ from django.utils import timezone
 from django.views import View
 from core.mixins import CompanyRequiredMixin
 from core.permissions import (
-    DISPATCHER_ROLES, FACT_ROLES, has_production_assignment, is_planner_observer, require_day_entry,
+    DISPATCHER_ROLES, FACT_ROLES, planner_fact_object_allowed, is_planner_observer, require_day_entry,
     role_code, scope_queryset,
 )
 from apps.resources.models import Employee, Equipment,Brigade,EquipmentType
@@ -376,7 +376,7 @@ class DispatcherDayView(CompanyRequiredMixin,View):
             require_day_entry(request.user, obj)
             context['editable'] = True
         elif is_planner_observer(request.user):
-            context['editable'] = has_production_assignment(request.user, obj)
+            context['editable'] = planner_fact_object_allowed(request.user, obj)
         if obj.is_external:
             from .external_navigation import external_steps
             context['external_steps'] = external_steps(obj, day, allowed)

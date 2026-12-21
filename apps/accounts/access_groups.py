@@ -7,8 +7,9 @@ from django.db import transaction
 from django.db.models.signals import post_save, m2m_changed, pre_save
 from django.dispatch import receiver
 from django.shortcuts import get_object_or_404, redirect, render
-from core.permissions import require_roles, ASSIGNABLE_ROLES
+from core.permissions import ASSIGNABLE_ROLES, EMPTY_OBJECT_SCOPE_MEANS_ALL, PRODUCTION_DISPATCHERS, require_roles
 from core.fixture_loading import is_loading_fixture
+from .access_presentation import configure_object_fields
 from .models import AccessGroup, User
 
 
@@ -153,8 +154,10 @@ class GroupForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.instance.company = company
         self.fields['role'].queryset = self.fields['role'].queryset.filter(code__in=ASSIGNABLE_ROLES - {'ADMIN'})
-        commandant_id=self.fields['role'].queryset.filter(code='COMMANDANT').values_list('pk',flat=True).first()
-        if commandant_id:self.fields['role'].widget.attrs['data-commandant-role']=str(commandant_id)
+        special_roles = self.fields['role'].queryset.filter(code__in={'COMMANDANT', 'PLANNER', 'MECHANIZATION_DISPATCHER'})
+        for code, role_id in special_roles.values_list('code', 'pk'):
+            key = code.lower().replace('_', '-')
+            self.fields['role'].widget.attrs[f'data-{key}-role'] = str(role_id)
         self.fields['assigned_objects'].queryset = self.fields['assigned_objects'].queryset.filter(company=company)
         self.fields['production_additional_objects'].queryset = self.fields['assigned_objects'].queryset
         self.fields['assigned_camps'].queryset = self.fields['assigned_camps'].queryset.filter(company=company).order_by('name','pk')
@@ -162,9 +165,7 @@ class GroupForm(forms.ModelForm):
         if self.instance.pk:
             self.initial['members'] = group_members(self.instance).values_list('pk', flat=True)
         self.fields['role'].label='Роль участников'
-        self.fields['assigned_objects'].label='Основные объекты · с ежедневными заданиями'
-        self.fields['assigned_objects'].help_text='По этим объектам диспетчер заполняет факт и получает ежедневные задания. Для диспетчера по механизации оба пустых списка означают доступ ко всем объектам компании без ежедневных заданий.'
-        self.fields['production_additional_objects'].help_text='Можно просматривать и изменять факт, сотрудников, связи и акты, но ежедневные задания по этим объектам не создаются. Основные объекты уже доступны; повторять их не нужно. Для диспетчера по механизации оба пустых списка означают доступ ко всем объектам.'
+        configure_object_fields(self, 'assigned_objects')
         self.fields['assigned_camps'].label='Местонахождения коменданта'
         self.fields['assigned_camps'].help_text='Обязательно для роли «Комендант участка». Участники группы увидят проживание, вагоны, места, историю и отчёты только по выбранным местонахождениям.'
         self.fields['assigned_objects'].queryset=self.fields['assigned_objects'].queryset.select_related('project','parent').order_by('project__name','parent_id','name','pk')
@@ -238,12 +239,14 @@ def groups(request, pk=None):
     limited={'PLANNER','FOREMAN','DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER','TRANSPORT_DISPATCHER','ALL_FACT_DISPATCHER','FUEL_WAREHOUSE','COMMANDANT'}
     for row in page:
         row.scope_limited=row.role.code in limited
+        row.show_additional_objects = row.role.code in PRODUCTION_DISPATCHERS or row.role.code == 'PLANNER'
         if row.role.code=='COMMANDANT':
             row.scope_empty=not row.assigned_camps.all()
-        elif row.role.code=='MECHANIZATION_DISPATCHER':
-            row.scope_empty=False
         else:
-            row.scope_empty=row.scope_limited and not row.assigned_objects.all()
+            has_objects = bool(row.assigned_objects.all() or (row.show_additional_objects and row.production_additional_objects.all()))
+            if not has_objects and row.role.code in EMPTY_OBJECT_SCOPE_MEANS_ALL:
+                row.scope_limited = False
+            row.scope_empty = row.scope_limited and not has_objects
         row.ad_label=row.ad_group_dn.split(',')[0].removeprefix('CN=').removeprefix('cn=')
     params=request.GET.copy();params.pop('page',None)
     return render(request,'accounts/access_groups.html',{'form':form,'editing':bool(pk),'edited_group':group,'groups':page.object_list,'page':page,'stats':stats,'q':search,'role_filter':role,'ad_filter':ad,'filter_query':params.urlencode(),'roles':Role.objects.filter(code__in=ASSIGNABLE_ROLES-{'ADMIN'}),'editor_open':bool(pk or request.method=='POST' or request.GET.get('create')=='1')})

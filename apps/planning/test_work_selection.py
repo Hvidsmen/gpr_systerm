@@ -351,7 +351,8 @@ class BranchSelectionTests(TestCase):
         self.assertEqual(options[f'package:{self.composite.pk}'],'package')
         self.assertEqual(options[f'item:{self.a.pk}'],'work')
         self.assertEqual(options[f'package:{self.sibling.pk}'],'work')
-        self.planner.assigned_objects.clear()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         self.assertEqual(self.add(f'item:{self.a.pk}').status_code,404)
 
 class DailyBranchSelectionTests(TestCase):

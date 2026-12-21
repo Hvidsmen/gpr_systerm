@@ -161,7 +161,9 @@ class ResourceReplacementTests(TestCase):
         self.assertEqual(self.client.post(url,data|{'target':foreign.pk}).status_code,400)
         observer=User.objects.create_user(username='replace-observer',company=self.company,role=Role.objects.get(code='OBSERVER'))
         self.client.force_login(observer);self.assertEqual(self.client.get(url).status_code,403)
-        self.client.force_login(self.planner);self.planner.assigned_objects.clear()
+        self.client.force_login(self.planner)
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         self.assertEqual(self.client.get(url).status_code,404)
 
     def test_current_month_all_months_and_smg_show_replace_buttons(self):

@@ -21,35 +21,56 @@
     const code = codes[0];
     const limited = codes.some(value => limitedRoles.includes(value));
     const catalog = codes.some(value => ['PERSONNEL_CATALOG_MANAGER', 'EQUIPMENT_CATALOG_MANAGER'].includes(value));
+    const planner = codes.includes('PLANNER');
+    const plannerEntry = planner && codes.includes('OBSERVER');
+    const mechanization = codes.includes('MECHANIZATION_DISPATCHER');
+    const production = codes.some(value => ['DISPATCHER', 'ALL_FACT_DISPATCHER'].includes(value));
+    const primary = selectedObjects();
+    const primaryIds = new Set(primary.map(option => option.value));
+    const extra = selectedAdditional().filter(option => !primaryIds.has(option.value));
+    const total = primary.length + extra.length;
+    const allObjects = (planner || mechanization) && !total;
     let description = 'Выберите группу или роль, чтобы увидеть область доступа.';
     if (catalog) description = code === 'PERSONNEL_CATALOG_MANAGER' ? 'Только справочники сотрудников и должностей своей компании. Планы и факт недоступны.' : 'Только справочник техники своей компании. Планы и факт недоступны.';
     else if (limited) description = 'Доступ только к назначенным объектам. Если список пуст, доступа к объектам нет.';
     else if (code) description = 'Эта роль имеет доступ ко всем объектам своей компании в разрешённых ей разделах. Выбранный список объектов не ограничивает её доступ.';
-    const production = codes.some(value => ['DISPATCHER','ALL_FACT_DISPATCHER'].includes(value));
-    if (production) description = 'По обоим спискам можно смотреть и изменять производственный факт. Ежедневные задания создаются только по основным объектам; по дополнительным — без заданий.';
+    if (production) description = 'По обоим спискам можно смотреть и изменять производственный факт. Ежедневные задания создаются только по основным объектам.';
+    if (allObjects) description = 'Оба списка пусты. Доступны все объекты компании в пределах роли.';
+    else if (mechanization || planner) description = 'Область доступа ограничена выбранными объектами.';
+    if (plannerEntry) {
+      description = allObjects
+        ? 'Планировщик с ролью «Наблюдатель» может вносить факт на всех объектах компании.'
+        : 'Ввод факта доступен на объектах из обоих списков. На остальных объектах доступен только просмотр.';
+    } else if (planner && !production && !mechanization) {
+      description += ' С одной ролью «Планировщик» факт доступен только для просмотра.';
+    }
     if (code === 'FUEL_WAREHOUSE') description += ' Ввод ГСМ за день; местонахождения доступны по связям с назначенными объектами. Работы, люди и техника недоступны.';
     if (hint) {
       hint.textContent = description;
-      hint.classList.toggle('is-warning', limited && !selectedObjects().length && !(production && selectedAdditional().length));
+      hint.classList.toggle('is-warning', limited && !allObjects && !primary.length && !((production || planner || mechanization) && extra.length));
     }
     const set = (selector, text) => { const node = form.querySelector(selector); if (node) node.textContent = text; };
     set('[data-summary-group]', group.selectedOptions.length ? labels(group).join(', ') : 'Индивидуальные права');
     set('[data-summary-role]', selectedGroups.length ? [...new Set(selectedGroups.map(item => item.role_name))].join(', ') : role.value ? labels(role)[0] : 'Пока не выбраны');
-    set('[data-summary-scope]', catalog ? 'Работа со справочником компании' : limited ? selectedObjects().length ? 'Назначено объектов: ' + selectedObjects().length : 'Объекты не назначены — доступ к ним закрыт' : code ? 'Все объекты компании · в пределах роли' : 'Укажите роль или выберите группу.');
-    if (production) {
-      set('[data-summary-scope]', 'С ежедневными заданиями: ' + selectedObjects().length + '. Можно просматривать и изменять факт.');
+    let summary = code ? 'Все объекты компании · в пределах роли' : 'Укажите роль или выберите группу.';
+    if (plannerEntry) {
+      summary = allObjects ? 'Ввод факта на всех объектах компании' : 'Объектов для ввода факта — ' + total;
+    } else if (!allObjects) {
+      if (production) summary = 'С ежедневными заданиями: ' + primary.length + '. Можно просматривать и изменять факт.';
+      else if (planner || mechanization) summary = 'Назначено объектов — ' + total;
+      else if (catalog) summary = 'Работа со справочником компании';
+      else if (limited) summary = primary.length ? 'Назначено объектов — ' + primary.length : 'Объекты не назначены — доступ к ним закрыт';
     }
-    const writable = new Set(selectedObjects().map(option => option.value));
-    const extra = selectedAdditional().filter(option => !writable.has(option.value));
-    set('[data-summary-additional-objects]', production && extra.length ? 'Дополнительно без ежедневных заданий: ' + extra.map(option => option.textContent.trim()).join('; ') : '');
+    set('[data-summary-scope]', summary);
+    set('[data-summary-additional-objects]', (production || planner || mechanization) && extra.length ? 'Дополнительно без ежедневных заданий — ' + extra.map(option => option.textContent.trim()).join(', ') : '');
     const chips = form.querySelector('[data-summary-objects]');
     if (chips) {
       chips.replaceChildren();
       if (limited) {
-        for (const option of selectedObjects().slice(0, 6)) {
+        for (const option of primary.slice(0, 6)) {
           const chip = document.createElement('span'); chip.textContent = option.textContent.trim(); chips.append(chip);
         }
-        if (selectedObjects().length > 6) { const more = document.createElement('span'); more.textContent = 'Ещё ' + (selectedObjects().length - 6); chips.append(more); }
+        if (primary.length > 6) { const more = document.createElement('span'); more.textContent = 'Ещё ' + (primary.length - 6); chips.append(more); }
       }
     }
   }

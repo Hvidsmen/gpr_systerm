@@ -154,7 +154,8 @@ class CatalogueReviewTests(TestCase):
         count=CatalogueReviewRequest.objects.count()
         with self.assertRaises(ValidationError):self.proposal(name=' новая   должность ')
         self.assertEqual(CatalogueReviewRequest.objects.count(),count)
-        self.planner.assigned_objects.clear()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         url=reverse('planning:catalogue_propose',args=['gpr',self.version.pk,'labor'])
         self.assertEqual(self.client.post(url,{'name':'Недоступный объект','months':[str(JAN)]}).status_code,403)
 

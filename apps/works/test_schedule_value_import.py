@@ -171,7 +171,9 @@ class ValueImportTests(TestCase):
         response = self.preview()
         self.client.force_login(self.planner)
         self.assertContains(self.confirm(response), 'другому пользователю')
-        response = self.preview(); self.planner.assigned_objects.clear()
+        response = self.preview()
+        other_object = self.obj.project.construction_objects.create(company=self.company, name='Другой объект')
+        self.planner.assigned_objects.set([other_object])
         self.assertEqual(self.confirm(response).status_code, 404)
         self.assertFalse(ObjectWorkPlan.objects.exists())
 

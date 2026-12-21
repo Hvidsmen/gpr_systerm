@@ -27,8 +27,9 @@ class ObjectCatalogScopeTests(TestCase):
             url=reverse('projects:'+name,args=[self.hidden.pk])
             self.assertEqual(self.client.get(url).status_code,404,name)
             self.assertEqual(self.client.post(url,{}).status_code,404,name)
-        for name in ['section_edit','section_delete']:
-            self.assertEqual(self.client.post(reverse('projects:'+name,args=[self.hidden.pk,self.section.pk]),{}).status_code,404)
+        # Administrator-only routes are rejected before object lookup.
+        for name, status in [('section_edit', 404), ('section_delete', 403)]:
+            self.assertEqual(self.client.post(reverse('projects:'+name,args=[self.hidden.pk,self.section.pk]),{}).status_code,status)
         self.assertEqual(self.client.post(reverse('projects:project_delete',args=[self.project.pk]),{}).status_code,404)
         self.assertTrue(ConstructionObject.objects.filter(pk=self.hidden.pk).exists())
 
@@ -41,9 +42,11 @@ class ObjectCatalogScopeTests(TestCase):
         self.client.post(reverse('accounts:impersonation_stop'))
         self.assertContains(self.client.get(url),'Hidden bridges')
 
-    def test_no_assignments_cannot_open_project_catalog(self):
+    def test_no_assignments_show_all_company_objects_in_project_catalog(self):
         self.planner.assigned_objects.clear()
-        self.assertEqual(self.client.get(reverse('projects:object_list',args=[self.project.pk])).status_code,404)
+        response = self.client.get(reverse('projects:object_list',args=[self.project.pk]))
+        self.assertContains(response, self.allowed.name)
+        self.assertContains(response, self.hidden.name)
 
     def test_work_catalog_and_filters_and_actions_follow_assignments(self):
         from apps.works.models import ProjectWork,ProjectWorkItem
@@ -59,10 +62,16 @@ class ObjectCatalogScopeTests(TestCase):
         self.assertEqual(list(choices),[self.allowed])
         response=self.client.get(reverse('works:work_list'),{'construction_object':self.hidden.pk})
         self.assertTrue(response.context['filter_form'].errors)
-        for name, args in [('work_detail',[hidden.pk]),('work_update',[hidden.pk]),('work_delete',[hidden.pk]),('price_change',[hidden.pk]),('work_item_create',[hidden.pk])]:
+        for name, args in [('work_detail',[hidden.pk]),('work_update',[hidden.pk]),('price_change',[hidden.pk])]:
             url=reverse('works:'+name,args=args)
             self.assertEqual(self.client.get(url).status_code,404,name)
             self.assertEqual(self.client.post(url,{}).status_code,405 if name == 'work_detail' else 404,name)
+        for name in ('work_delete', 'work_item_create'):
+            for work in (good, hidden):
+                url = reverse('works:' + name, args=[work.pk])
+                self.assertEqual(self.client.get(url).status_code, 403, name)
+                self.assertEqual(self.client.post(url, {}).status_code, 403, name)
+        self.assertTrue(ProjectWork.objects.filter(pk=hidden.pk).exists())
         self.assertEqual(list(SelectionForm(user=self.planner).fields['construction_object'].queryset),[self.allowed])
         with self.assertRaises(ValidationError):batch_object(self.planner,self.hidden.pk)
         self.client.force_login(self.admin)
