@@ -1,8 +1,8 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
-{% block extra_js %}<script defer src="{% static 'planning/smg_meeting.js' %}?v=choices-1"></script>
-<script defer src="{% static 'planning/suzun_preview.js' %}"></script>{% endblock %}
+{% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}"></script>
+<script defer src="{% static 'planning/smg_meeting.js' %}?v=choices-2"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">{% if schedule %}План СМГ из Excel · ред. {{ schedule.revision }}{% else %}Факт из Excel за день или период{% endif %}</h1>
 <p>{{ object }}{% if schedule or payload %} · {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}{% endif %} · <a href="{{ back }}">Вернуться без загрузки</a></p>
@@ -64,7 +64,7 @@
   {% endif %}
 </div>
 {% endif %}
-<p>После загрузки ваш выбор запомнится для плана и факта этого объекта. Сопоставления можно изменить или пропустить строку. Одинаковые должности и виды техники суммируются за каждый день. Пустые ячейки пропускаются, явный ноль учитывается.</p>
+<p>План и факт используют ваши прошлые сопоставления. Если вы ещё не выбирали позицию, подставляется однозначный выбор коллег по этому объекту. Можно изменить выбор или пропустить строку. Одинаковые должности и виды техники суммируются за каждый день. Пустые ячейки пропускаются, явный ноль учитывается.</p>
 {% if schedule %}
 <p>В черновике обновятся заполненные дни. Недостающие позиции из справочника добавятся в СМГ.</p>
 {% else %}
@@ -72,7 +72,10 @@
 <label><input name="replace" type="checkbox" {% if replace %}checked{% endif %}> Заменить существующий факт по совпадающим позициям и датам за {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}</label>
 {% endif %}
 <div class="sticky-top bg-white py-2 d-flex align-items-center gap-2">
-{% if issues %}<a class="text-danger" href="#first-issue">Требуют проверки — {{ issues }}</a>{% else %}Проверено значений — {{ resolved|length }}{% endif %}
+<span aria-live="polite">
+  <a class="text-danger" href="#first-issue" data-issues{% if not issues %} hidden{% endif %}>Требуют проверки — {{ issues }}</a>
+  <span data-check-status{% if issues %} hidden{% endif %}>Проверено значений — {{ resolved|length }}</span>
+</span>
 <button name="action" value="check" class="btn btn-outline-primary">Проверить ещё раз</button>
 <button name="action" value="apply" class="btn btn-primary">Загрузить {% if schedule %}план СМГ{% elif start == end %}факт за день{% else %}факт за период{% endif %}</button>
 </div>

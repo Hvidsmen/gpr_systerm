@@ -6,14 +6,16 @@ from django.test import TestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import AccessGroup, Role, User
 from apps.production.models import DailyFact
 from apps.projects.models import ConstructionObject
 from apps.resources.models import Brigade
 from apps.works.models import ProjectWork, ProjectWorkItem
+from core.models import OpenFactPeriod
 from . import test_workspace as fixtures
 from .daily_schedule_table import add_entry
 from .independent_smg import create
+from .models import SmgImportChoices
 from .suzun_mapping import resource_label
 from .test_meeting_import import upload
 
@@ -139,7 +141,27 @@ class MeetingMappingMemoryTests(TestCase):
         self.assertFalse(recalled["confirmed"])
         self.assertTrue(fact["issues"])
 
-    def test_shared_resources_only_recall_choices_for_same_object_and_user(self):
+    def test_plan_choices_reach_planner_observer_importing_fact_on_same_site(self):
+        page = self.preview(self.plan)
+        targets = self.targets(page)
+        self.assertEqual(self.post_choices(self.plan, page, targets).status_code, 302)
+        planning = AccessGroup.objects.create(company=self.company, name="Planning", role=self.planner.role)
+        observer = AccessGroup.objects.create(
+            company=self.company, name="Observers", role=Role.objects.get(code="OBSERVER"),
+        )
+        self.planner.access_groups.set([planning, observer])
+        OpenFactPeriod.objects.create(company=self.company, date_from=fixtures.JAN, date_to=fixtures.FEB)
+        self.client.force_login(self.planner)
+        fact = self.preview(self.fact, file=upload(sections=["s"]))
+        self.assertEqual(self.selections(fact), targets)
+        self.assertTrue(all(line["shared_choice"] for line in fact["lines"]))
+        self.assertFalse(fact["issues"])
+        self.assertEqual(self.post_choices(self.fact, fact, targets).status_code, 302)
+        later = self.preview(self.plan)
+        self.assertEqual(self.selections(later), targets)
+        self.assertFalse(any(line["shared_choice"] for line in later["lines"]))
+
+    def test_shared_resources_only_recall_choices_for_same_object(self):
         kinds = ["labor", "equipment"]
         page = self.preview(self.plan, kinds)
         self.assertEqual(self.post_choices(self.plan, page, self.targets(page)).status_code, 302)
@@ -150,7 +172,56 @@ class MeetingMappingMemoryTests(TestCase):
         other_url = reverse("planning:smg_meeting_import", args=[create(self.admin, other, fixtures.JAN).pk])
         self.assertEqual(self.selections(self.preview(other_url, kinds)), {"labor": "", "equipment": ""})
         self.client.force_login(self.planner)
-        self.assertEqual(self.selections(self.preview(self.plan, kinds)), {"labor": "", "equipment": ""})
+        self.assertEqual(self.selections(self.preview(self.plan, kinds)), self.targets(page))
+
+    def test_personal_overrides_and_disagreements_are_per_source(self):
+        kinds = ["labor", "equipment"]
+        page = self.preview(self.plan, kinds)
+        targets = self.targets(page)
+        self.assertEqual(self.post_choices(self.plan, page, targets).status_code, 302)
+        self.client.force_login(self.planner)
+        other = Brigade.objects.create(company=self.company, name="Другая должность")
+        revised = {**targets, "labor": resource_label("labor", other)}
+        self.assertEqual(self.post_choices(self.plan, self.preview(self.plan, kinds), revised).status_code, 302)
+        self.assertEqual(self.selections(self.preview(self.plan, kinds)), revised)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.selections(self.preview(self.fact, kinds)), targets)
+        third = User.objects.create_user(username="third-importer", company=self.company, role=self.admin.role)
+        self.client.force_login(third)
+        fresh = self.preview(self.fact, kinds)
+        self.assertEqual(self.selections(fresh), {**targets, "labor": ""})
+        self.assertEqual(fresh["issues"], 1)
+        labor = next(line for line in fresh["lines"] if line["kind"] == "labor")
+        self.assertIn("Ранее выбраны разные позиции", labor["errors"][0])
+        # A stale personal choice must not be silently replaced by the administrator's.
+        Brigade.objects.filter(pk=other.pk).update(is_active=False)
+        self.client.force_login(self.planner)
+        self.assertFalse(self.selections(self.preview(self.plan, kinds))["labor"])
+
+    def test_older_saved_spelling_with_hyphen_spaces_survives_and_can_be_corrected(self):
+        def sheet(name):
+            book = load_workbook(upload())
+            book.active["G7"] = name
+            content = BytesIO()
+            book.save(content)
+            return SimpleUploadedFile("staff.xlsx", content.getvalue())
+
+        old_key = '["labor", "", "", "инженер -геодезист", "чел"]'
+        memory = SmgImportChoices.objects.create(
+            user=self.admin, company=self.company, project=self.obj.project, construction_object=self.obj,
+            choices={old_key: ["labor", self.brigade.pk]},
+        )
+        page = self.preview(self.fact, ["labor"], sheet("Инженер-геодезист"))
+        self.assertEqual(self.selections(page)["labor"], resource_label("labor", self.brigade))
+        revised = Brigade.objects.create(company=self.company, name="Новая должность")
+        label = resource_label("labor", revised)
+        self.assertEqual(self.post_choices(self.fact, page, {"labor": label}).status_code, 302)
+        memory.refresh_from_db()
+        self.assertEqual(len(memory.choices), 1)
+        self.client.force_login(self.planner)
+        for spelling in ["Инженер -Геодезист", "Инженер‑геодезист"]:
+            self.assertEqual(self.selections(self.preview(self.plan, ["labor"], sheet(spelling)))["labor"], label)
+        self.assertFalse(self.selections(self.preview(self.plan, ["labor"], sheet("Инженер-геодезист 4 разряда")))["labor"])
 
     def test_uses_current_catalogue_labels_and_ignores_unavailable_targets(self):
         page = self.preview(self.plan)

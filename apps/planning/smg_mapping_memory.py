@@ -1,9 +1,16 @@
-"""Confirmed catalogue choices for one user's Excel imports at one site."""
+"""Confirmed Excel choices at one site, with personal overrides."""
 import json
+import re
 from collections import defaultdict
 
 from core.excel_mapping import name_key
 from .models import SmgImportChoices
+
+
+def _normalize_key(key):
+    # Also handle keys stored before "Инженер -Геодезист" and
+    # "Инженер-геодезист" were treated as the same spelling.
+    return re.sub(r' *[-‐‑] *', '-', key)
 
 
 def source_key(row, work_unit):
@@ -13,16 +20,26 @@ def source_key(row, work_unit):
         row['kind'], name_key(row['section']), name_key(row.get('facility')),
         name_key(row['name']), work_unit or name_key(row['unit']),
     )
-    return json.dumps(parts, ensure_ascii=False)
+    return _normalize_key(json.dumps(parts, ensure_ascii=False))
 
 
-def scope(user, obj):
-    return dict(company_id=user.company_id, user_id=user.pk, project_id=obj.project_id,
+def site_scope(user, obj):
+    return dict(company_id=user.company_id, project_id=obj.project_id,
                 construction_object_id=obj.pk)
 
 
 def load_choices(user, obj):
-    return SmgImportChoices.objects.filter(**scope(user, obj)).values_list('choices', flat=True).first() or {}
+    personal, shared = {}, {}
+    records = SmgImportChoices.objects.filter(**site_scope(user, obj)).values_list('user_id', 'choices')
+    for owner, choices in records.iterator():
+        dest = personal if owner == user.pk else shared
+        for key, target in choices.items():
+            key = _normalize_key(key)
+            if dest.setdefault(key, target) != target:
+                dest[key] = None  # Disagreement, including a previous ambiguous import.
+    # A personal conflict or stale target also takes precedence. The caller
+    # will request a correction instead of selecting another user's target.
+    return shared | personal, shared.keys() - personal.keys()
 
 
 def remember_choices(user, obj, lines, rows):
@@ -43,9 +60,14 @@ def remember_choices(user, obj, lines, rows):
     changes = {key: list(next(iter(values))) if len(values) == 1 else None
                for key, values in targets.items()}
     memory, created = SmgImportChoices.objects.select_for_update().get_or_create(
-        **scope(user, obj), defaults={'choices': changes},
+        **site_scope(user, obj), user_id=user.pk, defaults={'choices': changes},
     )
-    if created or all(key in memory.choices and memory.choices[key] == value for key, value in changes.items()):
+    if created:
         return
-    memory.choices.update(changes)
+    # Replace legacy spellings only for rows actually confirmed in this import.
+    updated = {key: value for key, value in memory.choices.items() if _normalize_key(key) not in changes}
+    updated.update(changes)
+    if updated == memory.choices:
+        return
+    memory.choices = updated
     memory.save(update_fields=['choices', 'updated_at'])

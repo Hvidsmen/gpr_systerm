@@ -100,7 +100,7 @@ def auto_choice(row, options):
 
 def review(user, obj, payload, data=None, *, inherited=None):
     choices, unit_key = catalogs(user, obj, inherited=inherited)
-    previous = load_choices(user, obj) if payload.get('daily') else {}
+    previous, shared = load_choices(user, obj) if payload.get('daily') else ({}, set())
     if payload.get('daily'):
         # Daily cells belong to individual work items, never to their subtotal.
         for key, options in choices.items():
@@ -161,6 +161,7 @@ def review(user, obj, payload, data=None, *, inherited=None):
             if payload.get('daily'):
                 line['source_key'] = source
                 line['remembered'] = source in previous and bool(suggested) and selected == suggested
+                line['shared_choice'] = line['remembered'] and source in shared
             if selected in manual:
                 line['target_unit'] = manual[selected][1].unit
                 line['confirmed'] = data is not None and data.get(f'confirm_set_{index}') == selected
@@ -186,6 +187,10 @@ def review(user, obj, payload, data=None, *, inherited=None):
                 else:
                     reason = 'Выберите соответствие из списка'
                 line['errors'].append(reason)
+            if payload.get('daily') and line['errors']:
+                # The browser can recheck the choice and unit confirmation.
+                # Keep quantity and duplicate errors until the next server check.
+                line['selection_error'] = line['errors'][0]
         line = lines[index]
         field = f'amount_{index}_{col}'
         raw = data.get(field, entry['quantity']) if data is not None else entry['quantity']
