@@ -7,7 +7,7 @@ from django.db.models import Max
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 from core.fact_edit_window import require_fact_day
-from core.permissions import require_roles
+from core.permissions import require_day_entry
 from .forms import ObjectDateForm
 from .dispatch_models import (EmployeeActivity, EmployeeWorkLink, ProductionDailyCrew,
     ProductionDailyCrewMember)
@@ -20,9 +20,9 @@ EDIT_ROLES={'ADMIN','DISPATCHER','ALL_FACT_DISPATCHER'}
 
 
 def _scope(request,data):
-    require_roles(request.user,EDIT_ROLES)
     selector=ObjectDateForm(data,user=request.user)
     if not selector.is_valid():raise ValidationError('Выберите доступный объект и корректную дату.')
+    require_day_entry(request.user, selector.cleaned_data['construction_object'], EDIT_ROLES, employee_details=True)
     return selector.cleaned_data['construction_object'],selector.cleaned_data['date']
 
 

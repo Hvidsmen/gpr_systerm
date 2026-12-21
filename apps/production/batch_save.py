@@ -16,7 +16,7 @@ from django.http import JsonResponse, QueryDict
 from django.views.decorators.http import require_POST
 
 from core.fact_edit_window import require_fact_day
-from core.permissions import FACT_ROLES, require_roles, role_code
+from core.permissions import require_day_entry, role_code
 from .dispatch_models import EmployeeActivity, FactSectionDay, ProductionBatchReceipt, ProductionEntryDay
 from .entry_concurrency import sqlite_serialized
 from .forms import ObjectDateForm
@@ -56,7 +56,6 @@ def _form_error(client_prefix,form):
 @require_POST
 @sqlite_serialized
 def save_batch(request):
-    require_roles(request.user,FACT_ROLES)
     try:data=json.loads(request.body)
     except (TypeError,ValueError):return _error('Некорректный пакет сохранения.')
     if not isinstance(data,dict):return _error('Некорректный пакет сохранения.')
@@ -65,6 +64,7 @@ def save_batch(request):
     selector=ObjectDateForm(data,user=request.user)
     if not selector.is_valid():return _error('Выберите доступный объект и корректную дату.')
     obj=selector.cleaned_data['construction_object'];day=selector.cleaned_data['date']
+    require_day_entry(request.user, obj, {'ADMIN', 'DISPATCHER', 'ALL_FACT_DISPATCHER'})
     rows=data.get('rows')
     if not isinstance(rows,list) or len(rows)>MAX_ROWS:return _error(f'За один запрос можно сохранить не более {MAX_ROWS} строк.')
     if obj.is_external and any(isinstance(row, dict) and row.get('kind') == 'labor' for row in rows):

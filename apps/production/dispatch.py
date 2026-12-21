@@ -16,7 +16,10 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 from core.mixins import CompanyRequiredMixin
-from core.permissions import role_code, FACT_ROLES, require_roles, scope_queryset, DISPATCHER_ROLES
+from core.permissions import (
+    DISPATCHER_ROLES, FACT_ROLES, has_production_assignment, is_planner_observer, require_day_entry,
+    role_code, scope_queryset,
+)
 from apps.resources.models import Employee, Equipment,Brigade,EquipmentType
 from apps.works.models import ProjectWork,ProjectWorkItem
 from apps.planning.models import DailySchedule
@@ -349,7 +352,6 @@ class DispatcherDayView(CompanyRequiredMixin,View):
             return FactDayWorkspaceView.as_view()(request)
         return self.display(request)
     def post(self,request):
-        require_roles(request.user,FACT_ROLES)
         if role_code(request.user)=='FOREMAN':
             from .views.day_workspace import FactDayWorkspaceView
             return FactDayWorkspaceView.as_view()(request)
@@ -370,9 +372,16 @@ class DispatcherDayView(CompanyRequiredMixin,View):
         context={'selector':selector,'section':section,'tabs':[(s,LABELS[s]) for s in allowed],'editable':role_code(request.user) in FACT_ROLES}
         if not selector.is_bound or not selector.is_valid():return dispatcher_response(request,context,status=400 if bound else 200)
         obj=selector.cleaned_data['construction_object'];day=selector.cleaned_data['date']
+        if bound:
+            require_day_entry(request.user, obj)
+            context['editable'] = True
+        elif is_planner_observer(request.user):
+            context['editable'] = has_production_assignment(request.user, obj)
         if obj.is_external:
             from .external_navigation import external_steps
             context['external_steps'] = external_steps(obj, day, allowed)
+        elif context['editable'] and is_planner_observer(request.user):
+            context['show_direction_tabs'] = len(allowed) > 1
         if bound and section=='works':
             from .edit_lock import require_available
             try:require_available(request.user,obj,day,request.POST)
@@ -381,6 +390,8 @@ class DispatcherDayView(CompanyRequiredMixin,View):
                 return dispatcher_response(request,context,status=409)
         from core.fact_edit_window import window_context,require_fact_day
         context.update(window_context(request.user,day))
+        if not context['editable'] and is_planner_observer(request.user):
+            context['fact_window_message'] = 'Для ввода факта попросите администратора назначить Вам этот объект.'
         context['editable']=context['editable'] and context['fact_day_editable']
         if bound:require_fact_day(request.user,day)
         if obj.is_external and section in {'labor', 'mechanization'}:

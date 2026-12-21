@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404,render,redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods,require_POST,require_GET
-from core.permissions import require_roles,role_code,scope_queryset,READ_ROLES
+from core.permissions import require_day_entry,require_roles,role_code,scope_queryset,READ_ROLES
 from core.fact_edit_window import require_fact_day
 from core.fact_history import history_actor
 from .entry_concurrency import sqlite_serialized
@@ -29,11 +29,14 @@ EXTENSIONS={'.pdf','.jpg','.jpeg','.png','.webp','.tif','.tiff','.doc','.docx','
 
 
 def day_scope(request,data,edit=False):
-    require_roles(request.user,service.EDITORS if edit else service.EDITORS|READ_ROLES)
+    if not edit:
+        require_roles(request.user, service.EDITORS | READ_ROLES)
     selector=ObjectDateForm(data,user=request.user,production_scope=True)
     if not selector.is_valid():raise ValidationError('Выберите доступный объект и дату.')
     obj,day=selector.cleaned_data['construction_object'],selector.cleaned_data['date']
-    if edit:require_fact_day(request.user,day)
+    if edit:
+        require_day_entry(request.user, obj, service.EDITORS)
+        require_fact_day(request.user,day)
     return obj,day
 
 
@@ -43,7 +46,7 @@ def day_scope(request,data,edit=False):
 def propose(request):
     try:
         obj,day=day_scope(request,request.POST,True)
-        reason=service.propose(request.user,request.POST.get('name',''))
+        reason=service.propose(request.user,request.POST.get('name',''),obj=obj)
         return JsonResponse({'reason':{'id':reason.pk,'label':reason.label,'status':reason.status},'message':'Причина направлена руководителю производства на проверку.' if reason.status=='PENDING' else 'Такая причина уже есть в списке.'})
     except ValidationError as exc:return JsonResponse({'error':'; '.join(exc.messages)},status=400)
 

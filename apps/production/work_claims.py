@@ -10,7 +10,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
-from core.permissions import require_roles, role_code
+from core.permissions import is_planner_observer, require_day_entry, role_code
 from apps.works.models import ProjectWork, ProjectWorkItem
 from .dispatch_models import WorkFactClaim, EmployeeFactClaim, EmployeeActivity
 from apps.resources.models import Employee
@@ -19,6 +19,8 @@ from .forms import ObjectDateForm
 from .entry_concurrency import sqlite_serialized
 
 TTL=timedelta(minutes=5)
+WORK_CLAIM_ROLES = {'ADMIN', 'DISPATCHER', 'ALL_FACT_DISPATCHER'}
+CLAIM_ROLES = WORK_CLAIM_ROLES | {'PERSONNEL_DISPATCHER'}
 
 
 def work_key(work,item=None):
@@ -36,8 +38,9 @@ def public_claim(row,user,session):
 
 
 def can_edit_person(user, activity):
+    # Callers already check the assigned object. Here we check the entry direction.
     role=role_code(user)
-    if role in {'ADMIN','ALL_FACT_DISPATCHER'}:return True
+    if role in {'ADMIN','ALL_FACT_DISPATCHER'} or is_planner_observer(user):return True
     from .employee_pool import activity_direction
     direction=activity_direction(activity)
     return role=={'works':'DISPATCHER','labor':'PERSONNEL_DISPATCHER'}[direction]
@@ -52,6 +55,8 @@ def status_rows(user,obj,day,session):
         if key not in values:
                         values[key]={'key':key,'state':'saved','owner':owner_name(fact.reported_by) if fact.reported_by_id else 'Общий ввод',
                 'own':True,'mine':False}
+    if obj.is_external:
+        return list(values.values())
     for row in EmployeeFactClaim.objects.filter(company=obj.company,date=day,expires_at__gt=now).select_related('dispatcher'):
         values[f'employee:{row.employee_id}:{row.shift}']=public_claim(row,user,session)
     for row in EmployeeActivity.objects.filter(company=obj.company,date=day).select_related('reported_by'):
@@ -119,7 +124,6 @@ def check_form_claims(user,obj,day,groups):
 @require_http_methods(['GET','POST'])
 @sqlite_serialized
 def claims(request):
-    require_roles(request.user,{'ADMIN','DISPATCHER','PERSONNEL_DISPATCHER','ALL_FACT_DISPATCHER'})
     try:
         data=json.loads(request.body) if request.method=='POST' and request.content_type=='application/json' else request.POST if request.method=='POST' else request.GET
         if not hasattr(data,'get'):raise ValueError
@@ -128,6 +132,13 @@ def claims(request):
         selector=ObjectDateForm(data,user=request.user)
         if not selector.is_valid():return JsonResponse({'error':'Выберите доступный объект и корректную дату.'},status=400)
         obj=selector.cleaned_data['construction_object'];day=selector.cleaned_data['date']
+        action = data.get('action')
+        parts = str(data.get('key','')).split(':')
+        if action in ('take_many','release_many') or parts[0] == 'employee':
+            require_day_entry(request.user, obj, CLAIM_ROLES, employee_details=True)
+        else:
+            roles = CLAIM_ROLES if request.method == 'GET' or action == 'release_session' else WORK_CLAIM_ROLES
+            require_day_entry(request.user, obj, roles)
         session=UUID(str(data.get('session','')))
         if request.method=='GET':
             from .production_entry import report_data
@@ -136,7 +147,6 @@ def claims(request):
         require_available(request.user,obj,day,data)
         from .collaboration import expire_presence
         expire_presence(obj,day)
-        action=data.get('action')
         if action not in {'release','release_session','release_many'}:
             from .day_reset import epoch
             if int(data.get('reset_epoch',0))!=epoch(obj,day):return JsonResponse({'error':'Производственная часть сброшена администратором. Обновите форму.','reset_required':True},status=409)
@@ -167,9 +177,7 @@ def claims(request):
                         return response
                     rows.append(payload if action=='release_many' else payload['claim'])
                 return JsonResponse({'released':True} if action=='release_many' else {'claims':rows})
-        parts=str(data.get('key','')).split(':')
         if parts[0]=='employee':return employee_claim(request.user,obj,day,session,action,parts)
-        require_roles(request.user,{'ADMIN','DISPATCHER','ALL_FACT_DISPATCHER'})
         if parts[0]=='work' and len(parts)==2:work_id=int(parts[1]);item_id=None
         elif parts[0]=='item' and len(parts)==3:work_id=int(parts[1]);item_id=int(parts[2])
         else:raise ValueError

@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
-from core.permissions import require_roles, role_code
+from core.permissions import require_day_entry, require_roles, role_code
 from core.fact_history import history_actor
 from apps.accounts.models import User, Company
 from apps.projects.models import ConstructionObject
@@ -58,8 +58,11 @@ def sync_company(company):
 
 
 @transaction.atomic
-def propose(user,name):
-    require_roles(user,EDITORS)
+def propose(user,name,*,obj=None):
+    if obj is None:
+        require_roles(user,EDITORS)
+    else:
+        require_day_entry(user, obj, EDITORS)
     name=' '.join(str(name).split())
     if not name or len(name)>200:raise ValidationError('Введите название причины длиной до 200 символов.')
     Company.objects.select_for_update().get(pk=user.company_id)

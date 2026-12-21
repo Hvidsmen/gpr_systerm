@@ -2,7 +2,7 @@
 from datetime import timedelta
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from .permissions import DISPATCHER_ROLES,TRANSPORT_DISPATCHER,role_code
+from .permissions import DISPATCHER_ROLES, TRANSPORT_DISPATCHER, is_planner_observer, role_code
 
 WINDOWED_ROLES=DISPATCHER_ROLES|{TRANSPORT_DISPATCHER,'COMMANDANT'}
 FACT_EDIT_LAG_DAYS=7
@@ -10,6 +10,10 @@ FACT_EDIT_LAG_DAYS=7
 
 def edit_deadline(day):
     return day + timedelta(days=FACT_EDIT_LAG_DAYS)
+
+
+def uses_fact_window(user):
+    return role_code(user) in WINDOWED_ROLES or is_planner_observer(user)
 
 
 def can_edit_fact_day(user, day, *, today=None):
@@ -26,7 +30,7 @@ def can_edit_fact_day(user, day, *, today=None):
             return True
     # Supervisory access is retained; ordinary dispatchers share the same window
     # in production, personnel, transport and the combined dispatcher role.
-    return role_code(user) not in WINDOWED_ROLES or today <= edit_deadline(day)
+    return not uses_fact_window(user) or today <= edit_deadline(day)
 
 
 def window_message(user, day, *, today=None):
@@ -41,7 +45,7 @@ def window_message(user, day, *, today=None):
         period=OpenFactPeriod.objects.filter(company_id=user.company_id,date_from__lte=day,date_to__gte=day).first()
         if period:
             return f'Дата входит в открытый период «{period}». Ввод и исправление факта разрешены администратором.'
-    if role_code(user) not in WINDOWED_ROLES:
+    if not uses_fact_window(user):
         return ''
     deadline = edit_deadline(day)
     if today > deadline:

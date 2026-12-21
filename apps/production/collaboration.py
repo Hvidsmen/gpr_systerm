@@ -12,7 +12,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from core.fact_history import history_actor
-from core.permissions import require_roles
+from core.permissions import is_planner_observer, require_day_entry
 from .forms import ObjectDateForm
 from .entry_concurrency import sqlite_serialized
 from .dispatch_models import (EmployeeActivity, EmployeeWorkLink, ProductionDailyCrew, ProductionPresence,
@@ -37,13 +37,17 @@ def expire_presence(obj, day):
     stale.delete()
 
 
-def scope(request):
-    require_roles(request.user,ROLES)
+def scope(request, *, live_editor=False):
     data=json.loads(request.body) if request.content_type=='application/json' else request.POST
     if not isinstance(data,dict) and not hasattr(data,'get'):raise ValueError
     selector=ObjectDateForm(data,user=request.user)
     if not selector.is_valid():raise ValidationError('Выберите доступный объект и корректную дату.')
-    return data,selector.cleaned_data['construction_object'],selector.cleaned_data['date']
+    obj, day = selector.cleaned_data['construction_object'], selector.cleaned_data['date']
+    require_day_entry(request.user, obj, ROLES, employee_details=not live_editor)
+    if live_editor and is_planner_observer(request.user) and data.get('action') != 'close':
+        from core.fact_edit_window import require_fact_day
+        require_fact_day(request.user, day)
+    return data, obj, day
 
 
 def apply_relations(row):
@@ -195,7 +199,7 @@ def rebase(user,obj,day,signed,rows,keep):
 @sqlite_serialized
 def live(request):
     try:
-        data,obj,day=scope(request);session=UUID(str(data.get('session','')))
+        data,obj,day=scope(request, live_editor=True);session=UUID(str(data.get('session','')))
         if data.get('protocol')=='compact-v1' and (data.get('actor_id')!=request.user.pk or data.get('company_id')!=request.user.company_id):
             return JsonResponse({'error':'Учётная запись изменилась. Откройте форму заново.','auth_changed':True},status=403)
         with transaction.atomic():

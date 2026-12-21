@@ -7,7 +7,7 @@ from django.db.models import Q,Case,When,Value,IntegerField,Exists,OuterRef
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
-from core.permissions import FACT_ROLES, require_roles
+from core.permissions import require_day_entry
 from apps.personnel.models import CampStay
 from .dispatch_models import EmployeeActivity
 from .forms import ObjectDateForm
@@ -17,10 +17,10 @@ from .employee_pool import prepare,eligible_employees
 @login_required
 @require_GET
 def search(request):
-    require_roles(request.user,FACT_ROLES)
     selector=ObjectDateForm(request.GET,user=request.user)
     if not selector.is_valid():return JsonResponse({'error':'Выберите доступный объект и корректную дату.'},status=400)
     obj=selector.cleaned_data['construction_object'];day=selector.cleaned_data['date']
+    require_day_entry(request.user, obj, employee_details=True)
     query=eligible_employees(obj,day).select_related('position')
     terms=[term for term in request.GET.get('q','').strip().split() if term][:6]
     lookup='iregex' if connections[query.db].vendor=='sqlite' else 'icontains'

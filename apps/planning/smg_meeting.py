@@ -30,7 +30,7 @@ from apps.resources.position_catalog import position_key
 from apps.works.models import ProjectWork
 from core.fact_edit_window import require_fact_day
 from core.permissions import (
-    PLAN_ROLES, FACT_ROLES, require_roles, scope_queryset, require_planning_object, role_code,
+    PLAN_ROLES, require_day_entry, require_roles, scope_queryset, require_planning_object, role_code,
 )
 from .daily_schedule import bounds
 from .daily_schedule_table import locked, save_table, add_entry
@@ -302,11 +302,11 @@ def import_sheet(request, pk=None):
         allowed = list(SECTIONS)
         back = reverse('planning:daily_schedule_detail', args=[pk])
     else:
-        require_roles(user, FACT_ROLES)
         form = ObjectDateForm(request.GET, user=user)
         if not form.is_valid():
             raise Http404
         obj = form.cleaned_data['construction_object']
+        require_day_entry(user, obj)
         if not obj.is_external:
             raise PermissionDenied('Загрузка факта доступна только для внешних объектов.')
         start = end = form.cleaned_data['date']

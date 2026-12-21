@@ -134,7 +134,8 @@ class DailyFactForm(CompanyFormMixin, forms.ModelForm):
             if getattr(self,'proposed_actuation_reason',None):
                 from .actuation_reasons import propose
                 if not self.actuation_user:raise ValidationError('Добавьте причину актировки через форму пользователя.')
-                reason=propose(self.actuation_user,self.proposed_actuation_reason)
+                reason=propose(self.actuation_user, self.proposed_actuation_reason,
+                               obj=instance.project_work.section.construction_object)
                 instance.actuation_reason_ids=[reason.pk];instance.actuation_reason=reason.name
             if commit:instance.save();self.save_m2m()
             return instance

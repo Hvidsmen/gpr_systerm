@@ -10,9 +10,10 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import AccessGroup, Company, Role, User
 from apps.production.dispatch_models import ProductionEditLock, ProductionEntryDay
 from apps.production.models import DailyFact, EquipmentFact, FactRevision, FactSectionDay, LaborFact
+from apps.projects.models import ConstructionObject, Project
 from core.models import OpenFactPeriod
 from . import test_workspace as fixtures
 from .test_meeting_import import JAN, FEB, upload
@@ -59,6 +60,62 @@ class MeetingFactPeriodTests(TestCase):
     def assert_no_changes(self):
         for model in (DailyFact, LaborFact, EquipmentFact, FactRevision, FactSectionDay):
             self.assertFalse(model.objects.filter(company=self.company).exists(), model.__name__)
+
+    def login_planner_observer(self):
+        planning = AccessGroup.objects.create(company=self.company, name="Planning", role=self.planner.role)
+        planning.assigned_objects.add(self.obj)
+        observers = AccessGroup.objects.create(
+            company=self.company, name="Observers", role=Role.objects.get(code="OBSERVER")
+        )
+        self.planner.access_groups.set([planning, observers])
+        self.client.force_login(self.planner)
+        OpenFactPeriod.objects.create(company=self.company, date_from=JAN, date_to=FEB)
+        return planning, observers
+
+    def test_planner_observer_imports_all_three_sections_on_assigned_external_site(self):
+        self.login_planner_observer()
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        data, _ = self.preview()
+        self.assert_no_changes()
+        response = self.client.post(self.url, data)
+        self.assertRedirects(
+            response, reverse("production:fact_day_workspace")
+            + f"?construction_object={self.obj.pk}&date={FEB}&section=works", fetch_redirect_response=False,
+        )
+        for records, field, value in (
+            (DailyFact.objects.filter(project_work=self.simple, reported_by=self.planner), "actual_quantity", 999),
+            (LaborFact.objects.filter(construction_object=self.obj, brigade=self.brigade), "actual_workers", 99),
+            (EquipmentFact.objects.filter(construction_object=self.obj, equipment_type=self.equipment), "actual_count", 99),
+        ):
+            self.assertCountEqual(records.values_list("date", field), [(day, value) for day in DAYS])
+
+    def test_planner_observer_cannot_import_unassigned_or_other_company_site(self):
+        self.login_planner_observer()
+        other = Company.objects.create(name="Other company")
+        foreign_project = Project.objects.create(company=other, name="Other project")
+        for project in (self.obj.project, foreign_project):
+            with self.subTest(company=project.company_id):
+                site = ConstructionObject.objects.create(
+                    company=project.company, project=project, name="Outside assignment", is_external=True
+                )
+                url = reverse("production:day_meeting_import") + f"?construction_object={site.pk}&date={DAYS[1]}"
+                self.assertIn(self.client.get(url).status_code, (403, 404))
+                response = self.client.post(url, {
+                    "action": "preview", "sheet": "o", "kinds": ["work"], "file": upload(),
+                })
+                self.assertIn(response.status_code, (403, 404))
+        self.assert_no_changes()
+
+    def test_planner_observer_import_rechecks_assignment_and_roles_on_apply(self):
+        planning, observers = self.login_planner_observer()
+        data, _ = self.preview()
+        planning.assigned_objects.remove(self.obj)
+        self.assertIn(self.client.post(self.url, data).status_code, (403, 404))
+        self.assert_no_changes()
+        planning.assigned_objects.add(self.obj)
+        self.planner.access_groups.remove(observers)
+        self.assertEqual(self.client.post(self.url, data).status_code, 403)
+        self.assert_no_changes()
 
     def test_form_defaults_to_open_day_and_rejects_missing_or_backwards_dates(self):
         page = self.client.get(self.url)

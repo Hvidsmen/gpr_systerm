@@ -103,6 +103,29 @@ def has_role(user, code):
     return code in role_codes(user)
 
 
+def is_planner_observer(user):
+    codes = role_codes(user)
+    return {'PLANNER', 'OBSERVER'} <= codes and 'ADMIN' not in codes
+
+
+def has_production_assignment(user, obj):
+    """Observer visibility is company-wide. Writing requires an explicit assignment."""
+    if not user.company_id or obj.company_id != user.company_id:
+        return False
+    assignments = user.assigned_objects.all() | user.production_additional_objects.all()
+    return assignments.filter(pk=obj.pk, company_id=user.company_id).exists()
+
+
+def require_day_entry(user, obj, roles=FACT_ROLES, *, employee_details=False):
+    """Keep regular editor permissions and limit the extra grant to this object."""
+    if not is_planner_observer(user):
+        return require_roles(user, roles)
+    if not has_production_assignment(user, obj):
+        raise PermissionDenied('Для ввода факта объект должен быть назначен пользователю.')
+    if employee_details and obj.is_external:
+        raise PermissionDenied('На внешнем объекте вводится численность по должностям.')
+
+
 def require_roles(user, roles):
     if (not user.is_authenticated or not user.company_id or
             role_codes(user).isdisjoint(roles) and not has_full_view_access(user)):
@@ -513,6 +536,12 @@ def check_route(user, match, method):
         require_roles(user, READ_ROLES)
         return
     if namespace == 'production':
+        # These views check the selected object again on every request.
+        if name in {'fact_day_workspace', 'day_meeting_import', 'production_live',
+                    'production_batch_save', 'work_claims', 'production_employee_search',
+                    'production_crews', 'production_links', 'production_copy_previous',
+                    'actuation_reason_propose', 'actuation_documents', 'actuation_document_remove'} and is_planner_observer(user):
+            return
         if name=='operational_matches':
             require_roles(user,PLAN_ROLES);return
         if name in {'actuation_reason_propose','actuation_documents','actuation_document_download','actuation_document_remove','actuation_reason_review','actuation_reason_reviews'}:
