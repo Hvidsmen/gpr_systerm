@@ -8,7 +8,7 @@ from apps.accounts.models import Role,User,Company
 from apps.projects.models import ConstructionObject
 from apps.production.models import DailyFact
 from . import test_workspace as fixtures
-from .models import WorkTask,EstimateReviewTask,GlobalPlanVersion
+from .models import WorkTask,EstimateReviewTask,GlobalPlanVersion,DailySchedule
 from . import task_services as tasks
 from . import estimate_review
 from .global_services import GlobalPlanService
@@ -23,6 +23,8 @@ class TaskTests(TestCase):
         fixtures.WorkspaceTests.setUpTestData.__func__(cls)
         cls.dispatcher=User.objects.create_user(username='task-dispatcher',company=cls.company,role=Role.objects.get(code='DISPATCHER'))
         cls.dispatcher.assigned_objects.add(cls.obj)
+        DailySchedule.objects.create(company=cls.company, construction_object=cls.obj,
+            month=TODAY.replace(day=1), revision=1, status='APPLIED', created_by=cls.planner)
         cls.estimator=User.objects.create_user(username='task-estimator',company=cls.company,role=Role.objects.get(code='ESTIMATOR'))
     create=fixtures.WorkspaceTests.create
     approve=fixtures.WorkspaceTests.approve

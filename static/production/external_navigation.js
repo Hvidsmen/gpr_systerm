@@ -40,6 +40,21 @@
       });
   }
   if (resources) {
+    const selector = document.querySelector('[data-fact-selector]');
+    const nextDate = resources.elements.namedItem('next_date');
+    selector?.addEventListener('submit', event => {
+      if (resources.hasAttribute('aria-busy')) {
+        event.preventDefault();
+        return;
+      }
+      if (!nextDate || selector.elements.construction_object.value !== resources.elements.construction_object.value || !changed()) return;
+      event.preventDefault();
+      nextDate.value = selector.elements.date.value;
+      // Keep the original day visible if native validation blocks this POST.
+      selector.elements.date.value = resources.elements.date.value;
+      selector.elements.date.dispatchEvent(new Event('input', {bubbles: true}));
+      resources.requestSubmit(nextDate);
+    });
     window.addEventListener('beforeunload', event => {
       if (!resources.hasAttribute('aria-busy') && changed()) {
         event.preventDefault();

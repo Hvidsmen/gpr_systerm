@@ -68,7 +68,9 @@ class DispatcherTests(TestCase):
 
     def test_outside_smg_saves_without_reason(self):
         self.schedule.entries.all().delete()
-        data=self.payload('DISPATCHER','works');data.update({'works-0-project_work':self.work.pk,'works-0-actual_quantity':'2'})
+        # With no planned works the formset is empty until the user adds a row.
+        data=self.payload('DISPATCHER','works')
+        data.update({'works-TOTAL_FORMS':'1','works-0-project_work':self.work.pk,'works-0-actual_quantity':'2'})
         self.assertEqual(self.client.post(self.url,data).status_code,302)
         self.assertIsNone(DailyFact.objects.get().deviation_reason_id)
         self.assertTrue(DailyFact.objects.get().outside_smg)
@@ -142,7 +144,7 @@ class DispatcherTests(TestCase):
         from apps.planning.task_services import generate_daily,validate_fact
         from django.core.exceptions import ValidationError
         for role in ['DISPATCHER','PERSONNEL_DISPATCHER','MECHANIZATION_DISPATCHER']:
-            self.assertEqual(generate_daily(self.users[role],today=self.day),1)
+            self.assertEqual(generate_daily(self.users[role],today=self.day+timedelta(days=1)),1)
         self.assertEqual(WorkTask.objects.filter(kind='FACT').count(),3)
         task=WorkTask.objects.filter(assigned_to=self.users['PERSONNEL_DISPATCHER']).get()
         with self.assertRaises(ValidationError):validate_fact(task)
@@ -154,7 +156,8 @@ class DispatcherTests(TestCase):
         response=self.client.post(self.url,data)
         self.assertEqual(response.status_code,302)
         fact=DailyFact.objects.get()
-        self.assertEqual(fact.actual_quantity,0)
+        # Actuation and volume are independent, including on confirmation.
+        self.assertEqual(fact.actual_quantity,5)
         self.assertEqual(fact.actuation_type,'FULL_DAY')
         self.assertEqual(fact.actuation_reason,'Погодные условия')
         self.assertFalse(DayActuation.objects.exists())

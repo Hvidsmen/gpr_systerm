@@ -1,8 +1,8 @@
 {% load static %}
 <div class="d-flex align-items-center gap-2 flex-wrap">
   <strong>Внешний объект</strong>
-  {% if editable and external_steps|length > 1 %}
-    <span class="small text-muted">При переходе на другой шаг изменения сохранятся в черновик.{% if status.confirmed_at %} После изменений потребуется повторное подтверждение.{% endif %}</span>
+  {% if editable %}
+    <span class="small text-muted">При смене даты{% if external_steps|length > 1 %} или шага{% endif %} изменения сохранятся в черновик за открытый день.{% if status.confirmed_at %} После изменений потребуется повторное подтверждение.{% endif %}</span>
   {% endif %}
 </div>
 <nav class="production-steps" aria-label="Вкладки ввода факта" data-external-steps>
@@ -14,4 +14,4 @@
     {% endif %}
   {% endfor %}
 </nav>
-<script src="{% static 'production/external_navigation.js' %}" defer></script>
+<script src="{% static 'production/external_navigation.js' %}?v=20261222-save-day" defer></script>

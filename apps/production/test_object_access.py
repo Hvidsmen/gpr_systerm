@@ -10,7 +10,7 @@ from apps.accounts.forms import CompanyUserAccessForm
 from apps.accounts.access_groups import map_directory_group
 from apps.projects.models import ConstructionObject, Project, Section
 from apps.works.models import ProjectWork
-from apps.planning.models import WorkTask, DailyTaskCursor
+from apps.planning.models import WorkTask, DailyTaskCursor, DailySchedule
 from apps.planning.task_services import generate_daily
 from core.permissions import scope_queryset
 from . import test_dispatch as fixtures
@@ -83,6 +83,8 @@ class ProductionObjectAccessTests(TestCase):
         self.assertEqual(response.status_code,200,response.content);self.assertTrue(response.json()['results'][0]['ok']);self.assertFalse(self.person.work_links.exists())
 
     def test_tasks_only_for_main_objects_and_removal_preserves_additional_editing(self):
+        DailySchedule.objects.create(company=self.company, construction_object=self.other,
+            month=self.day.replace(day=1), revision=1, status='APPLIED', created_by=self.users['ADMIN'])
         generate_daily(self.user,today=self.day+timedelta(days=1))
         tasks=WorkTask.objects.filter(assigned_to=self.user,kind='FACT')
         self.assertSetEqual(set(tasks.values_list('construction_object_id',flat=True)),{self.obj.pk})

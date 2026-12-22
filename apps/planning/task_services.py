@@ -8,7 +8,7 @@ from django.utils import timezone
 from core.permissions import ROLES,ASSIGNABLE_ROLES,role_code,role_codes,require_roles,DISPATCHER_ROLES,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from core.plan_approval import DEPARTMENTS,ROLE_SECTIONS
 from apps.accounts.models import User
-from .models import WorkTask,WorkTaskEvent,DailyTaskCursor,EstimateReviewTask,GlobalPlanVersion,CarryoverReviewTask
+from .models import WorkTask,WorkTaskEvent,DailyTaskCursor,DailySchedule,EstimateReviewTask,GlobalPlanVersion,CarryoverReviewTask
 
 ACTIVE={'OPEN','IN_REVIEW'}
 MOVEMENT_ROLES={'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY',
@@ -306,18 +306,42 @@ def generate_daily(user,*,today=None):
     objects=list(user.assigned_objects.filter(company_id=user.company_id))
     ids=[o.pk for o in objects]
     DailyTaskCursor.objects.filter(user=user).exclude(construction_object_id__in=ids).delete()
-    for task in WorkTask.objects.filter(company=user.company,assigned_to=user,kind='FACT',status__in=ACTIVE).exclude(construction_object_id__in=ids):state(task,'SUPERSEDED',text='Объект больше не закреплен за диспетчером.')
+    active = WorkTask.objects.select_for_update().filter(
+        company=user.company, assigned_to=user, kind='FACT', status__in=ACTIVE,
+    ).only('company_id', 'kind', 'status', 'construction_object_id', 'fact_date').order_by()
+    for task in active.exclude(construction_object_id__in=ids):
+        state(task,'SUPERSEDED',text='Объект больше не закреплен за диспетчером.')
+    applied = None
+    if role_code(user) == 'DISPATCHER':
+        # A subproject's SMG does not apply to its parent. A backlog can span months.
+        applied = set(DailySchedule.objects.filter(
+            company=user.company, construction_object_id__in=ids, status='APPLIED', is_archived=False,
+        ).values_list('construction_object_id', 'month'))
+        for task in active.filter(construction_object_id__in=ids, key__startswith='fact:', fact_date__isnull=False):
+            if (task.construction_object_id, task.fact_date.replace(day=1)) not in applied:
+                state(task, 'SUPERSEDED', text='За этот месяц по объекту нет применённого СМГ.')
     for obj in objects:
         cursor,_=DailyTaskCursor.objects.get_or_create(user=user,construction_object=obj,defaults={'last_date':yesterday-timedelta(days=1)})
         day=cursor.last_date+timedelta(days=1)
-        while day<=yesterday:
+        through = yesterday
+        if applied is not None and (obj.pk, yesterday.replace(day=1)) not in applied:
+            # Recheck yesterday if the SMG is applied later today.
+            through -= timedelta(days=1)
+        while day<=through:
+            if applied is not None and (obj.pk, day.replace(day=1)) not in applied:
+                day += timedelta(days=1)
+                continue
             key=f'fact:{user.pk}:{obj.pk}:{day.isoformat()}'
             from apps.production.dispatch import required_fact_sections,fact_sections_confirmed
             description='Внесите доступные данные на странице «Факт за день». Задание можно завершить без проверки заполненности формы.' if role_code(user)=='DISPATCHER' else ('Внесите работы, персонал, технику и ГСМ и подтвердите все направления на странице «Факт за день».' if len(required_fact_sections(user))>1 else 'Внесите факт своего направления и подтвердите его полноту на странице «Факт за день». Другие направления заполняют соответствующие диспетчеры.')
             task=ensure(user.company,key,kind='FACT',title=f'Внести факт · {user.role.name} за {day:%d.%m.%Y} · {obj.name}'[:255],assigned_to=user,construction_object=obj,fact_date=day,due_date=day+timedelta(days=1),description=description)
             if fact_sections_confirmed(user,user.company_id,obj.pk,day):state(task,'DONE',text='Направление факта уже подтверждено.')
+            elif applied is not None and task.status == 'SUPERSEDED':
+                state(task, 'OPEN', text='По объекту снова действует СМГ.')
             count+=1;day+=timedelta(days=1)
-        if cursor.last_date<yesterday:cursor.last_date=yesterday;cursor.save(update_fields=['last_date'])
+        if cursor.last_date <= yesterday and cursor.last_date != through:
+            cursor.last_date = through
+            cursor.save(update_fields=['last_date'])
     return count
 
 

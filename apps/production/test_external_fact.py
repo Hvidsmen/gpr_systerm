@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.test import TestCase
 from django.urls import reverse
 
@@ -110,6 +112,22 @@ class ExternalFactTests(TestCase):
         self.assertIsNone(FactSectionDay.objects.get(section='mechanization').confirmed_at)
         self.assertFalse(EmployeeActivity.objects.exists())
         self.assertFalse(EquipmentActivity.objects.exists())
+
+    def test_resource_date_switch_redirects_only_after_saving_the_open_day(self):
+        target = self.day + timedelta(days=1)
+        data = {**self.payload(), 'form-0-resource': self.brigade.pk, 'form-0-count': -1,
+                'next_date': target.isoformat()}
+        del data['action']
+        rejected = self.client.post(self.url, data)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(rejected.context['day'], self.day)
+        self.assertFalse(LaborFact.objects.exists())
+
+        data['form-0-count'] = 4
+        self.assertRedirects(self.client.post(self.url, data),
+                             f'{self.url}?construction_object={self.obj.pk}&date={target}&section=labor')
+        self.assertEqual(LaborFact.objects.values_list('date', 'actual_workers').get(), (self.day, 4))
+        self.assertIsNone(FactSectionDay.objects.get(date=self.day, section='labor').confirmed_at)
 
     def test_bad_values_and_disallowed_steps(self):
         data = {**self.payload(), 'form-0-resource': self.brigade.pk, 'form-0-count': -1,

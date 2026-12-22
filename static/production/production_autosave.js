@@ -19,7 +19,6 @@
  function summaryFailed(kinds,error){if(!summaryData)return;summaryData.failed=true;for(const kind of kinds){const record=summaryData[kind];record.status='error';record.text='ошибка: '+error.message;}renderSummary();}
  function finishSummary(){if(!summaryData)return;const remaining=saveableDirty();for(const [kind,count] of Object.entries({works:remaining.filter(row=>!isPerson(row)).length,people:remaining.filter(isPerson).length,crews:Number(form.productionCrewDraft?.pending||0),links:Number(form.productionLinks?.pending||0)})){const record=summaryData[kind];if(count&&record.status!=='error'){record.status='pending';record.text='осталось: '+count;}else if(!count&&record.total&&record.status!=='error'){record.status='saved';record.text='сохранено: '+record.total;}}renderSummary();}
  form.productionSaveSummary={begin:beginSummary,finish:finishSummary};
- document.querySelector('[data-fact-selector]')?.addEventListener('submit',()=>progressState('loading','Открываем выбранный объект и день…'));
  const rows=()=>[...form.querySelectorAll('[data-production-person],[data-work-fact-row]')];
  const field=(row,name)=>row.querySelector(`[name$="-${name}"]`),isPerson=row=>row.hasAttribute('data-production-person');
  function incompleteNewWork(row){
@@ -219,7 +218,7 @@
    finishSummary();
    return !failed;
   })();
-  try{return await running;}finally{running=null;if(pending&&saveableDirty().length)message('Есть несохранённые изменения');else if(!failed&&deferredWorks().length)message(`Корректные строки сохранены · незавершённых работ в черновике: ${deferredWorks().length}`);}
+  try{return await running;}finally{running=null;if(!failed&&pending&&saveableDirty().length)message('Есть несохранённые изменения');else if(!failed&&deferredWorks().length)message(`Корректные строки сохранены · незавершённых работ в черновике: ${deferredWorks().length}`);}
  }
  async function flushPeople(){
   clearTimeout(timer);if(running)await running;
@@ -229,6 +228,51 @@
  }
  form.addEventListener('production-links-state',event=>{if(event.detail.pending)message(`Есть несохранённые связи: ${event.detail.pending}. Нажмите «Сохранить».`);else if(lastMessage)message(lastMessage,lastError);});
  window.productionAutoSave={whenIdle:()=>running||Promise.resolve(true),flush,flushPeople,reindex,fingerprint,capture,discardDraft:removeDraft,get running(){return Boolean(running);},get pending(){return pending||Boolean(running)||dirty().length>0||Boolean(form.productionCrewDraft?.pending)||Boolean(form.productionLinks?.pending);}};
+ const selector=document.querySelector('[data-fact-selector]');
+ if(selector){
+  const notice=document.createElement('p');
+  notice.dataset.daySwitchError='';
+  notice.className='alert alert-danger mt-2 mb-0';
+  notice.setAttribute('role','alert');
+  notice.hidden=true;
+  selector.append(notice);
+  const hideNotice=()=>{notice.hidden=true;};
+  selector.addEventListener('input',hideNotice);
+  form.addEventListener('production-autosave-committed',hideNotice);
+  let switching=false;
+  selector.addEventListener('submit',async event=>{
+   if(switching){event.preventDefault();return;}
+   hideNotice();
+   const auto=window.productionAutoSave;
+   if(!auto.pending){
+    progressState('loading','Открываем выбранный объект и день…');
+    return;
+   }
+   event.preventDefault();
+   switching=true;
+   let saved=false;
+   try{
+    // The POST form still contains the original object and date.
+    saved=await auto.whenIdle();
+    if(saved && auto.pending)saved=await auto.flush();
+   }catch(error){
+    message(error.message,true);
+   }finally{
+    switching=false;
+   }
+   if(saved && !auto.pending){
+    selector.requestSubmit();
+    return;
+   }
+   const date=selector.elements.namedItem('date');
+   date.value=form.elements.namedItem('date').value;
+   date.dispatchEvent(new Event('input',{bubbles:true}));
+   const rowError=dirty().map(row=>row.querySelector('[data-error]')?.textContent.trim()).find(Boolean);
+   const reason=rowError || (lastError||deferredWorks().length ? lastMessage : 'Сохраните изменения и повторите переход.');
+   notice.textContent='Дата не изменена. '+reason;
+   notice.hidden=false;
+  });
+ }
  const relevant=event=>{
   if(form.productionApplying||(form.dataset.peopleBulkBusy==='1'||form.dataset.personShiftBusy==='1')||event.target.closest('[data-actuation-ui]'))return;
   const row=event.target.closest('[data-production-person],[data-work-fact-row]');

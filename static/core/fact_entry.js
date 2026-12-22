@@ -4,9 +4,27 @@
  const selector=document.querySelector('[data-fact-selector]'),warning=document.querySelector('[data-fact-filter-warning]');
  const fingerprint=form=>JSON.stringify([...new FormData(form)].filter(([name])=>!['csrfmiddlewaretoken','signed','session'].includes(name)));
  if(selector){
-  const original=fingerprint(selector),refresh=()=>{warning.hidden=fingerprint(selector)===original;};
-  selector.addEventListener('input',refresh);selector.addEventListener('change',refresh);
   const date=selector.elements.namedItem('date');
+  const autoDate=date && selector.hasAttribute('data-open-on-date');
+  const original=fingerprint(selector),originalWarning=warning.textContent;
+  const openingDate=()=>date.value!==context.querySelector('time').dateTime && date.validity.valid && date.valueAsDate?.getUTCFullYear()>=1000;
+  const refresh=()=>{
+   warning.hidden=fingerprint(selector)===original;
+   if(autoDate)warning.textContent=openingDate()?'Открываем выбранную дату. Ниже пока показан прежний день.':originalWarning;
+  };
+  selector.addEventListener('input',refresh);selector.addEventListener('change',refresh);
+  if(autoDate){
+   let openTimer;
+   const cancelOpen=()=>clearTimeout(openTimer);
+   date.addEventListener('input',cancelOpen);
+   date.addEventListener('change',()=>{
+    cancelOpen();
+    // Native date inputs also emit change while typing the year.
+    if(openingDate())openTimer=setTimeout(()=>selector.requestSubmit(),350);
+   });
+   // The shortcuts and the explicit button submit immediately.
+   selector.addEventListener('submit',cancelOpen);
+  }
   if(date){context.querySelector('[data-fact-shortcuts]').hidden=false;context.querySelectorAll('[data-fact-date]').forEach(button=>{if(button.dataset.factDate===context.querySelector('time').dateTime)button.setAttribute('aria-current','date');button.addEventListener('click',()=>{date.value=button.dataset.factDate;date.dispatchEvent(new Event('change',{bubbles:true}));selector.requestSubmit();});});}
  }
  const forms=[...document.querySelectorAll('[data-fact-entry]')];

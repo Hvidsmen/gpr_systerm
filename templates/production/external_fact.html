@@ -5,7 +5,7 @@
 {% block content %}
 <h1>Факт за день</h1>
 {% if editable and object.is_external %}<a class="btn btn-outline-primary mb-2" href="{% url 'production:day_meeting_import' %}?construction_object={{ object.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;section={{ section }}">Загрузить факт из Excel</a>{% endif %}
-<form method="get" data-fact-selector class="card card-body mb-3">
+<form method="get" data-fact-selector data-open-on-date class="card card-body mb-3">
   {% include 'forms/fields.html' with form=selector %}
   <input type="hidden" name="section" value="{{ section }}"><button class="btn btn-primary">Открыть день</button>
 </form>
@@ -43,6 +43,7 @@
       <button name="action" value="save" class="btn btn-outline-primary">Сохранить черновик</button>
       <button name="action" value="confirm" class="btn btn-primary">Сохранить и подтвердить</button>
       <button type="submit" name="next_step" hidden></button>
+      <button type="submit" name="next_date" hidden></button>
     {% endif %}
     {% include 'production/_external_actions.html' %}
   </div>

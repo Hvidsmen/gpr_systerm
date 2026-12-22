@@ -32,7 +32,9 @@ class DeviationReason(BaseCompanyModel):
 
 class DailyFact(ActualHistoryMixin, BaseCompanyModel):
     outside_smg = models.BooleanField("Вне СМГ", default=False)
-    smg_plan_quantity = models.DecimalField("План СМГ на дату ввода", max_digits=15, decimal_places=3, null=True, blank=True)
+    # Keep the six decimal places of the SMG, including imported daily volumes.
+    # The separately entered actual_quantity retains its three-place limit.
+    smg_plan_quantity = models.DecimalField("План СМГ на дату ввода", max_digits=18, decimal_places=6, null=True, blank=True)
     operational_key = models.UUIDField("Идентификатор оперативной работы", null=True, blank=True, default=None)
     operational_name = models.CharField("Название прочей работы", max_length=255, blank=True, default="")
     operational_unit = models.CharField("Единица измерения прочей работы", max_length=50, blank=True, default="")

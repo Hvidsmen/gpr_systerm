@@ -1,5 +1,7 @@
 """Quantity-only resource entry for external construction objects."""
 
+from datetime import date
+
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -12,6 +14,7 @@ from apps.resources.models import Brigade, EquipmentType
 from apps.resources.position_catalog import position_key
 from apps.resources.external_catalog import external_resource
 from .dispatch import plans, record_section_change
+from .external_navigation import external_steps
 from .models import EmployeeActivity, EquipmentActivity, LaborFact, EquipmentFact, FactSectionDay
 
 
@@ -114,6 +117,13 @@ def resource_day(request, context, obj, day, section, bound):
                 ])
             messages.success(request, 'Факт подтверждён.' if confirm else 'Черновик сохранён.')
             steps = context['external_steps']
+            # The target date affects only the redirect, never the saved fact.
+            if request.POST.get('next_date'):
+                try:
+                    target = date.fromisoformat(request.POST['next_date'])
+                except ValueError:
+                    return redirect(steps[section]['url'])
+                return redirect(external_steps(obj, target, {section})[section]['url'])
             return redirect(steps.get(request.POST.get('next_step'), steps[section])['url'])
         except ValidationError as exc:
             context['error'] = ' '.join(exc.messages)

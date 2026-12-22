@@ -5,7 +5,7 @@ from .models import AccessGroup
 def configure_object_fields(form, objects_name):
     form.fields[objects_name].label = 'Основные объекты'
     form.fields[objects_name].help_text = (
-        'По основным объектам диспетчер получает ежедневные задания. '
+        'Диспетчеру по производству задания приходят только по основным объектам с применённым СМГ за месяц отчётного дня. '
         'Для планировщика и диспетчера по механизации оба пустых списка означают доступ ко всем объектам компании в пределах роли.'
     )
     form.fields['production_additional_objects'].help_text = (
