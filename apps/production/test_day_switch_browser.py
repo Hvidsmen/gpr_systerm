@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from unittest import skipUnless
 
@@ -48,7 +49,7 @@ class DaySwitchBrowserTests(PlannerFactSetup, StaticLiveServerTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         facts = DailyFact.objects.filter(project_work=self.work).order_by('date')
         self.assertEqual(list(facts.values_list('date', 'actual_quantity', 'smg_plan_quantity')),
-                         [(self.day, 1, 1), (today, 2, 1)])
+                         [(self.day, 19, 1), (today, Decimal('19.124'), 1)])
         self.assertEqual(LaborFact.objects.values_list('date', 'actual_workers').get(), (today, 4))
         self.assertEqual(EquipmentFact.objects.values_list('date', 'actual_count').get(), (self.day, 3))
         self.assertFalse(FactSectionDay.objects.filter(section__in=['labor', 'mechanization'],

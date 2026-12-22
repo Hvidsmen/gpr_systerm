@@ -1,3 +1,5 @@
+from decimal import Decimal, ROUND_HALF_UP
+
 from django import forms
 from django.core.exceptions import ValidationError
 from core.permissions import scope_queryset
@@ -40,6 +42,22 @@ class CompanyFormMixin:
                         field.queryset = field.queryset.filter(merge_source__isnull=True)
 
 
+class WorkQuantityField(forms.DecimalField):
+    """Round manual input like the Excel import before DecimalValidator runs."""
+
+    def to_python(self, value):
+        if isinstance(value, str):
+            value = value.strip().replace(",", ".")
+        quantity = super().to_python(value)
+        if quantity is None or not quantity.is_finite():
+            return quantity
+        if quantity < 0:
+            raise ValidationError("Факт не может быть отрицательным.")
+        if quantity.adjusted() >= self.max_digits - self.decimal_places:
+            raise ValidationError("Фактический объём не может превышать 999 999 999,999.")
+        return quantity.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+
 class DailyFactForm(CompanyFormMixin, forms.ModelForm):
     actuation_reasons = forms.MultipleChoiceField(label='Причины актировки',required=False,widget=forms.CheckboxSelectMultiple)
     actuation_reasons_present = forms.CharField(required=False,initial='1',widget=forms.HiddenInput)
@@ -57,7 +75,11 @@ class DailyFactForm(CompanyFormMixin, forms.ModelForm):
             "actuation_type",
             "actuation_reason",
         ]
-        widgets = {"date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})}
+        field_classes = {"actual_quantity": WorkQuantityField}
+        widgets = {
+            "date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "actual_quantity": forms.TextInput(attrs={"inputmode": "decimal"}),
+        }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -123,8 +145,6 @@ class DailyFactForm(CompanyFormMixin, forms.ModelForm):
         else:
             data['actuation_reason'] = ''
             self.instance.actuation_reason_ids=[]
-        if data.get("actual_quantity") is not None and data["actual_quantity"] < 0:
-            self.add_error("actual_quantity", "Факт не может быть отрицательным.")
         return data
 
     def save(self, commit=True):

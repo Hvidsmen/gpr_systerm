@@ -21,6 +21,27 @@
  form.productionSaveSummary={begin:beginSummary,finish:finishSummary};
  const rows=()=>[...form.querySelectorAll('[data-production-person],[data-work-fact-row]')];
  const field=(row,name)=>row.querySelector(`[name$="-${name}"]`),isPerson=row=>row.hasAttribute('data-production-person');
+ function roundQuantity(input){
+  if(!input)return;
+  const match=/^\+?(\d*)[.,](\d+)$/.exec(input.value.trim());
+  if(!match)return;
+  const whole=match[1].replace(/^0+/,'')||'0',fraction=match[2];
+  if(whole.length>9)return; // Let the server report overflow.
+  let value=whole+'.'+fraction;
+  if(fraction.length>3){
+   // Use integer thousandths so decimal ties round up exactly as on the server.
+   const units=Number(whole+fraction.slice(0,3))+(fraction[3]>='5'?1:0);
+   const digits=String(units).padStart(4,'0');
+   value=(digits.slice(0,-3)+'.'+digits.slice(-3)).replace(/\.?0+$/,'');
+  }
+  if(value!==input.value){
+   input.value=value;
+   input.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+ }
+ form.addEventListener('blur',event=>{
+  if(event.target.matches('[name$="-actual_quantity"]'))roundQuantity(event.target);
+ },true);
  function incompleteNewWork(row){
   if(isPerson(row)||field(row,'id')?.value||field(row,'DELETE')?.checked)return false;
   const work=field(row,'project_work')?.value||'',item=field(row,'work_item'),name=field(row,'operational_name')?.value.trim()||'',unit=field(row,'operational_unit')?.value.trim()||'',token=row.dataset.workToken||'';
@@ -194,6 +215,8 @@
   if((form.dataset.peopleBulkBusy==='1'||form.dataset.personShiftBusy==='1')){clearTimeout(timer);timer=setTimeout(()=>flush(),700);return false;}
   if(form.dataset.resetRequired==='1'){clearTimeout(timer);message('Производственная часть сброшена администратором. Обновите форму.',true);form.productionRecovery.reload('Производственный день был сброшен. Черновик сохранён отдельно. Перезагрузите страницу и проверьте данные перед повторным сохранением.');return false;}
   clearTimeout(timer);if(running){pending=true;const current=running;await current;return new Promise(resolve=>setTimeout(()=>resolve(flush()),0));}
+  // Keyboard saves and step changes need not move focus out of the input.
+  for(const row of saveableDirty())if(!isPerson(row))roundQuantity(field(row,'actual_quantity'));
   beginSummary();
   running=(async()=>{
    while(pending||saveableDirty().length){

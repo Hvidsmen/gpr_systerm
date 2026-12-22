@@ -26,7 +26,14 @@ const {chromium} = require('playwright');
 
     await page.goto(c.base + c.path);
     await checkDay(c.yesterday);
-    await quantity.fill('1');
+    await quantity.fill('19,9995');
+    await quantity.blur();
+    assert.equal(await quantity.inputValue(), '20');
+    await quantity.press('Control+ArrowUp');
+    assert.equal(await quantity.inputValue(), '20.001');
+    await quantity.fill('19.0001');
+    await quantity.blur();
+    assert.equal(await quantity.inputValue(), '19');
     await date.fill(c.today);
     await checkDay(c.today);
     assert.deepEqual(saves, [c.yesterday]);
@@ -51,12 +58,22 @@ const {chromium} = require('playwright');
 
     await page.locator(`[data-fact-date="${c.yesterday}"]`).click();
     await checkDay(c.yesterday);
-    assert.equal(Number(await quantity.inputValue()), 1);
+    assert.equal(Number(await quantity.inputValue()), 19);
     await page.locator(`[data-fact-date="${c.today}"]`).click();
     await checkDay(c.today);
     assert.equal(Number(await quantity.inputValue()), 2);
     assert.deepEqual(opened, [c.yesterday, c.today, c.yesterday, c.today]);
     assert.deepEqual(saves, [c.yesterday, c.today, c.today]);
+
+    // Saving from the keyboard must round even when the field has not lost focus.
+    await quantity.fill('19.1235');
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/production/batch-save/')),
+      quantity.press('Control+s'),
+    ]);
+    assert.equal(saved.status(), 200);
+    await page.waitForFunction(() => !window.productionAutoSave.pending);
+    assert.equal(await quantity.inputValue(), '19.124');
 
     // External resource forms submit the draft for the open date first.
     for (const [section, resource, amount, target] of [
