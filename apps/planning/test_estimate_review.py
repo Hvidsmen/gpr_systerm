@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.core.exceptions import ValidationError,PermissionDenied
 from apps.accounts.models import Role,User
 from . import test_workspace as fixtures
-from . import estimate_review as service
+from . import estimate_review as service, task_services
 from .global_services import GlobalPlanService
 from core.plan_approval import DEPARTMENTS
 from .models import GlobalPlanDecision,TaskEmailNotice,WorkTask
@@ -36,6 +36,53 @@ class EstimateReviewTests(TestCase):
     def checked(self):
         for wid in service.work_ids(self.version):service.review_work(self.estimator,self.task,wid,True)
         return service.finish(self.estimator,self.task,True)
+
+    def test_price_remarks_explain_blocked_completion_until_author_accepts(self):
+        self.prepare()
+        self.client.force_login(self.estimator)
+        url = reverse('planning:estimate_review_detail', args=[self.task.pk])
+        ajax = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+        created = self.client.post(url, {
+            'action': 'work_reject', 'work_id': self.simple.pk, 'comment': 'Уточнить по договору',
+        }, **ajax)
+        remark = WorkTask.objects.get(estimate=self.task, kind='REMARK')
+        link = reverse('planning:task_detail', args=[remark.pk])
+        self.assertIn(link, created.json()['review']['remarks_html'])
+        service.review_work(self.estimator, self.task, self.simple.pk, True)
+
+        self.client.force_login(self.catalogue_admin)
+        page = self.client.get(url)
+        self.assertEqual(page.context['checked_count'], page.context['total_count'])
+        self.assertContains(page, f'href="{link}"')
+        self.assertContains(page, 'disabled title="Сначала закройте замечания по ценам"', count=2)
+        self.assertIn(self.planner.full_name, page.context['remarks_html'])
+        blocked = self.client.post(url, {'action': 'approve'}, **ajax)
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn(link, blocked.json()['remarks_html'])
+
+        task_services.discussion_action(self.planner, remark, 'resolve', 'Сверено')
+        self.client.force_login(self.estimator)
+        waiting = self.client.get(url, {'live': '1'}).json()['review']
+        self.assertIn('Принять и закрыть', waiting['remarks_html'])
+        task_services.discussion_action(self.estimator, remark, 'accept')
+        self.assertEqual(self.client.get(url, {'live': '1'}).json()['review']['remarks_html'], '')
+        self.assertEqual(self.client.post(url, {'action': 'approve'}, **ajax).json()['review']['task_status'], 'APPROVED')
+
+    def test_reassigned_estimator_sees_count_without_private_task_details(self):
+        self.prepare()
+        remark = task_services.create_remark(
+            self.estimator, self.task, self.planner, 'Уточнить <смету>', 'Проверить цену',
+            work_id=self.simple.pk,
+        )
+        self.client.force_login(self.estimator)
+        url = reverse('planning:estimate_review_detail', args=[self.task.pk])
+        self.assertContains(self.client.get(url), 'Уточнить &lt;смету&gt;')
+        service.assign(self.planner, self.version, self.other)
+        self.client.force_login(self.other)
+        html = self.client.get(url, {'live': '1'}).json()['review']['remarks_html']
+        self.assertIn('Недоступных вам замечаний по ценам — 1', html)
+        self.assertNotIn(reverse('planning:task_detail', args=[remark.pk]), html)
+        self.assertNotIn('Уточнить', html)
 
     def test_unpriced_works_resolve_catalogue_revisions_in_two_queries(self):
         from apps.works.models import ProjectWork

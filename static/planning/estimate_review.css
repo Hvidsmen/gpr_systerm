@@ -17,3 +17,7 @@
   .review-work>summary .review-work-title{flex-basis:calc(100% - 60px)}
   .review-price-decision{margin-left:auto}
 }
+
+#review-remarks{scroll-margin-top:240px;overflow-wrap:anywhere}
+#review-remarks ul{max-height:14rem;overflow:auto}
+#review-remarks li+li{margin-top:.4rem}

@@ -7,12 +7,13 @@ from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.views import View
 from core.permissions import require_roles,role_code,role_codes,ESTIMATOR,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from apps.accounts.models import User
 from apps.works.models import ProjectWork
 from .models import EstimateReviewTask, GlobalPlanVersion, DailySchedule
-from . import estimate_review as service
+from . import estimate_review as service, task_services
 
 
 class AssignForm(forms.Form):
@@ -161,10 +162,27 @@ def review_rows(task,obj):
     return works,start,end
 
 
+def price_remarks_html(user, task):
+    if task.status != 'OPEN':
+        return ''
+    ids = list(task_services.open_price_remarks(task).order_by().values_list('pk', flat=True))
+    if not ids:
+        return ''
+    # A reassigned reviewer may not have access to the previous author's tasks.
+    remarks = list(task_services.visible(user).filter(pk__in=ids).select_related(
+        'assigned_to', 'created_by', 'work',
+    ).order_by('pk'))
+    return render_to_string('planning/_estimate_price_remarks.html', {
+        'remarks': remarks, 'total': len(ids), 'hidden_count': len(ids) - len(remarks),
+        'viewer_id': user.pk,
+    })
+
+
 def live_state(user,task):
     task=get_object_or_404(tasks(user),pk=task.pk);obj=service.target(task)
     works,start,end=review_rows(task,obj);editable=can_review(user,task,obj)
     return {'task_status':task.status,'task_label':task.get_status_display(),'can_review':editable,
+        'remarks_html':price_remarks_html(user,task),
         'snapshot':service.price_edit_token(user,task) if editable else '',
         'checked':sum(bool(work.review_valid) for work in works),'total':len(works),
         'rows':[{'id':work.pk,'price':str(work.review_price),'status':work.review_status,'comment':work.review_decision.get('comment',''),'history':[{'date':row.effective_from.strftime('%d.%m.%Y'),'price':str(row.price),'reason':row.reason} for row in work.review_price_history]} for work in works]}
@@ -191,6 +209,7 @@ class ReviewDetail(View):
             action='Изменения работ ГПР',
         ).order_by('-pk').first() if task.version_id else None
         return render(request,'planning/estimate_review_detail.html',{
+            'remarks_html':price_remarks_html(request.user,task),
             'last_change': last_change,
             'task':task,'works':works,'review_tree':hierarchy(works),'review_object':obj.construction_object,
             'review_start':start,'review_end':end,'sections':sorted({work.section.name for work in works}),
@@ -254,11 +273,10 @@ class ReviewDetail(View):
             elif action=='work_approve':
                 service.review_work(request.user,task,work_id,True,request.POST.get('comment',''));message='Цена подтверждена.'
             elif action=='work_reject':
-                from .task_services import create_remark
                 from .plan_ownership import responsible_planner
                 planner=responsible_planner(task.schedule if task.schedule_id else task.version)
                 if not planner:raise ValidationError('Сначала назначьте плану ответственного планировщика.')
-                create_remark(request.user,task,planner,'Уточнить цену работы',request.POST.get('comment',''),work_id=work_id);message='Замечание по цене направлено планировщику.'
+                task_services.create_remark(request.user,task,planner,'Уточнить цену работы',request.POST.get('comment',''),work_id=work_id);message='Замечание по цене направлено планировщику.'
             else:
                 form=WorkChangeForm(request.POST)
                 if not form.is_valid():return JsonResponse({'ok':False,'message':'Проверьте цену, дату и основание.','errors':form.errors.get_json_data()},status=400)
@@ -272,7 +290,10 @@ class ReviewDetail(View):
         except ValidationError as exc:
             if ajax or action=='save_prices':
                 errors={key:[{'message':str(text)} for text in value] for key,value in exc.message_dict.items()} if hasattr(exc,'message_dict') else {}
-                return JsonResponse({'ok':False,'message':'; '.join(exc.messages),'errors':errors},status=400)
+                result={'ok':False,'message':'; '.join(exc.messages),'errors':errors}
+                if action=='approve':
+                    result['remarks_html']=price_remarks_html(request.user,task)
+                return JsonResponse(result,status=400)
             messages.error(request,'; '.join(exc.messages))
         else:
             if ajax or action=='save_prices':return JsonResponse({'ok':True,'message':message,'review':live_state(request.user,task)})

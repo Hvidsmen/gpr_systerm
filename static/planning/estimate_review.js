@@ -5,9 +5,16 @@
  const search=root.querySelector('#review-search'),status=root.querySelector('#review-status'),section=root.querySelector('#review-section'),kind=root.querySelector('#review-kind');
  const all=root.querySelector('#review-select-all'),boxes=cards.map(card=>card.querySelector('.review-select')).filter(Boolean);
  const prices=[...root.querySelectorAll('[data-review-price-input]')],batch=root.querySelector('#review-prices'),live=root.querySelector('[data-review-live]');
+ const remarks=root.querySelector('#review-remarks'),remarksLink=root.querySelector('[data-review-remarks-link]');
  const byId=new Map(cards.map(card=>[card.dataset.workId,card]));let busy=false,refreshing=false,editable=Boolean(batch);
  const changed=()=>prices.filter(input=>input.value===''||Number(input.value)!==Number(input.dataset.original));
  function message(text,error=false){if(live){live.textContent=text;live.classList.toggle('is-error',error);}}
+ function updateRemarks(html){
+  if(typeof html!=='string')return;
+  if(!html&&!remarks.hidden)message('Открытых замечаний по ценам нет.');
+  remarks.innerHTML=html;
+  remarks.hidden=remarksLink.hidden=!html;
+ }
  function rowStatus(card){return card.querySelector('[data-review-price-input]')?.classList.contains('is-dirty')?'pending':card.dataset.status;}
  function counts(){
   const shown=cards.filter(card=>!card.hidden),selected=boxes.filter(box=>box.checked).length;
@@ -28,7 +35,11 @@
    if(select){const children=visible.map(card=>card.querySelector('.review-select')).filter(Boolean),n=children.filter(box=>box.checked).length;select.checked=n>0&&n===children.length;select.indeterminate=n>0&&n<children.length;select.disabled=!editable||busy;}
   }
   for(const button of root.querySelectorAll('button[type=submit],form button[name=action]'))button.disabled=busy||!editable;
-  for(const button of root.querySelectorAll('[data-review-finish],button[value=approve]'))button.disabled=busy||!editable||changed().length>0||checked<cards.length;
+  const reason=!remarks.hidden?'Сначала закройте замечания по ценам':changed().length?'Сначала сохраните изменённые цены':checked<cards.length?'Сначала проверьте все работы':'';
+  for(const button of root.querySelectorAll('[data-review-finish],button[value=approve]')){
+   button.disabled=busy||!editable||Boolean(reason);
+   button.title=reason;
+  }
   const save=root.querySelector('[data-save-review-prices]');if(save)save.disabled=busy||!editable||changed().length===0;
  }
  function filter(){
@@ -51,6 +62,7 @@
  }
  function clearErrors(){root.querySelectorAll('[data-price-error],[data-batch-error],.review-action-error').forEach(node=>node.textContent='');prices.forEach(input=>{input.removeAttribute('aria-invalid');input.classList.remove('is-invalid');});}
  function showErrors(data,form){
+  updateRemarks(data.remarks_html);
   if(data.snapshot&&batch)batch.querySelector('[name=snapshot]').value=data.snapshot;
   if(form.matches('[data-review-action-form]'))form.closest('.review-work').open=true;
   const rowFormError=form.querySelector('.review-action-error');if(rowFormError)rowFormError.textContent=data.message||'Не удалось выполнить действие.';
@@ -62,6 +74,7 @@
   message(data.message||'Проверьте отмеченные поля. Изменения не сохранены.',true);
  }
  function updateState(state){
+  updateRemarks(state.remarks_html);
   editable=state.can_review;
   const taskLabel=root.querySelector('[data-review-task-status]');if(taskLabel)taskLabel.textContent=state.task_label;
   if(batch){batch.querySelector('[name=snapshot]').value=state.snapshot||'';batch.hidden=!editable;}
@@ -119,10 +132,18 @@
   refreshing=true;
   try{
    const response=await fetch(location.pathname+'?live=1',{headers:{'X-Requested-With':'XMLHttpRequest'}});
-   const result=await response.json();if(response.ok&&result.ok)updateState(result.review);
-  }catch(error){/* Keep the last confirmed screen state while the connection is unavailable. */}
+   const result=await response.json();
+   if(busy||changed().length)return;
+   if(response.ok&&result.ok)updateState(result.review);
+   else throw Error();
+  }catch(error){if(!remarks.hidden)message('Не удалось обновить статус замечаний. Повторите попытку.',true);}
   finally{refreshing=false;}
  }
+ remarks.addEventListener('click',event=>{
+  if(!event.target.closest('[data-refresh-remarks]'))return;
+  if(changed().length){message('Сначала сохраните изменённые цены.',true);return;}
+  refresh();
+ });
  window.addEventListener('focus',refresh);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
  window.addEventListener('beforeunload',event=>{if(changed().length||busy){event.preventDefault();event.returnValue='';}});

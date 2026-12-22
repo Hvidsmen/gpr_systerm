@@ -345,9 +345,18 @@ def generate_daily(user,*,today=None):
     return count
 
 
+def open_price_remarks(estimate):
+    """Include earlier price reviews of this plan, independently of resource preparation."""
+    plan = Q(version_id=estimate.version_id) if estimate.version_id else Q(schedule_id=estimate.schedule_id)
+    return WorkTask.objects.filter(
+        Q(estimate=estimate) | plan, company_id=estimate.company_id, kind='REMARK',
+        estimate__isnull=False, status__in=ACTIVE,
+    )
+
+
 def require_no_remarks(estimate):
-    scope=Q(estimate=estimate) | (Q(version_id=estimate.version_id) if estimate.version_id else Q(schedule_id=estimate.schedule_id))
-    if WorkTask.objects.filter(scope,company=estimate.company,kind='REMARK',status__in=ACTIVE).exists():raise ValidationError('Сначала проверьте и закройте все замечания к плану.')
+    if open_price_remarks(estimate).exists():
+        raise ValidationError('Сначала закройте замечания по ценам. Список замечаний находится под итогами проверки.')
 
 
 @transaction.atomic

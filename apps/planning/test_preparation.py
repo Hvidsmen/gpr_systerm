@@ -27,6 +27,8 @@ class PreparationTests(TestCase):
     def setUp(self):
         from apps.resources.models import Employee
         from apps.resources.position_catalog import position_for
+        # handoff() assigns the project approval stage to the preparation manager.
+        self.approvers = {**self.approvers, 'MANAGER': self.manager}
         Employee.objects.create(company=self.company, position=position_for(self.brigade), first_name='Иван', last_name='Иванов')
         self.estimator=User.objects.create_user(username='parallel-estimator',company=self.company,role=Role.objects.get(code='ESTIMATOR'))
         self.other_manager=User.objects.create_user(username='other-project-manager',company=self.company,role=Role.objects.get(code='MANAGER'))

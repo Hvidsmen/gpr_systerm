@@ -1,0 +1,27 @@
+<div class="alert alert-warning mb-3">
+  <div class="d-flex align-items-center flex-wrap gap-2 justify-content-between">
+    <strong>Завершить проверку можно после закрытия замечаний по ценам ({{ total }})</strong>
+    <button class="btn btn-sm btn-outline-secondary" type="button" data-refresh-remarks>Обновить статус</button>
+  </div>
+  {% if remarks %}
+    <ul class="mb-0 mt-2 ps-3">
+      {% for remark in remarks %}
+        <li>
+          <a href="{% url 'planning:task_detail' remark.pk %}" target="_blank" rel="noopener">№{{ remark.pk }} · {{ remark.title }}{% if remark.work_id %} · {{ remark.work.name }}{% endif %}</a>
+          {% if remark.status == 'IN_REVIEW' %}
+            {% if remark.created_by_id == viewer_id %}
+              — проверьте исправления и нажмите «Принять и закрыть» в задании.
+            {% else %}
+              — исправления на проверке у автора ({{ remark.created_by.full_name|default:"автор не указан" }}).
+            {% endif %}
+          {% else %}
+            — {{ remark.assigned_to.full_name|default:"Планировщик" }} должен передать исправления автору на проверку.
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if hidden_count %}
+    <p class="mb-0 mt-2">Недоступных вам замечаний по ценам — {{ hidden_count }}. Обратитесь к администратору, чтобы уточнить, кто их закроет.</p>
+  {% endif %}
+</div>
