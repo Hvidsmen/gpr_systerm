@@ -359,6 +359,26 @@ def require_no_remarks(estimate):
         raise ValidationError('Сначала закройте замечания по ценам. Список замечаний находится под итогами проверки.')
 
 
+def can_accept_price_remark(user, task):
+    return (
+        task.kind == 'REMARK' and task.estimate_id is not None and task.status == 'IN_REVIEW'
+        and task.company_id == user.company_id and role_code(user) != 'OBSERVER'
+        and (task.created_by_id == user.pk or 'ADMIN' in role_codes(user))
+    )
+
+
+@transaction.atomic
+def accept_price_remark(user, estimate, remark_id):
+    from . import estimate_review
+    estimate = estimate_review.lock_task(user, estimate)
+    remark = open_price_remarks(estimate).select_for_update().filter(
+        pk=remark_id, pk__in=visible(user).values('pk'),
+    ).first()
+    if not remark or remark.status != 'IN_REVIEW':
+        raise ValidationError('Замечание не ожидает приёмки в этой проверке цен. Список обновлён.')
+    return discussion_action(user, remark, 'accept')
+
+
 @transaction.atomic
 def create_remark(user,estimate,planner,title,text,*,work_id=None,due=None):
     from . import estimate_review
@@ -409,7 +429,8 @@ def discussion_action(user,task,action,text=''):
         if not text.strip():raise ValidationError('Укажите причину отмены.')
         state(task,'SUPERSEDED',user,text)
     elif action in {'accept','reopen'}:
-        if user.pk!=task.created_by_id:raise PermissionDenied('Задание закрывает его автор.')
+        if user.pk != task.created_by_id and not (action == 'accept' and can_accept_price_remark(user, task)):
+            raise PermissionDenied('Нет прав на это действие с заданием.')
         if task.status!='IN_REVIEW':raise ValidationError('Исполнитель еще не передал результат на проверку.')
         if action=='reopen' and not text.strip():raise ValidationError('Укажите, что еще нужно исправить.')
         state(task,'DONE' if action=='accept' else 'OPEN',user,text)

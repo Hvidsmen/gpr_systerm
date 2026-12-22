@@ -21,3 +21,6 @@
 #review-remarks{scroll-margin-top:240px;overflow-wrap:anywhere}
 #review-remarks ul{max-height:14rem;overflow:auto}
 #review-remarks li+li{margin-top:.4rem}
+#review-remarks .review-remark-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem 1rem;flex-wrap:wrap}
+#review-remarks .review-remark-row>div{flex:1 1 24rem;min-width:0}
+#review-remarks .review-remark-row button{white-space:nowrap}

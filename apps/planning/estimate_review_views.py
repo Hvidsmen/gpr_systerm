@@ -12,7 +12,7 @@ from django.views import View
 from core.permissions import require_roles,role_code,role_codes,ESTIMATOR,ESTIMATOR_HEAD,ESTIMATOR_ROLES
 from apps.accounts.models import User
 from apps.works.models import ProjectWork
-from .models import EstimateReviewTask, GlobalPlanVersion, DailySchedule
+from .models import EstimateReviewTask, GlobalPlanVersion, DailySchedule, WorkTaskEvent
 from . import estimate_review as service, task_services
 
 
@@ -172,9 +172,21 @@ def price_remarks_html(user, task):
     remarks = list(task_services.visible(user).filter(pk__in=ids).select_related(
         'assigned_to', 'created_by', 'work',
     ).order_by('pk'))
+    waiting = [remark for remark in remarks if remark.status == 'IN_REVIEW']
+    if waiting:
+        # Show the latest handoff, even if a later comment has been added.
+        handoffs = WorkTaskEvent.objects.filter(
+            company_id=task.company_id, task_id__in=[r.pk for r in waiting],
+            action=waiting[0].get_status_display(),
+        ).order_by('pk')
+        last_handoff = {event.task_id: event for event in handoffs}
+        editable = can_review(user, task, service.target(task))
+        for remark in waiting:
+            remark.handoff = last_handoff.get(remark.pk)
+            remark.can_accept = editable and task_services.can_accept_price_remark(user, remark)
     return render_to_string('planning/_estimate_price_remarks.html', {
-        'remarks': remarks, 'total': len(ids), 'hidden_count': len(ids) - len(remarks),
-        'viewer_id': user.pk,
+        'waiting': waiting, 'pending': [remark for remark in remarks if remark.status == 'OPEN'],
+        'total': len(ids), 'hidden_count': len(ids) - len(remarks),
     })
 
 
@@ -203,7 +215,6 @@ class ReviewDetail(View):
         can_reassign=not codes.isdisjoint({'ADMIN',ESTIMATOR_HEAD}) and task.status=='OPEN'
         if can_reassign and estimator_form is None:
             estimator_form=EstimatorReassignForm(company=request.user.company,initial={'estimator':task.assigned_to_id})
-        from .models import WorkTaskEvent
         last_change = WorkTaskEvent.objects.filter(
             company_id=task.company_id, task__estimate=task, task__kind='ESTIMATE',
             action='Изменения работ ГПР',
@@ -246,12 +257,16 @@ class ReviewDetail(View):
             else:
                 messages.success(request,f'Ответственный сметчик изменён: {task.assigned_to.full_name}. Задание и уведомление переназначены.')
             return redirect('planning:estimate_review_detail',pk=task.pk)
-        if action not in {'save_prices','bulk_approve','approve','reject','work_approve','work_reject','change'}:
+        if action not in {'save_prices','bulk_approve','approve','reject','work_approve','work_reject','change','accept_remark'}:
             raise PermissionDenied('В проверке сметчика можно изменять и подтверждать только цены.')
         if request.POST.get('name') or request.POST.get('item_id') or request.POST.get('recommended_work'):
             raise PermissionDenied('Название, состав и замены работ недоступны в проверке цен.')
         try:
-            if action=='save_prices':
+            if action=='accept_remark':
+                remark_id = forms.IntegerField(min_value=1, max_value=2**63-1).clean(request.POST.get('remark_id'))
+                task_services.accept_price_remark(request.user, task, remark_id)
+                message = f'Замечание №{remark_id} принято и закрыто.'
+            elif action=='save_prices':
                 form=PriceBatchForm(request.POST)
                 if not form.is_valid():return JsonResponse({'ok':False,'message':'Заполните дату и основание для изменённых цен.','errors':form.errors.get_json_data()},status=400)
                 try:changes=json.loads(request.POST.get('changes','[]'))
@@ -291,7 +306,7 @@ class ReviewDetail(View):
             if ajax or action=='save_prices':
                 errors={key:[{'message':str(text)} for text in value] for key,value in exc.message_dict.items()} if hasattr(exc,'message_dict') else {}
                 result={'ok':False,'message':'; '.join(exc.messages),'errors':errors}
-                if action=='approve':
+                if action in {'approve','accept_remark'}:
                     result['remarks_html']=price_remarks_html(request.user,task)
                 return JsonResponse(result,status=400)
             messages.error(request,'; '.join(exc.messages))

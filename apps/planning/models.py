@@ -1407,6 +1407,8 @@ class WorkTask(BaseCompanyModel):
     def progress_label(self):
         if self.status == 'OPEN':
             return 'В работе' if self.started_at else 'Ещё не взято'
+        if self.status == 'IN_REVIEW' and self.kind == 'REMARK' and self.estimate_id:
+            return 'Ждёт приёмки'
         return self.get_status_display()
 
     @property

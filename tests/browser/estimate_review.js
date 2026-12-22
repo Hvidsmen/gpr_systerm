@@ -26,6 +26,14 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  await page.waitForFunction(()=>document.querySelector('.review-progress progress').value===2);
  assert(await page.locator('.review-header button[value=approve]').isDisabled());
  assert(await page.locator('#review-final button[value=approve]').isDisabled());
+ assert.equal(await page.locator('#review-remarks [data-accept-remark]').count(),2);
+ const accept=page.locator('[data-accept-remark="'+c.inline+'"]');
+ assert((await page.locator('#review-remarks').innerText()).includes('Исправлено по договору'));
+ const [accepted]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes(c.path)),accept.click()]);
+ assert(accepted.ok());
+ await accept.waitFor({state:'detached'});
+ assert.equal(navigations,initialNavigations);
+ assert(await page.locator('.review-header button[value=approve]').isDisabled());
  const link=page.locator('#review-remarks a');
  assert.equal(await link.getAttribute('href'),c.remark);
  const [popup]=await Promise.all([page.waitForEvent('popup'),link.click()]);

@@ -25,8 +25,16 @@ class EstimateReviewBrowserTests(StaticLiveServerTestCase):
             work_id=self.simple.pk,
         )
         task_services.discussion_action(self.planner, remark, 'resolve', 'Цена подтверждена')
+        inline = task_services.create_remark(
+            self.estimator, self.task, self.planner, 'Уточнить цену', 'Сверить с договором',
+            work_id=second.pk,
+        )
+        task_services.discussion_action(self.planner, inline, 'resolve', 'Исправлено по договору')
         config={'base':self.live_server_url,'path':reverse('planning:estimate_review_detail',args=[self.task.pk]),'cookie':self.client.cookies['sessionid'].value,'chromium':shutil.which('chromium')}
         config['remark'] = reverse('planning:task_detail', args=[remark.pk])
+        config['inline'] = inline.pk
         result=subprocess.run(['node',str(Path(__file__).resolve().parents[2]/'tests/browser/estimate_review.js')],capture_output=True,text=True,env={**os.environ,'ESTIMATE_REVIEW_CONFIG':json.dumps(config)},timeout=90)
         self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr);print(result.stdout.strip())
+        inline.refresh_from_db()
+        self.assertEqual(inline.status, 'DONE')
         self.task.refresh_from_db();self.assertEqual(self.task.status,'APPROVED')
