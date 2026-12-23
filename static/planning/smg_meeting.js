@@ -1,5 +1,17 @@
 (() => {
   const preview = document.querySelector('.suzun-preview');
+  const replaceWorks = preview?.querySelector('[name="replace_works"]');
+  if (replaceWorks) {
+    const apply = preview.querySelector('button[value="apply"]');
+    const confirmation = preview.querySelector('[data-zero-preview]');
+    const invalidate = event => {
+      if (!event.target.matches('[name="replace_works"], [name^="map_"], [name^="skip_"], [name^="amount_"], [name^="confirm_set_"]')) return;
+      confirmation?.remove();
+      apply.textContent = replaceWorks.checked ? 'Проверить замену работ' : apply.dataset.defaultLabel;
+    };
+    preview.addEventListener('change', invalidate);
+    preview.addEventListener('input', invalidate);
+  }
   // suzun_preview.js updates the unit confirmation first on the same event.
   if (preview) document.addEventListener('change', event => {
     if (!event.target.matches('[name^="map_"], [name^="skip_"], [name^="confirm_set_"]')) return;

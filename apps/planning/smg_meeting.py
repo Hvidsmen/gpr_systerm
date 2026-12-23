@@ -10,6 +10,8 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,8 +19,8 @@ from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from apps.production.dispatch import sections_for, record_section_change
-from apps.production.dispatch_models import ProductionEntryDay
-from apps.production.edit_lock import require_available
+from apps.production.dispatch_models import ProductionEntryDay, WorkFactClaim
+from apps.production.edit_lock import require_available, session_value
 from apps.production.forms import ObjectDateForm
 from apps.production.meeting_import import fact_identity
 from apps.production.models import (
@@ -29,6 +31,7 @@ from apps.resources.external_catalog import external_resource
 from apps.resources.position_catalog import position_key
 from apps.works.models import ProjectWork
 from core.fact_edit_window import require_fact_day
+from core.fact_history import history_actor
 from core.permissions import (
     PLAN_ROLES, require_day_entry, require_roles, scope_queryset, require_planning_object, role_code,
 )
@@ -128,9 +131,11 @@ def read_sheet(sheet, start, end, facts, kinds):
         entries.append(row)
     if len(entries) + 4 * len({r['row'] for r in entries}) > 24000:
         raise ValidationError('Слишком много ячеек. Загрузите разделы по отдельности.')
-    if not entries:
+    work_grid = facts and 'work' in kinds and bool(result.get('work_fact_grid'))
+    if not entries and not work_grid:
         raise ValidationError('На листе нет заполненных данных для выбранных дат и разделов. Проверьте лист и даты.')
-    return dict(daily=True, facts=facts, sheet=sheet.title, entries=entries, warnings=result['warnings'])
+    return dict(daily=True, facts=facts, sheet=sheet.title, entries=entries, warnings=result['warnings'],
+                work_grid=work_grid)
 
 
 def stamp(obj, dates, schedule):
@@ -188,14 +193,56 @@ def write_plan(user, schedule, rows):
     return save_table(user, schedule, list(changes.values()))['warnings']
 
 
-def write_day(request, obj, day, rows, replace):
+def work_replacement(obj, start, end, result, token, dates):
+    """Rebuild the missing cells from the signed period, never from posted fact IDs."""
+    incoming = {(r['target_type'], r['target_id'], r['month']): Decimal(r['quantity'])
+                for r in result['resolved'] if r['kind'] == 'work'}
+    skipped = {line['skipped_target'] for line in result['lines'] if line.get('skipped_target')}
+    work_lines = [line for line in result['lines'] if line['kind'] == 'work']
+    if work_lines and all(line['skip'] for line in work_lines):
+        raise ValidationError('Все работы пропущены. Снимите полную замену или выберите работы для загрузки.')
+    old = DailyFact.objects.select_for_update(of=('self',)).filter(
+        company=obj.company, project_work__section__construction_object=obj,
+        date__range=(start, end),
+    ).exclude(actual_quantity=0).select_related(
+        'project_work__section', 'project_work__complex_object', 'work_item',
+    ).order_by('project_work_id', 'work_item_id', 'operational_key', 'date', 'pk')
+    zeros = []
+    for fact in old:
+        if fact.operational_key:
+            target = ('operational', fact.operational_key)
+        elif fact.work_item_id:
+            target = ('item', fact.work_item_id)
+        else:
+            target = ('work', fact.project_work_id)
+        if target not in skipped and (*target, fact.date.isoformat()) not in incoming:
+            zeros.append(fact)
+
+    # Include days without a single populated Excel cell in the confirmation.
+    extra_dates = {fact.date.isoformat() for fact in zeros} - set(dates)
+    state = (
+        token, sorted(incoming.items()), sorted(skipped),
+        [(f.pk, f.date, f.project_work_id, f.work_item_id, f.operational_key,
+          f.actual_quantity, f.reported_by_id, f.updated_at) for f in zeros],
+        stamp(obj, extra_dates, None) if extra_dates else '',
+    )
+    signature = signing.Signer(salt=SALT + '.replace-works').signature(sha256(repr(state).encode()).hexdigest())
+    return zeros, len(incoming), signature
+
+
+def write_day(request, obj, day, rows, replace, replace_works=False):
     user = request.user
     require_fact_day(user, day)
     scope = dict(company=user.company, construction_object=obj, date=day)
     kinds = {r['kind'] for r in rows}
     if 'work' in kinds:
         claim = request.POST.get(f'claim_session_{day.isoformat()}')
-        require_available(user, obj, day, {'claim_session': claim} if claim else request.POST)
+        session = {'claim_session': claim} if claim else request.POST
+        require_available(user, obj, day, session)
+        if replace_works:
+            reserved = set(WorkFactClaim.objects.filter(
+                **scope, expires_at__gt=timezone.now(),
+            ).exclude(dispatcher=user, session_key=session_value(session)).values_list('work_id', 'work_item_id'))
     if 'labor' in kinds and EmployeeActivity.objects.filter(**scope).exists():
         raise ValidationError('Есть поимённый факт. Пропустите строки персонала.')
     if 'equipment' in kinds and (EquipmentActivity.objects.filter(**scope).exists()
@@ -211,13 +258,19 @@ def write_day(request, obj, day, rows, replace):
     authors = set()
     written = 0
     for row in rows:
-        model, lookup, field = fact_identity(obj, row)
-        fact = model.objects.select_for_update().filter(company=user.company, **lookup).first()
-        if fact and not replace:
-            row['kept'] = True
-            continue
-        if not fact:
-            fact = model(company=user.company, **lookup)
+        if 'zero_fact' in row:
+            # Already locked. Keep the specific record, including manual work identities.
+            fact, model, field = row['zero_fact'], DailyFact, 'actual_quantity'
+        else:
+            model, lookup, field = fact_identity(obj, row)
+            if model == DailyFact:
+                lookup['operational_key'] = None
+            fact = model.objects.select_for_update().filter(company=user.company, **lookup).first()
+            if fact and not replace and not (replace_works and model == DailyFact):
+                row['kept'] = True
+                continue
+            if not fact:
+                fact = model(company=user.company, **lookup)
         value = Decimal(row['quantity'])
         if model == DailyFact:
             if fact.reported_by_id and fact.reported_by_id != user.pk and role_code(user) == 'DISPATCHER':
@@ -226,6 +279,8 @@ def write_day(request, obj, day, rows, replace):
         if fact.pk and getattr(fact, field) == value:
             continue
         if model == DailyFact:
+            if replace_works and not fact.operational_key and (fact.project_work_id, fact.work_item_id) in reserved:
+                raise ValidationError('Работу сейчас редактируют в другой сессии. Повторите загрузку позже.')
             authors.add(fact.reported_by_id)
         setattr(fact, field, value.quantize(Decimal('.001')) if model == DailyFact else int(value))
         fact.full_clean(exclude=['actual_value'] if model == DailyFact else [])
@@ -244,17 +299,19 @@ def write_day(request, obj, day, rows, replace):
     return written
 
 
-def write_period(request, obj, rows, replace):
+def write_period(request, obj, rows, replace, *, replace_works=False, zeros=()):
     by_day = defaultdict(list)
     for row in rows:
         by_day[date.fromisoformat(row['month'])].append(row)
+    for fact in zeros:
+        by_day[fact.date].append(dict(kind='work', quantity='0', zero_fact=fact))
     total = 0
     for day in sorted(by_day):
         try:
-            total += write_day(request, obj, day, by_day[day], replace)
+            total += write_day(request, obj, day, by_day[day], replace, replace_works)
         except ValidationError as error:
             raise ValidationError([f'{day:%d.%m.%Y} · {message}' for message in error.messages]) from error
-    return total
+    return total - len(zeros)
 
 
 @transaction.atomic
@@ -383,12 +440,17 @@ def import_sheet(request, pk=None):
                 except IntegrityError:
                     ctx['external_error'] = 'Не удалось сохранить ресурс. Проверьте название в справочнике.'
             work_dates = {e['month'] for e in payload['entries'] if e['kind'] == 'work'}
+            can_replace_works = not schedule and 'work' in allowed and bool(work_dates or payload.get('work_grid'))
+            replace_works = request.POST.get('replace_works') == 'on'
+            if replace_works and not can_replace_works:
+                raise PermissionDenied
+            ctx.update(can_replace_works=can_replace_works, replace_works=replace_works)
             include_inherited = request.POST.get('include_inherited') == 'on'
             if action == 'toggle_inherited':
                 include_inherited = not include_inherited
             inherited, has_copies = inherited_work_scope(obj, schedule, work_dates, include_inherited)
             ctx.update(has_copies=has_copies, include_inherited=include_inherited, work_dates=sorted(work_dates))
-            result = review(user, obj, payload, data, inherited=inherited)
+            result = review(user, obj, payload, data, inherited=inherited, replace_works=replace_works)
             for line in result['lines']:
                 if obj.is_external and line['kind'] in ('equipment', 'labor'):
                     line['external_name'] = request.POST.get(f"external_name_{line['row']}", line['name'])
@@ -399,9 +461,9 @@ def import_sheet(request, pk=None):
             date_format = '%d.%m.%Y' if start.year != end.year else '%d.%m'
             ctx.update(result, token=token, payload=payload, replace=replace,
                        headers=[dict(label=date.fromisoformat(d).strftime(date_format), field=d) for d in dates])
-            if action == 'apply' and not result['issues']:
+            if (action == 'apply' or replace_works and action == 'check') and not result['issues']:
                 rows = result['resolved']
-                if not rows:
+                if not rows and not replace_works:
                     raise ValidationError('Нет строк для записи.')
                 with transaction.atomic():
                     if schedule:
@@ -410,20 +472,39 @@ def import_sheet(request, pk=None):
                         get_object_or_404(type(obj).objects.select_for_update(), pk=obj.pk, company=user.company, is_external=True)
                     if stamp(obj, dates, schedule) != payload['stamp']:
                         raise ValidationError('Данные изменились. Загрузите файл заново и проверьте сопоставления.')
+                    zeros = []
+                    if replace_works:
+                        zeros, incoming_count, signature = work_replacement(obj, start, end, result, token, dates)
+                        if not rows and not zeros:
+                            raise ValidationError('За выбранный период нет работ для замены.')
+                        supplied = request.POST.get('zero_token', '')
+                        if action != 'apply' or not constant_time_compare(signature, supplied):
+                            ctx.update(zero_facts=zeros, zero_token=signature, incoming_work_count=incoming_count,
+                                       work_dates=sorted(work_dates | {f.date.isoformat() for f in zeros}))
+                            if action == 'apply' and supplied:
+                                ctx['errors'] = ['Данные изменились. Проверьте обновлённый список перед заменой.']
+                            return render(request, 'planning/smg_meeting.html', ctx)
                     if schedule:
                         for warning in write_plan(user, schedule, rows):
                             messages.warning(request, warning)
                         count = len(rows)
                     else:
-                        count = write_period(request, obj, rows, replace)
+                        with history_actor(user, reason=f'Импорт факта из Excel · {payload["sheet"]}'):
+                            count = write_period(request, obj, rows, replace, replace_works=replace_works, zeros=zeros)
                     remember_choices(user, obj, result['lines'], rows)
-                message = f'Лист «{payload["sheet"]}». Записано значений — {count} из {len(rows)}.'
+                message = f'Лист «{payload["sheet"]}».'
+                if rows:
+                    message += f' Записано значений — {count} из {len(rows)}.'
                 if not schedule:
                     # A sheet may end before the requested period. Open a day
                     # and section that actually contain the reviewed positions.
-                    days = {row['month'] for row in rows}
+                    days = {row['month'] for row in rows} | {f.date.isoformat() for f in zeros}
                     last = max(days)
                     sections = [SECTIONS[row['kind']] for row in rows if row['month'] == last]
+                    if replace_works:
+                        message += f' Обнулено прежних значений работ — {len(zeros)}.'
+                        if any(f.date.isoformat() == last for f in zeros):
+                            sections.append('works')
                     back = fact_url(obj, last, section if section in sections else sections[0])
                     if start != end:
                         message += f' Дней с данными — {len(days)}. Открыт последний день с данными ({date.fromisoformat(last):%d.%m.%Y}).'

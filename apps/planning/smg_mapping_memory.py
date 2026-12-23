@@ -48,7 +48,7 @@ def remember_choices(user, obj, lines, rows):
     targets = defaultdict(set)
     # Several Excel names can feed the same sum. Keep each original match.
     for line in lines:
-        if line['skip']:
+        if line['skip'] or not line.get('matched_target'):
             continue
         target = line['matched_target']
         if any((*target, cell['month']) in accepted for cell in line['values']):

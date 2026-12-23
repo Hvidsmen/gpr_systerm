@@ -254,6 +254,9 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
                         f"Строка {index+1}: факт без предшествующей строки плана."
                     )
                     continue
+                if daily and not resource_kind and any(start <= d <= end for d in dates.values()):
+                    # A correction can leave every quantity blank in the work grid.
+                    result["work_fact_grid"] = True
                 for j in range(headers["marker"]):
                     if row[j] in (None, ""):
                         row[j] = previous_plan[j]
@@ -526,11 +529,14 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
             w for w in result["warnings"] if "план" not in w.casefold()
         ]
         result["warnings"].append(
-            "Загружаются только явно отмеченные строки «факт», по точным датам столбцов. Пустые ячейки пропускаются; нули сохраняются."
+            "Загружаются только явно отмеченные строки «факт», по точным датам столбцов. По умолчанию пустые ячейки пропускаются, нули сохраняются."
         )
     if not result["entries"]:
         if facts:
-            result["warnings"].append("Нет заполненного факта в выбранном периоде: лист пропущен.")
+            if daily and result.get("work_fact_grid"):
+                result["warnings"].append("Все ячейки факта за выбранный период пусты.")
+            else:
+                result["warnings"].append("Нет заполненного факта в выбранном периоде: лист пропущен.")
         else:
             result["errors"].append("Не найден заполненный план работ, людей или техники.")
     return result
