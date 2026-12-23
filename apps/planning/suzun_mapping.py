@@ -98,7 +98,7 @@ def auto_choice(row, options):
     return found
 
 
-def review(user, obj, payload, data=None, *, inherited=None, replace_works=False):
+def review(user, obj, payload, data=None, *, inherited=None, replace_kinds=()):
     choices, unit_key = catalogs(user, obj, inherited=inherited)
     previous, shared = load_choices(user, obj) if payload.get('daily') else ({}, set())
     if payload.get('daily'):
@@ -197,13 +197,13 @@ def review(user, obj, payload, data=None, *, inherited=None, replace_works=False
         line['values'].append(dict(field=field, month=entry['month'], raw=raw,
                                    original=entry['quantity'], note=entry['note']))
         if line['skip']:
-            if payload.get('facts') and kind == 'work' and line['selected']:
+            if payload.get('facts') and line['selected']:
                 target_type, target, _ = options.get(line['selected']) or manual[line['selected']]
                 line['skipped_target'] = target_type, target.pk
             continue
         try:
             quantity = number(raw, count=kind != 'work')
-            if quantity is None and replace_works and kind == 'work':
+            if quantity is None and kind in replace_kinds:
                 # A cell cleared in the preview is a missing Excel value too.
                 continue
             if quantity is None or quantity != quantity.quantize(precision):

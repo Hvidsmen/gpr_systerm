@@ -1,13 +1,19 @@
 (() => {
   const preview = document.querySelector('.suzun-preview');
-  const replaceWorks = preview?.querySelector('[name="replace_works"]');
-  if (replaceWorks) {
+  const replaceAll = preview?.querySelector('[data-full-replacement]');
+  if (replaceAll) {
     const apply = preview.querySelector('button[value="apply"]');
     const confirmation = preview.querySelector('[data-zero-preview]');
+    const partial = preview.querySelector('[name="replace"]');
+    const syncMode = () => {
+      if (replaceAll.name === 'replace_all') partial.disabled = replaceAll.checked;
+    };
+    syncMode();
     const invalidate = event => {
-      if (!event.target.matches('[name="replace_works"], [name^="map_"], [name^="skip_"], [name^="amount_"], [name^="confirm_set_"]')) return;
+      if (!event.target.matches('[data-full-replacement], [name="replace"], [name^="map_"], [name^="skip_"], [name^="amount_"], [name^="confirm_set_"]')) return;
+      syncMode();
       confirmation?.remove();
-      apply.textContent = replaceWorks.checked ? 'Проверить замену работ' : apply.dataset.defaultLabel;
+      apply.textContent = replaceAll.checked ? 'Проверить замену' : apply.dataset.defaultLabel;
     };
     preview.addEventListener('change', invalidate);
     preview.addEventListener('input', invalidate);

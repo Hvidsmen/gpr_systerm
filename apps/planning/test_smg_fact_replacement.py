@@ -1,9 +1,11 @@
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase
 from django.utils import timezone
 from openpyxl import load_workbook
@@ -15,6 +17,7 @@ from apps.projects.models import ConstructionObject, Section
 from apps.works.models import ProjectWork
 from core.models import OpenFactPeriod
 from . import test_smg_fact_period as fixtures
+from .smg_meeting import existing_facts
 from .test_meeting_import import JAN, FEB, upload
 
 
@@ -37,15 +40,25 @@ class MeetingFactReplacementTests(TestCase):
             reported_by=self.planner, comment="Сохранить пояснение", **kwargs,
         )
 
-    def replacement(self, data, action="check"):
-        page = self.client.post(self.url, {**data, "replace_works": "on", "action": action})
+    def replacement(self, data, action="check", mode="replace_all"):
+        page = self.client.post(self.url, {**data, mode: "on", "action": action})
         self.assertEqual(page.status_code, 200)
         self.assertFalse(page.context.get("errors"))
         self.assertTrue(page.context["zero_token"])
         return page, {
-            **data, "action": "apply", "replace_works": "on",
+            **data, "action": "apply", mode: "on",
             "zero_token": page.context["zero_token"], "preview_token": page.context["token"],
         }
+
+    def test_row_locks_without_for_update_of_on_sql_server(self):
+        # SQLite ignores locking clauses, so also check the query Django
+        # passes to database compilers that support only plain row locks.
+        with patch.object(connection.features, "has_select_for_update_of", False):
+            for kind in ("work", "labor", "equipment"):
+                with self.subTest(kind=kind):
+                    query = existing_facts(self.obj, JAN, FEB, kind).query
+                    self.assertTrue(query.select_for_update)
+                    self.assertFalse(query.select_for_update_of)
 
     def test_explicit_replacement_zeros_missing_works_blank_cells_and_days_without_columns(self):
         book = load_workbook(BytesIO(upload(work_names=[("Simple", "m", 2)]).read()))
@@ -118,7 +131,7 @@ class MeetingFactReplacementTests(TestCase):
         self.assertEqual(old.actual_quantity, 5)
         self.assertEqual(DailyFact.objects.get(project_work=self.simple, date=JAN).actual_quantity, 999)
 
-    def test_only_works_scope_enables_replacement_and_an_empty_work_grid_requires_confirmation(self):
+    def test_legacy_work_flag_requires_work_scope_and_an_empty_grid_requires_confirmation(self):
         old = self.fact(self.old_work, JAN)
         data, _ = self.preview(kinds=["labor"])
         self.assertEqual(self.client.post(self.url, {**data, "replace_works": "on"}).status_code, 403)
@@ -132,7 +145,7 @@ class MeetingFactReplacementTests(TestCase):
             "file": SimpleUploadedFile("empty.xlsx", content.getvalue()),
             "start": str(JAN), "end": str(FEB),
         })
-        self.assertContains(page, 'name="replace_works"')
+        self.assertContains(page, 'name="replace_all"')
         checked, confirmed = self.replacement({"preview_token": page.context["token"]})
         self.assertContains(checked, self.old_work.name)
         old.refresh_from_db()
@@ -201,14 +214,14 @@ class MeetingFactReplacementTests(TestCase):
         self.assertEqual(old.actual_quantity, 5)
         self.assertFalse(DailyFact.objects.filter(project_work=self.simple).exists())
 
-    def test_replacing_works_only_preserves_resources_including_matches(self):
+    def test_legacy_work_only_form_preserves_resources_including_matches(self):
         self.fact(self.old_work, JAN)
         for day in (JAN, NO_COLUMN):
             scope = dict(company=self.company, construction_object=self.obj, date=day)
             LaborFact.objects.create(**scope, brigade=self.brigade, actual_workers=11)
             EquipmentFact.objects.create(**scope, equipment_type=self.equipment, actual_count=7)
         data, _ = self.preview()
-        _, confirmed = self.replacement(data)
+        _, confirmed = self.replacement(data, mode="replace_works")
         self.assertEqual(self.client.post(self.url, confirmed).status_code, 302)
         for day in (JAN, NO_COLUMN):
             self.assertEqual(LaborFact.objects.get(date=day).actual_workers, 11)
@@ -256,7 +269,7 @@ class MeetingFactReplacementTests(TestCase):
         )
         self.client.force_login(importer)
         data, _ = self.preview(kinds=["work"])
-        data["replace_works"] = "on"
+        data["replace_all"] = "on"
         page = self.client.post(self.url, {**data, "action": "check"})
         if page.status_code == 200 and page.context.get("zero_token"):
             data.update(preview_token=page.context["token"], zero_token=page.context["zero_token"])

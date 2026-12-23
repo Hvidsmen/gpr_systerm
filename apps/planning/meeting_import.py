@@ -240,7 +240,8 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
             if text.startswith(("гос. номер", "гос.номер")):
                 machine_col = j
         marker = key(row[headers["marker"]]) if headers["marker"] is not None else ""
-        if daily and marker == "факт" and facts and previous_plan is not None:
+        fact_row = daily and facts and marker == "факт"
+        if fact_row and previous_plan is not None:
             # Ancillary calculations to the left of the date grid are not labels.
             row[:headers["marker"]] = previous_plan[:headers["marker"]]
         if facts:
@@ -254,9 +255,6 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
                         f"Строка {index+1}: факт без предшествующей строки плана."
                     )
                     continue
-                if daily and not resource_kind and any(start <= d <= end for d in dates.values()):
-                    # A correction can leave every quantity blank in the work grid.
-                    result["work_fact_grid"] = True
                 for j in range(headers["marker"]):
                     if row[j] in (None, ""):
                         row[j] = previous_plan[j]
@@ -363,6 +361,10 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
             for j, day in dates.items():
                 if start <= day <= end:
                     by_month[day.replace(day=1)].append(j)
+            # A correction can leave the entire section blank. Only a dated
+            # detail row paired with a plan identifies a replaceable section.
+            if fact_row and by_month:
+                result.setdefault("fact_grids", {})[kind] = True
             if facts or daily:
                 for j, day in sorted(dates.items()):
                     if start <= day <= end:
@@ -463,6 +465,8 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
         for j, day in dates.items():
             if start <= day <= end:
                 by_month[day.replace(day=1)].append(j)
+        if fact_row and by_month:
+            result.setdefault("fact_grids", {})["work"] = True
         if facts or daily:
             for j, day in sorted(dates.items()):
                 if start <= day <= end:
@@ -533,7 +537,7 @@ def parse_sheet(sheet, start, end, resource_rule, facts=False, *, daily=False):
         )
     if not result["entries"]:
         if facts:
-            if daily and result.get("work_fact_grid"):
+            if daily and result.get("fact_grids"):
                 result["warnings"].append("Все ячейки факта за выбранный период пусты.")
             else:
                 result["warnings"].append("Нет заполненного факта в выбранном периоде: лист пропущен.")

@@ -2,7 +2,7 @@
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'planning/suzun_preview.css' %}">{% endblock %}
 {% block extra_js %}<script defer src="{% static 'planning/suzun_preview.js' %}"></script>
-<script defer src="{% static 'planning/smg_meeting.js' %}?v=replace-works-1"></script>{% endblock %}
+<script defer src="{% static 'planning/smg_meeting.js' %}?v=replace-facts-2"></script>{% endblock %}
 {% block content %}
 <h1 class="h3">{% if schedule %}План СМГ из Excel · ред. {{ schedule.revision }}{% else %}Факт из Excel за день или период{% endif %}</h1>
 <p>{{ object }}{% if schedule or payload %} · {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}{% endif %} · <a href="{{ back }}">Вернуться без загрузки</a></p>
@@ -33,7 +33,7 @@
   {% if schedule %}
     <a href="{{ request.get_full_path }}">Выбрать другой лист или файл</a>
   {% else %}
-    Дней с данными — {{ headers|length }}{% if start != end %} · Последняя дата с фактом — {% with last_day=headers|last %}{{ last_day.label }}{% endwith %}{% endif %} ·
+    Дней с данными — {{ headers|length }}{% if start != end and headers %} · Последняя дата с фактом — {% with last_day=headers|last %}{{ last_day.label }}{% endwith %}{% endif %} ·
     <a href="{{ restart_url }}">Изменить период, лист или файл</a>
   {% endif %}
 </p>
@@ -70,30 +70,42 @@
 {% else %}
 <p>Люди и техника загружаются количеством без ФИО и номеров машин. При наличии детального учёта пропустите соответствующий раздел. Изменённые разделы потребуется подтвердить заново.</p>
 <label><input name="replace" type="checkbox" {% if replace %}checked{% endif %}> Заменить существующий факт по совпадающим позициям и датам за {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}</label>
-{% if can_replace_works %}
+{% if replacement_labels %}
   <div class="mt-2 mb-2">
-    <label class="fw-semibold"><input name="replace_works" type="checkbox" {% if replace_works %}checked{% endif %}>
-      Полностью заменить факт по работам за выбранный период</label>
-    <div class="small text-muted">Если в Excel нет работы, даты или значения, прежний объём станет нулём. Это касается и ручного ввода. Работы с выбранным соответствием и отметкой «Пропустить» сохранятся.</div>
-    <div class="small text-muted">Для полной замены работ достаточно этой галочки. Для людей и техники действует только первая галочка.</div>
+    <label class="fw-semibold"><input name="{% if legacy_works %}replace_works{% else %}replace_all{% endif %}" type="checkbox" data-full-replacement {% if replacing %}checked{% endif %}>
+      Полностью заменить факт за выбранный период</label>
+    <div>Разделы для замены — <strong>{{ replacement_labels|join:", " }}</strong>.</div>
+    <div class="small text-muted">Достаточно одной этой галочки. Если в Excel нет позиции, даты или значения, прежний факт станет нулём, даже если его ввели вручную.</div>
+    <div class="small text-muted">Чтобы сохранить позицию, выберите соответствие и отметьте «Пропустить». Если пропустить все строки раздела, он останется без изменений.</div>
   </div>
   {% if zero_token %}
     <div class="alert alert-warning mt-2" data-zero-preview>
       <input type="hidden" name="zero_token" value="{{ zero_token }}">
-      <strong>Проверьте замену работ · {{ object }} · {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}</strong>
-      <p class="mb-1">Значений работ из файла — {{ incoming_work_count }}. К обнулению из-за пропусков — <strong>{{ zero_facts|length }}</strong>. Изменения ещё не записаны.</p>
-      {% if not incoming_work_count and zero_facts %}<p class="fw-semibold text-danger mb-1">В файле нет объёмов работ за этот период. При подтверждении все показанные ниже значения станут нулевыми.</p>{% endif %}
-      {% if zero_facts %}
+      <strong>Проверьте замену · {{ object }} · {{ start|date:'d.m.Y' }}{% if start != end %} — {{ end|date:'d.m.Y' }}{% endif %}</strong>
+      <p class="mb-1">К обнулению из-за пропусков — <strong>{{ zero_rows|length }}</strong>. Изменения ещё не записаны.</p>
+      {% for group in replacement_summary %}
+        <div><strong>{{ group.label }}</strong> · {% if group.skipped %}все строки пропущены, данные сохранятся{% else %}из файла — {{ group.incoming }}, к обнулению — {{ group.zeros }}{% if not group.incoming and group.zeros %} <strong class="text-danger">Нет заполненных ячеек. Весь указанный ниже факт раздела станет нулевым.</strong>{% endif %}{% endif %}</div>
+      {% endfor %}
+      {% if zero_rows %}
         <div class="table-responsive mt-2" style="max-height:18rem">
           <table class="table table-sm mb-0 align-middle">
-            <thead class="sticky-top table-light"><tr><th>Дата</th><th>Работа / подработа</th><th class="text-end">Было</th><th class="text-end">Станет</th></tr></thead>
+            <thead class="sticky-top table-light"><tr><th>Дата</th><th>Раздел</th><th>Позиция</th><th class="text-end">Было</th><th class="text-end">Станет</th></tr></thead>
             <tbody>
-              {% for fact in zero_facts %}
+              {% for row in zero_rows %}
+              {% with fact=row.zero_fact %}
               <tr><td class="text-nowrap">{{ fact.date|date:'d.m.Y' }}</td>
-                <td>{{ fact.project_work.section.name }} / {% if fact.project_work.complex_object_id %}{{ fact.project_work.complex_object.name }} / {% endif %}{{ fact.project_work.name }}{% if fact.work_item_id %} / {{ fact.work_item.name }}{% elif fact.operational_key %} / {{ fact.operational_name }}{% endif %}</td>
-                <td class="text-end text-nowrap">{{ fact.actual_quantity|floatformat:'-3' }} {% firstof fact.operational_unit fact.work_item.unit fact.project_work.unit %}</td>
+                <td>{{ row.label }}</td>
+                {% if row.kind == 'work' %}
+                  <td>{{ fact.project_work.section.name }} / {% if fact.project_work.complex_object_id %}{{ fact.project_work.complex_object.name }} / {% endif %}{{ fact.project_work.name }}{% if fact.work_item_id %} / {{ fact.work_item.name }}{% elif fact.operational_key %} / {{ fact.operational_name }}{% endif %}</td>
+                  <td class="text-end text-nowrap">{{ row.previous|floatformat:'-3' }} {% firstof fact.operational_unit fact.work_item.unit fact.project_work.unit %}</td>
+                {% elif row.kind == 'labor' %}
+                  <td>{{ fact.brigade.name }}</td><td class="text-end text-nowrap">{{ row.previous }} чел.</td>
+                {% else %}
+                  <td>{{ fact.equipment_type.name }}</td><td class="text-end text-nowrap">{{ row.previous }} ед.</td>
+                {% endif %}
                 <td class="text-end fw-bold">0</td>
               </tr>
+              {% endwith %}
               {% endfor %}
             </tbody>
           </table>
@@ -109,7 +121,7 @@
   <span data-check-status{% if issues %} hidden{% endif %}>Проверено значений — {{ resolved|length }}</span>
 </span>
 <button name="action" value="check" class="btn btn-outline-primary">Проверить ещё раз</button>
-<button name="action" value="apply" class="btn btn-primary" data-default-label="Загрузить факт за {% if start == end %}день{% else %}период{% endif %}">{% if schedule %}Загрузить план СМГ{% elif zero_token %}Подтвердить замену и загрузить факт{% elif replace_works %}Проверить замену работ{% elif start == end %}Загрузить факт за день{% else %}Загрузить факт за период{% endif %}</button>
+<button name="action" value="apply" class="btn btn-primary" data-default-label="Загрузить факт за {% if start == end %}день{% else %}период{% endif %}">{% if schedule %}Загрузить план СМГ{% elif zero_token %}Подтвердить замену и загрузить факт{% elif replacing %}Проверить замену{% elif start == end %}Загрузить факт за день{% else %}Загрузить факт за период{% endif %}</button>
 </div>
 {% include 'planning/_suzun_grid.html' %}
 </form>
