@@ -52,7 +52,9 @@ def link(task):
         return reverse('accounts:training_enter',args=[task.key.split(':')[1]])
     if task.key.startswith('actuation-reason:'):return reverse('production:actuation_reason_review',args=[int(task.key.rsplit(':',1)[1])])
     if task.catalogue_request_id:return reverse('resources:catalogue_review_detail',args=[task.catalogue_request_id])
-    if task.key.startswith(('prepare-resources:','profile-resources:')):return reverse('planning:daily_schedule_detail',args=[task.schedule_id])+'#smg-matrix' if task.schedule_id else gpr_link(task)+'#work-resources'
+    if task.key.startswith(('prepare-resources:','profile-resources:')):
+        if task.schedule_id:return reverse('planning:daily_schedule_detail',args=[task.schedule_id])+'#smg-matrix'
+        return gpr_link(task)+'#work-resources' if task.version_id else None
     if task.key.startswith('smg-update:'):
         return reverse('planning:daily_schedule_detail',args=[task.schedule_id]) if task.schedule_id else gpr_link(task)
     if task.kind=='FACT':return reverse('production:fact_day_workspace')+'?'+urlencode({'construction_object':task.construction_object_id,'date':task.fact_date.isoformat()})
@@ -74,11 +76,16 @@ class TaskList(View):
             for dispatcher in User.objects.filter(company=request.user.company,is_active=True,role__code__in=DISPATCHER_ROLES).select_related('role','company'):service.generate_daily(dispatcher)
         if catalogue_role:
             from apps.resources.catalogue_tasks import sync_company
-            sync_company(request.user.company)
-        else:service.sync_company(request.user.company)
+            complete = sync_company(request.user.company, for_inbox=True)
+        else:
+            complete = service.sync_company(request.user.company, for_inbox=True)
         if role_code(request.user) in {'ADMIN','PRODUCTION_HEAD'}:
-            from apps.production.actuation_reasons import sync_company
-            sync_company(request.user.company)
+            from apps.production.actuation_reasons import sync_company as sync_reasons
+            if not sync_reasons(request.user.company, for_inbox=True):
+                complete = False
+        if not complete:
+            messages.warning(request, 'Часть заданий не удалось обновить. Показаны сохранённые задания. '
+                             'Если сообщение повторяется, обратитесь к администратору.')
         tasks=service.visible(request.user)
         company_viewer=role_code(request.user) in {'ADMIN','CEO'}
         mode=request.GET.get('status','active' if company_viewer else 'not_taken')

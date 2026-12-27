@@ -1,18 +1,22 @@
 import json, os, shutil, subprocess
 from pathlib import Path
 from unittest import skipUnless
+from unittest.mock import patch
 from datetime import timedelta
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from importlib import import_module
 from django.apps import apps
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connection
+from django.db import connection, IntegrityError
+from django.db.models.sql import compiler
 from django.http import Http404
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from apps.accounts.models import Company, Role, User
-from .models import WorkTask, WorkTaskEvent
+from apps.production.actuation_models import ActuationReason
+from apps.projects.models import ConstructionObject, Project
+from .models import DailySchedule, DailyScheduleReview, PlanPreparation, WorkTask, WorkTaskEvent
 from . import task_services as service
 from .task_admin import filtered
 
@@ -41,6 +45,94 @@ class TaskQueueTests(TestCase):
 
     def ids(self, response):
         return {task.pk for task in response.context['page']}
+
+    def test_production_inbox_isolates_inactive_approver_in_another_section(self):
+        head = User.objects.create_user(username='head', company=self.company, role=Role.objects.get(code='PRODUCTION_HEAD'))
+        reviewer = User.objects.create_user(username='reviewer', company=self.company, role=Role.objects.get(code='HR_HEAD'))
+        project = Project.objects.create(company=self.company, name='Проверка')
+        obj = ConstructionObject.objects.create(company=self.company, project=project, name='КТП-1')
+        schedule = DailySchedule.objects.create(
+            company=self.company, construction_object=obj, month=timezone.localdate().replace(day=1),
+            revision=1, status='SUBMITTED', approval_round=1, created_by=self.author,
+        )
+        PlanPreparation.objects.create(
+            company=self.company, schedule=schedule, manager=self.author, handed_by=self.author,
+            approval_route={'PROJECT': [self.author.pk], 'PRODUCTION': [head.pk], 'HR': [reviewer.pk]},
+        )
+        review = DailyScheduleReview.objects.create(
+            company=self.company, schedule=schedule, number=1, submitted_by=self.author,
+        )
+        mine = self.task('saved-incoming', assigned_to=head)
+        self.task('private-incoming', assigned_to=self.other)
+        reason = ActuationReason.objects.create(
+            company=self.company, name='Ветер', normalized_name='ветер', created_by=self.author,
+        )
+        reviewer.is_active = False
+        reviewer.save(update_fields=['is_active'])
+        with self.assertLogs(service.logger, level='ERROR') as log:
+            page = self.page(head, status='active', scope='incoming')
+        self.assertIn('planning.DailySchedule', log.output[0])
+        self.assertContains(page, 'Часть заданий не удалось обновить')
+        self.assertNotContains(page, reviewer.username)
+        reason.refresh_from_db()
+        self.assertIsNotNone(reason.task_id)
+        self.assertEqual(self.ids(page), {mine.pk, reason.task_id})
+        # PROJECT and PRODUCTION were visited before the invalid HR stage.
+        self.assertFalse(WorkTask.objects.filter(schedule_review=review).exists())
+        self.assertFalse(review.decisions.exists())
+        with self.assertRaisesMessage(ValidationError, 'недоступный сотрудник'):
+            service.sync_company(self.company)
+
+    def test_legacy_task_with_no_linked_plan_still_opens(self):
+        orphan = self.task('prepare-resources:888', kind='RESOURCES')
+        with self.assertLogs(service.logger, level='WARNING'):
+            page = self.page(scope='incoming', status='active')
+        self.assertEqual(self.ids(page), {orphan.pk})
+        detail = self.client.get(reverse('planning:task_detail', args=[orphan.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertIsNone(detail.context['target_url'])
+
+    def test_sync_finishes_each_read_before_processing_rows_on_single_cursor_connections(self):
+        WorkTask.objects.bulk_create([
+            WorkTask(company=self.company, key=f'legacy-{i}', kind='MANUAL', title='Старое задание')
+            for i in range(101)
+        ])
+        tasks = WorkTask.objects.filter(company=self.company, status='OPEN')
+        active = False
+        read = compiler.cursor_iter
+
+        def tracked_cursor(*args, **kwargs):
+            nonlocal active
+            for batch in read(*args, **kwargs):
+                active = True
+                try:
+                    yield batch
+                finally:
+                    active = False
+
+        def close_task(task):
+            self.assertFalse(active, 'SQL Server cannot update while a result set is still open without MARS')
+            WorkTask.objects.filter(pk=task.pk).update(status='DONE')
+
+        with patch.object(compiler, 'cursor_iter', tracked_cursor):
+            self.assertTrue(service.sync_task_rows(tasks, close_task, for_inbox=True))
+        self.assertEqual(WorkTask.objects.filter(company=self.company, status='DONE').count(), 101)
+
+    def test_inbox_reconciliation_rolls_back_one_failed_record_and_mail(self):
+        records = [self.task(f'batch-{i}') for i in range(2)]
+        delivered = []
+
+        def sync_record(task):
+            WorkTask.objects.filter(pk=task.pk).update(status='DONE')
+            connection.on_commit(lambda: delivered.append(task.pk))
+            if task == records[0]:
+                raise IntegrityError('Conflict')
+
+        with self.captureOnCommitCallbacks(execute=True), self.assertLogs(service.logger, level='ERROR'):
+            self.assertFalse(service.sync_task_rows(WorkTask.objects.filter(company=self.company),
+                                                    sync_record, for_inbox=True))
+        self.assertEqual(delivered, [records[1].pk])
+        self.assertEqual(list(WorkTask.objects.order_by('pk').values_list('status', flat=True)), ['OPEN', 'DONE'])
 
     def test_default_incoming_excludes_own_outgoing_and_unrelated(self):
         incoming = self.task('incoming')

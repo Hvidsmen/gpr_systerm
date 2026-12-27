@@ -6,7 +6,7 @@ from django.utils import timezone
 from core.permissions import role_code
 from apps.accounts.models import User
 from apps.planning.models import WorkTask
-from apps.planning.task_services import ensure, state
+from apps.planning.task_services import ensure, state, sync_task_rows
 from .models import CatalogueReviewRequest
 
 REVIEWERS = {'labor': 'PERSONNEL_CATALOG_MANAGER', 'equipment': 'EQUIPMENT_CATALOG_MANAGER','machine':'EQUIPMENT_CATALOG_MANAGER'}
@@ -51,6 +51,6 @@ def sync_task(proposal):
     return task
 
 
-def sync_company(company):
+def sync_company(company, *, for_inbox=False):
     requests=CatalogueReviewRequest.objects.filter(company=company).filter(Q(status='PENDING')|Q(work_task__status__in=['OPEN','IN_REVIEW'])).distinct()
-    for proposal in requests.iterator():sync_task(proposal)
+    return sync_task_rows(requests, sync_task, for_inbox=for_inbox)

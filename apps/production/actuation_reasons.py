@@ -9,7 +9,7 @@ from core.fact_history import history_actor
 from apps.accounts.models import User, Company
 from apps.projects.models import ConstructionObject
 from apps.planning.models import WorkTask
-from apps.planning.task_services import ensure, state, event
+from apps.planning.task_services import ensure, state, event, sync_task_rows
 from .actuation_models import ActuationReason
 
 EDITORS={'ADMIN','DISPATCHER','ALL_FACT_DISPATCHER','FOREMAN'}
@@ -53,8 +53,9 @@ def sync_task(reason):
     return task
 
 
-def sync_company(company):
-    for reason in ActuationReason.objects.filter(company=company,status='PENDING').iterator():sync_task(reason)
+def sync_company(company, *, for_inbox=False):
+    reasons = ActuationReason.objects.filter(company=company, status='PENDING')
+    return sync_task_rows(reasons, sync_task, for_inbox=for_inbox)
 
 
 @transaction.atomic

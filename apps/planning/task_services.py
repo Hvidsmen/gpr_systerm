@@ -1,8 +1,9 @@
 """Company-scoped task inbox. Workflow decisions remain in their original services."""
+import logging
 from datetime import timedelta
 from uuid import uuid4
-from django.core.exceptions import ValidationError,PermissionDenied
-from django.db import transaction
+from django.core.exceptions import ObjectDoesNotExist,ValidationError,PermissionDenied
+from django.db import DatabaseError,transaction
 from django.db.models import Q
 from django.utils import timezone
 from core.permissions import ROLES,ASSIGNABLE_ROLES,role_code,role_codes,require_roles,DISPATCHER_ROLES,ESTIMATOR_HEAD,ESTIMATOR_ROLES
@@ -10,6 +11,7 @@ from core.plan_approval import DEPARTMENTS,ROLE_SECTIONS
 from apps.accounts.models import User
 from .models import WorkTask,WorkTaskEvent,DailyTaskCursor,DailySchedule,EstimateReviewTask,GlobalPlanVersion,CarryoverReviewTask
 
+logger = logging.getLogger(__name__)
 ACTIVE={'OPEN','IN_REVIEW'}
 MOVEMENT_ROLES={'MANAGER','SITE_CHIEF','PEREVAKHTA_SPECIALIST','DUDINKA_HEAD','DUDINKA_SECURITY_DEPUTY',
     'CHIEF_MECHANIC','PARAMEDIC','PERSONNEL_SPECIALIST','LABOR_ECONOMIST'}
@@ -261,7 +263,40 @@ def create_repair(version,actor,comment):
     ensure(version.company,f'repair:{version.pk}:{version.approval_round}',kind='MANUAL',title='Доработать план и повторно отправить на согласование',description=comment,assigned_to=planner,created_by=actor,version=version,construction_object_id=version.construction_object_id,due_date=timezone.localdate()+timedelta(days=1))
 
 
-def sync_company(company):
+def _sync_carryover(record):
+    task=ensure(record.company,f'carryover:{record.pk}',kind='CARRYOVER',title='Уточнить прогнозные остатки по закрытому факту',assigned_to=record.assigned_to,version=record.version,carryover=record,construction_object_id=record.version.construction_object_id,due_date=record.due_date)
+    if record.correction_version_id and record.correction_version.status in {'APPROVED','COMPLETED'}:
+        state(task,'DONE')
+        from .smg_rebase import sync as sync_rebase
+        sync_rebase(record)
+
+
+def sync_task_rows(query, handler, *, for_inbox=False):
+    """Fetch each batch before opening transactions on the same SQL Server connection."""
+    complete = True
+    query = query.order_by('pk')
+    remaining = query
+    while batch := list(remaining[:100]):
+        for row in batch:
+            if not for_inbox:
+                handler(row)
+                continue
+            # A stale approval route must not hide the rest of the inbox.
+            # Roll back this document's partial updates and pending mail only.
+            try:
+                with transaction.atomic():
+                    handler(row)
+            except (ValidationError, ObjectDoesNotExist, DatabaseError):
+                complete = False
+                logger.exception('Task sync failed: company=%s document=%s id=%s',
+                                 row.company_id, row._meta.label, row.pk)
+        if len(batch) < 100:
+            break
+        remaining = query.filter(pk__gt=batch[-1].pk)
+    return complete
+
+
+def sync_company(company, *, for_inbox=False):
     # Versions deployed before resource confirmation closed the manager task
     # only at submission time. Reconcile those already-confirmed tasks when
     # the inbox is opened so they do not remain active forever.
@@ -272,27 +307,36 @@ def sync_company(company):
     ).select_related('version__preparation','schedule__preparation').defer(
         'version__snapshot','schedule__source__snapshot',
     )
-    for task in legacy_tasks:
-        owner=task.schedule if task.schedule_id else task.version
-        marker=(type(owner),owner.pk)
-        if marker in seen:continue
+
+    def sync_legacy(task):
+        owner = task.schedule if task.schedule_id else task.version
+        if owner is None:
+            logger.warning('No plan for resource task: company=%s task=%s', company.pk, task.pk)
+            return
+        marker = type(owner), owner.pk
+        if marker in seen or not hasattr(owner, 'preparation'):
+            return
+        sync_ready_task(owner, owner.preparation)
         seen.add(marker)
-        try:preparation=owner.preparation
-        except AttributeError:continue
-        sync_ready_task(owner,preparation)
+
     from apps.resources.catalogue_tasks import sync_company as sync_catalogue_tasks
-    sync_catalogue_tasks(company)
-    for estimate in EstimateReviewTask.objects.filter(company=company).select_related('version','schedule__source').defer('version__snapshot','schedule__source__snapshot').iterator():estimate_task(estimate)
     from .daily_schedule_approval import sync as sync_daily
-    from .models import DailySchedule
-    for schedule in DailySchedule.objects.filter(company=company).filter(Q(status__in=['SUBMITTED','APPROVED'])|Q(status='DRAFT',estimate_reviews__status='APPROVED')).distinct().select_related('source').defer('source__snapshot').iterator():sync_daily(schedule)
-    for version in GlobalPlanVersion.objects.filter(company=company,status__in=['SUBMITTED','APPROVED','COMPLETED']).defer('snapshot').iterator():sync_version(version)
-    for record in CarryoverReviewTask.objects.filter(company=company,due_date__lte=timezone.localdate()).select_related('version','correction_version').defer('version__snapshot','correction_version__snapshot'):
-        task=ensure(company,f'carryover:{record.pk}',kind='CARRYOVER',title='Уточнить прогнозные остатки по закрытому факту',assigned_to=record.assigned_to,version=record.version,carryover=record,construction_object_id=record.version.construction_object_id,due_date=record.due_date)
-        if record.correction_version_id and record.correction_version.status in {'APPROVED','COMPLETED'}:
-            state(task,'DONE')
-            from .smg_rebase import sync as sync_rebase
-            sync_rebase(record)
+    complete = sync_catalogue_tasks(company, for_inbox=for_inbox)
+    estimates = EstimateReviewTask.objects.filter(company=company).select_related(
+        'version', 'schedule__source').defer('version__snapshot', 'schedule__source__snapshot')
+    schedules = DailySchedule.objects.filter(company=company).filter(
+        Q(status__in=['SUBMITTED', 'APPROVED']) | Q(status='DRAFT', estimate_reviews__status='APPROVED')
+    ).distinct().select_related('source').defer('source__snapshot')
+    versions = GlobalPlanVersion.objects.filter(
+        company=company, status__in=['SUBMITTED', 'APPROVED', 'COMPLETED']).defer('snapshot')
+    carryovers = CarryoverReviewTask.objects.filter(
+        company=company, due_date__lte=timezone.localdate()).select_related(
+        'company', 'version', 'correction_version').defer('version__snapshot', 'correction_version__snapshot')
+    for query, handler in ((legacy_tasks, sync_legacy), (estimates, estimate_task),
+                           (schedules, sync_daily), (versions, sync_version), (carryovers, _sync_carryover)):
+        if not sync_task_rows(query, handler, for_inbox=for_inbox):
+            complete = False
+    return complete
 
 
 @transaction.atomic
