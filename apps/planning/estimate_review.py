@@ -161,7 +161,7 @@ def editable(obj,task=None):
         raise ValidationError('Проверка доступна для черновика, плана на доработке или на согласовании.')
 
 
-def signature(obj,*,legacy=False,works_only=False):
+def signature(obj,*,legacy=False,works_only=False,include_excel_aliases=False):
     # Before monthly scoping, pending rounds used all allocation rows and no period key.
     # Recompute that exact format only to verify unchanged pre-update submissions.
     ids=set(obj.work_allocations.values_list('work_id',flat=True)) if legacy and not isinstance(obj,DailySchedule) else work_ids(obj)
@@ -172,6 +172,11 @@ def signature(obj,*,legacy=False,works_only=False):
     if isinstance(obj,DailySchedule):
         entries=obj.entries.filter(kind='work') if works_only else obj.entries
         inputs=list(entries.order_by('pk').values('key','kind','label','metadata','rows','revision'))
+        if not legacy and not include_excel_aliases:
+            # Aliases only help match Excel rows. Keep the original empty-list
+            # representation so existing rounds without aliases still match.
+            for row in works + items:
+                row['excel_aliases'] = []
     else:
         start,end=review_period(obj)
         inputs={'works':list((obj.work_allocations if legacy else review_allocations(obj)).order_by('pk').values()),'resources':list((obj.resource_allocations if legacy else obj.resource_allocations.filter(month__range=(start,end))).order_by('pk').values()),'month':obj.planning_month,'scenario':obj.scenario}
@@ -193,6 +198,12 @@ def signature(obj,*,legacy=False,works_only=False):
     return hashlib.sha256(json.dumps([inputs,works,items,prices],sort_keys=True,default=str).encode()).hexdigest()
 
 
+def schedule_signature_matches(schedule, fingerprint, *, works_only=False):
+    """Verify both new SMG reviews and older ones that included Excel aliases."""
+    return (fingerprint == signature(schedule, works_only=works_only)
+            or fingerprint == signature(schedule, works_only=works_only, include_excel_aliases=True))
+
+
 def require_approved(obj):
     task=obj.estimate_reviews.order_by('-pk').first()
     if not check_valid(obj,task):
@@ -202,8 +213,33 @@ def require_approved(obj):
 
 def check_valid(obj,task):
     if not task or task.status!='APPROVED':return False
+    if isinstance(obj,DailySchedule):
+        if task.schedule_id != obj.pk:
+            return False
+        if task.fingerprint.startswith('works-v1:'):
+            return schedule_signature_matches(obj, task.fingerprint.removeprefix('works-v1:'), works_only=True)
+        return schedule_signature_matches(obj, task.fingerprint) or task.fingerprint==signature(obj,legacy=True)
     if task.fingerprint.startswith('works-v1:'):return task.fingerprint=='works-v1:'+signature(obj,works_only=True)
-    return task.fingerprint==signature(obj) or isinstance(obj,DailySchedule) and task.fingerprint==signature(obj,legacy=True)
+    return task.fingerprint==signature(obj)
+
+
+@transaction.atomic
+def repeat_schedule_review(user, schedule_id, expected_review):
+    """Request a new price check without resetting earlier decisions or resources."""
+    from core.permissions import require_planning_object
+    require_roles(user, PLAN_ROLES)
+    schedule = DailySchedule.objects.select_for_update().get(pk=schedule_id, company=user.company)
+    require_planning_object(user, schedule.construction_object_id)
+    latest = schedule.estimate_reviews.order_by('-pk').first()
+    if (schedule.is_archived or schedule.status not in {'DRAFT', 'SUBMITTED'} or not latest
+            or str(latest.pk) != expected_review or latest.status != 'APPROVED' or check_valid(schedule, latest)):
+        raise ValidationError('Повторная проверка недоступна. Обновите страницу СМГ.')
+    if schedule.status == 'SUBMITTED':
+        from .daily_schedule_approval import current
+        review = current(schedule)
+        if not review or not schedule_signature_matches(schedule, review.fingerprint):
+            raise ValidationError('После отправки на согласование данные изменились. Верните СМГ на доработку.')
+    return assign(user, schedule, latest.assigned_to)
 
 
 @transaction.atomic

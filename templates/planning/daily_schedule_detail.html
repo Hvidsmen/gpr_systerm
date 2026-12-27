@@ -4,7 +4,10 @@
 {% include 'planning/planning_tabs.html' with smg_tab=True %}
 {% include 'planning/_smg_actions.html' %}
 {% include 'planning/_linked_object_plans.html' %}
-{% if schedule.approval_round or schedule.status == 'SUBMITTED' %}{% include 'planning/_smg_approval.html' %}{% endif %}
+{% if schedule.approval_round or schedule.status == 'SUBMITTED' %}{% include 'planning/_smg_approval.html' %}
+{% elif smg_estimate_stale and schedule.status == 'DRAFT' %}
+<div class="alert alert-warning">{% include 'planning/_smg_estimate_status.html' %}</div>
+{% endif %}
 {% if schedule.locked_before %}<div class="alert alert-info">Дни до {{ schedule.locked_before|date:'d.m.Y' }} закрыты и сохранены. Изменяйте только открытые дни.{% if schedule.replaces_id %} <a href="{% url 'planning:daily_schedule_detail' schedule.replaces_id %}">Предыдущая редакция</a>{% endif %}</div>{% endif %}
 {% if is_subobject_smg %}<p class="small text-muted">Это вклад {{ schedule.construction_object }} в общий ГПР {{ schedule.source.construction_object }}. <a href="#smg-parent-comparison">Сравнить ГПР с суммой СМГ субобъектов</a>.</p>{% elif not schedule.source_id %}<p class="small text-muted">ГПР для сравнения не выбран. СМГ планируется самостоятельно; ГПР можно выбрать внизу страницы.</p>{% elif has_deviations %}<p class="small text-warning">Месячные итоги отличаются от ГПР. Проверьте отклонения перед согласованием.</p>{% endif %}
 {% if table_editable %}<section class="smg-paste-help"><strong>Вставка строки из Excel</strong><span>Скопируйте строку, выберите первый день нужного показателя и нажмите Ctrl+V. Чистые числа вставятся по дням вправо; для строки с названием и итогами откроется предпросмотр.</span><button class="btn btn-sm btn-outline-secondary" type="button" data-smg-paste-undo hidden>Отменить вставку</button></section>

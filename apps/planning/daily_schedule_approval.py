@@ -181,7 +181,7 @@ def transition(user,schedule,action,comment='',*,approval_data=None):
             if not comment.strip():raise ValidationError('Укажите причину возврата.')
             schedule.status='DRAFT'
         else:
-            if review.fingerprint!=estimate_review.signature(schedule):raise ValidationError('СМГ изменился после отправки. Верните его на доработку.')
+            if not estimate_review.schedule_signature_matches(schedule, review.fingerprint):raise ValidationError('СМГ изменился после отправки. Верните его на доработку.')
             if section in decided:raise ValidationError('Раздел уже согласован.')
             if action=='approve':
                 if not required<=approved:raise ValidationError('Дождитесь согласования всех применимых служб маршрута.')

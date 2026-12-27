@@ -197,6 +197,10 @@ def save_entry(user,entry,values,revision,*,sync_crew=True,access_action='edit')
     if differences(entry,rows) and not ALLOW_MONTH_CHANGES:raise ValidationError('Месячные итоги отличаются от ГПР. Перераспределите объемы между днями, сохранив итог месяца.')
     old_counts={r['date']:str(row_value(entry.kind,r,'planned_count')) for r in entry.rows} if entry.kind=='labor' else {}
     changed=rows!=entry.rows
+    # Reposting identical work volumes must not invalidate the estimator's
+    # decision. The optimistic lock has already been checked above.
+    if not changed and entry.kind=='work':
+        return entry
     entry.rows=rows;entry.revision+=1;entry.save(update_fields=['rows','revision'])
     if sync_crew and entry.kind in {'labor','equipment'}:
         from .table_resource_crew import sync_daily
@@ -236,8 +240,8 @@ def activate(user,schedule):
     needs_approval=requires_approval(schedule)
     if needs_approval and schedule.status!='APPROVED':raise ValidationError('Для этого СМГ сначала получите согласование служб и генерального директора.')
     review=current(schedule)
-    from .estimate_review import signature
-    if needs_approval and (not review or not review.decisions.filter(section='CEO',action='APPROVE').exists() or review.fingerprint!=signature(schedule)):raise ValidationError('Нет действующего утверждения дневного СМГ.')
+    from .estimate_review import schedule_signature_matches
+    if needs_approval and (not review or not review.decisions.filter(section='CEO',action='APPROVE').exists() or not schedule_signature_matches(schedule, review.fingerprint)):raise ValidationError('Нет действующего утверждения дневного СМГ.')
     # The GPR reference is optional and never controls the SMG lifecycle.
     from .estimate_review import require_approved
     try:

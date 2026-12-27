@@ -7,8 +7,8 @@ from .models import DailySchedule
 from .preparation_views import HandoffForm
 
 
-def editor_context(user,schedule,approval):
-    record=preparation.record(schedule);latest=schedule.estimate_reviews.order_by('-pk').first()
+def editor_context(user,schedule,approval,latest):
+    record=preparation.record(schedule)
     role=preparation.service_role(user,schedule) or role_code(user);draft=schedule.status=='DRAFT'
     resources=bool(record and record.resources_ready_at and record.resources_fingerprint==preparation.resource_signature(schedule))
     manager=preparation.resource_editor_allowed(user,schedule,record)
@@ -20,7 +20,7 @@ def editor_context(user,schedule,approval):
     path['gpr_path'].append({'key':'operational','label':'Оперативный план','state':state,'state_label':{'done':'Применён','current':'Применяется автоматически','pending':'Предстоит'}[state]})
     if schedule.status=='APPLIED' and role=='ADMIN':instruction='СМГ применён. Для исправлений верните эту редакцию в доработку с указанием причины либо создайте новую редакцию.'
     elif schedule.status in {'APPLIED','ARCHIVED'}:instruction='Эта редакция зафиксирована. Для уточнений создайте новую редакцию; сохранённые закрытые дни останутся в истории.'
-    elif schedule.status=='APPROVED' and not approval['smg_checked']:instruction='СМГ досрочно утверждён администратором и автоматически переводится в оперативный план. Сметчик продолжает проверку; после её завершения стоимость обновится автоматически.'
+    elif schedule.status=='APPROVED' and approval['smg_estimate_status']=='OPEN':instruction='СМГ досрочно утверждён администратором. Сметчик продолжает проверку. После её завершения стоимость обновится автоматически.'
     elif schedule.status=='APPROVED':instruction='СМГ утверждён и автоматически переводится в оперативный план.'
     elif schedule.status=='SUBMITTED':
         sections=[item['label'] for item in approval['smg_actions'] if item['allowed']]
@@ -47,5 +47,5 @@ def editor_context(user,schedule,approval):
         'smg_can_launch_approval':draft and preparation.submission_actor_allowed(user,schedule,record) and bool(record) and resources,
         'smg_handoff_form':HandoffForm(company=user.company,initial={'manager':record.manager_id if record else None,'estimator':latest.assigned_to_id if latest else None}) if draft and role in PLAN_ROLES else None,
         'smg_latest_review':latest if not role_codes(user).isdisjoint({'ADMIN','PLANNER'}|ESTIMATOR_ROLES) else None,
-        'smg_can_open_estimate_review':bool(latest and (ESTIMATOR_HEAD in role_codes(user) or latest.assigned_to_id==user.pk)),
+        'smg_can_open_estimate_review':bool(latest and latest.status=='OPEN' and (ESTIMATOR_HEAD in role_codes(user) or latest.assigned_to_id==user.pk)),
         'smg_month_choices':list(months.values())}

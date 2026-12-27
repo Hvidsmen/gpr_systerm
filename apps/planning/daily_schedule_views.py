@@ -79,7 +79,7 @@ class DailyScheduleDetail(View):
         from .daily_schedule_matrix import matrix
         editable=schedule.status=='DRAFT' and (role_code(request.user) in PLAN_ROLES or resource_editor)
         from .daily_schedule_approval import current,SECTIONS,requires_approval
-        from .estimate_review import check_valid
+        from .estimate_review import check_valid, schedule_signature_matches
         review=current(schedule)
         decisions=list(review.decisions.all()) if review else []
         review_history=list(schedule.approval_reviews.select_related('submitted_by').prefetch_related('decisions').order_by('-number'))
@@ -101,6 +101,10 @@ class DailyScheduleDetail(View):
         ready=applicable_sections<=approved
         latest=schedule.estimate_reviews.select_related('assigned_to').order_by('-pk').first()
         checked=check_valid(schedule,latest)
+        estimate_status = latest.status if latest else None
+        stale = estimate_status == 'APPROVED' and not checked
+        round_changed = stale and schedule.status == 'SUBMITTED' and (
+            not review or not schedule_signature_matches(schedule, review.fingerprint))
         role=role_code(request.user)
         from .approval_route import authorized,is_frozen,preview
         from .preparation import project_approver_allowed
@@ -119,12 +123,19 @@ class DailyScheduleDetail(View):
         own_assigned=dict((section,assigned) for section,_,assigned in SECTIONS).get(own_section)
         can_return_stage=bool(own_section and own_section not in decided and (
             authorized(request.user,schedule,own_section,own_assigned) or own_section=='PROJECT' and legacy_project_allowed))
-        admin_price_override=schedule.status=='SUBMITTED' and ready and not checked and role=='ADMIN'
+        admin_price_override=schedule.status=='SUBMITTED' and ready and estimate_status=='OPEN' and role=='ADMIN'
+        final_allowed = schedule.status=='SUBMITTED' and ready and checked and (
+            role=='ADMIN' or authorized(request.user,schedule,'CEO','CEO'))
         from apps.accounts.approval_routes import current_instance,route_block
         unified_instance=current_instance(schedule,'SMG')
         approval={'smg_requires_approval':requires_approval(schedule),'smg_review':review,'smg_decisions':decisions,'smg_review_history':review_history,'smg_latest_rejection':latest_rejection,'smg_actions':actions,'smg_checked':checked,
                   'smg_estimator_owners':[latest.assigned_to] if latest else [],
-                  'smg_final_allowed':schedule.status=='SUBMITTED' and ready and (checked and authorized(request.user,schedule,'CEO','CEO') or role=='ADMIN'),'smg_admin_price_override':admin_price_override,'smg_return_allowed':schedule.status=='SUBMITTED' and (role=='ADMIN' or can_return_stage or ready and authorized(request.user,schedule,'CEO','CEO')),'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),'approval_route_editable':any(row['editable'] for row in route),'unified_approval_instance':unified_instance,'unified_approval':route_block(schedule,'SMG',request.user)}
+                  'smg_estimate_status':estimate_status, 'smg_estimate_stale':stale,
+                  'smg_estimate_completed_at':latest.approved_at if latest else None,
+                  'smg_round_changed':round_changed,
+                  'smg_can_repeat_estimate':stale and not round_changed and role in PLAN_ROLES
+                      and not schedule.is_archived and schedule.status in {'DRAFT','SUBMITTED'},
+                  'smg_final_allowed':final_allowed or admin_price_override,'smg_admin_price_override':admin_price_override,'smg_return_allowed':schedule.status=='SUBMITTED' and (role=='ADMIN' or can_return_stage or ready and authorized(request.user,schedule,'CEO','CEO')),'approval_route':route,'approval_route_ready':not any(row['missing'] for row in route),'approval_route_editable':any(row['editable'] for row in route),'unified_approval_instance':unified_instance,'unified_approval':route_block(schedule,'SMG',request.user)}
         from .daily_schedule_table_forms import AddEntryForm
         from .independent_smg_views import ReferenceForm
         reference_form=ReferenceForm(schedule=schedule,user=request.user) if editable and role_code(request.user) in PLAN_ROLES else None
@@ -139,7 +150,7 @@ class DailyScheduleDetail(View):
         parent_choices=ProjectWork.objects.filter(company=request.user.company,section__construction_object_id=schedule.source.construction_object_id,merged_source__isnull=True) if is_subobject else []
         from .work_selection_views import ScheduleBranchForm
         from django.urls import reverse
-        editor=editor_context(request.user,schedule,approval)
+        editor=editor_context(request.user,schedule,approval,latest)
         layout=matrix(schedule,entries)
         layout['sections'][1]['label']='Должности'
         parent_data=parent_comparison(schedule) if is_subobject else None
@@ -157,6 +168,14 @@ class DailyScheduleDetail(View):
         from .formation_access import FORMATION_RESOURCE_ROLES
         require_roles(request.user,PLAN_ROLES | FORMATION_RESOURCE_ROLES)
         schedule=get_object_or_404(DailySchedule,pk=pk,company=request.user.company)
+        if request.POST.get('action')=='repeat_estimate':
+            from .estimate_review import repeat_schedule_review
+            try:
+                repeat_schedule_review(request.user, pk, request.POST.get('review_id'))
+                messages.success(request, 'СМГ передан сметчику на повторную проверку цен.')
+            except ValidationError as exc:
+                messages.error(request, ' '.join(exc.messages))
+            return redirect('planning:daily_schedule_detail', pk=pk)
         if schedule.status!='DRAFT':raise PermissionDenied('СМГ зафиксирован. Создайте новую редакцию.')
         from .daily_schedule_table import save_table,add_entry
         if request.POST.get('action')=='remove_entry':

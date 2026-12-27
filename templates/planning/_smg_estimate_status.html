@@ -1,0 +1,25 @@
+<p>Проверка сметчика:
+  {% if smg_estimate_status == 'APPROVED' %}
+    <span class="text-success">Проверено{% if smg_estimate_completed_at %} {{ smg_estimate_completed_at|date:'d.m.Y H:i' }}{% endif %}{% for owner in smg_estimator_owners %} · {{ owner.full_name }}{% endfor %}</span>
+    {% if smg_estimate_stale %}
+      {% if smg_round_changed %}
+        <span class="text-warning">После отправки на согласование данные изменились. Верните СМГ на доработку. Для текущих данных требуется повторная проверка цен.</span>
+      {% elif schedule.status == 'SUBMITTED' or schedule.status == 'DRAFT' %}
+        <span class="text-warning">Для текущих данных требуется повторная проверка цен. До неё окончательное утверждение недоступно.</span>
+      {% endif %}
+    {% endif %}
+  {% elif smg_estimate_status == 'OPEN' %}
+    <span class="text-warning">{% if schedule.status == 'APPROVED' or schedule.status == 'APPLIED' %}продолжается после досрочного утверждения{% else %}ещё не завершена{% endif %}{% for owner in smg_estimator_owners %} · проверяет {{ owner.full_name }}{% endfor %}</span>
+  {% elif smg_estimate_status == 'REJECTED' %}
+    <span class="text-danger">СМГ возвращён на доработку</span>
+  {% else %}
+    <span class="text-muted">сметчик не назначен</span>
+  {% endif %}
+</p>
+{% if smg_can_repeat_estimate %}
+  <form method="post" class="mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="review_id" value="{{ smg_latest_review.pk }}">
+    <button class="btn btn-sm btn-outline-primary" name="action" value="repeat_estimate">Передать сметчику на повторную проверку</button>
+  </form>
+{% endif %}
