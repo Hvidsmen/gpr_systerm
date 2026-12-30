@@ -169,7 +169,7 @@ class TaskDetail(View):
         movement_rows=[]
         if movement_batch:
             from apps.personnel.models import MovementReviewRequest
-            from apps.personnel.departure_workflow import active_route_roles,movement_scope,route_summary,travel_details_complete
+            from apps.personnel.departure_workflow import active_route_roles,movement_scope,parallel_progress,route_summary,travel_details_complete
             from django.template.loader import render_to_string
             movement_rows=MovementReviewRequest.objects.filter(company=request.user.company)
             if task.key.startswith('personnel-movement-batch:'):movement_rows=movement_rows.filter(approval_batch=task.key.split(':',1)[1])
@@ -177,7 +177,7 @@ class TaskDetail(View):
             movement_rows=movement_rows.select_related('person','from_camp','to_camp').order_by('person__full_name','pk')
             for row in movement_rows:
                 row.route_steps=route_summary(row)
-                row.route_parallel_approved=sum(step['status']=='APPROVED' for step in row.route_steps[3:])
+                row.route_parallel_approved,row.route_parallel_total=parallel_progress(row.route_steps)
                 row.travel_details_complete=travel_details_complete(row)
                 row.show_travel_details=row.route_steps[2]['status']!='WAITING'
                 row.needs_travel_details='PEREVAKHTA_SPECIALIST' in active_route_roles(row) and not row.travel_details_complete

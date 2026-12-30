@@ -22,7 +22,7 @@ def _row(kind,person,camp,planned_on,manual=False,roster=None):
     roster=roster or {}
     return {'kind':kind,'person':person,'employee':person.employee,'camp':camp,'planned_on':planned_on,'manual':manual,
         'request_on':max(planned_on,timezone.localdate()),'date_field':_date_field(kind,person.pk,camp.pk),
-        'rest_started':roster.get('last_departure') or roster.get('state_since'),'rest_days':roster.get('state_days'),
+        'rest_started':roster.get('state_since') or roster.get('last_departure'),'rest_days':roster.get('state_days'),
         'shift_started':roster.get('arrived_on') or roster.get('state_since'),'shift_days':roster.get('state_days'),
         'schedule_label':roster.get('schedule_label',''),
         'token':signing.dumps(key,salt=TOKEN_SALT,compress=True)}
@@ -133,5 +133,7 @@ def create_requests(user,tokens,requested_dates=None):
             defaults={'action':'EXCLUDE','recorded_by':user})
         count+=1
     if not tokens:raise ValidationError('Выберите хотя бы одного сотрудника.')
-    for row in created:create_approval(row);log(row,user,'Отправлено на согласование руководителю')
+    if created:
+        create_approval(created[0])
+        for row in created:log(row,user,'Отправлено на согласование руководителю')
     return count

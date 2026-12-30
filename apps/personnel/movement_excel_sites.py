@@ -4,9 +4,14 @@ from django.utils import timezone
 from .models import MovementExcelSiteMapping,MovementReviewRequest
 
 
+def project_for_site(site):
+    """Excel stores the exact object and its immediate parent (itself for a root)."""
+    return site.parent if site and site.parent_id else site
+
+
 def request_values(mapping,kind):
     exact=mapping.construction_object
-    project_object=exact.parent if exact.parent_id else exact
+    project_object=project_for_site(exact)
     values={'construction_object_id':project_object.pk,'site_object_id':exact.pk,'updated_at':timezone.now()}
     if kind=='ARRIVAL':values.update(to_camp_id=mapping.camp_id)
     else:values.update(from_camp_id=mapping.camp_id)

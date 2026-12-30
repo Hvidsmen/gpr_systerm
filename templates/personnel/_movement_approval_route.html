@@ -12,13 +12,13 @@
     {% endfor %}
   </div>
   <details>
-    <summary class="text-primary" style="cursor:pointer">Параллельные согласования: {{ row.route_parallel_approved }} из 6</summary>
+    <summary class="text-primary" style="cursor:pointer">{% if row.route_parallel_total %}Параллельные согласования: {{ row.route_parallel_approved }} из {{ row.route_parallel_total }}{% else %}Параллельные согласования не требуются{% endif %}</summary>
     <div class="border rounded p-2 mt-2">
       {% for step in row.route_steps|slice:'3:' %}
         <div class="d-flex justify-content-between gap-3 py-1{% if not forloop.last %} border-bottom{% endif %}">
           <span>{{ step.label }}</span>
           <span class="text-nowrap {% if step.status == 'APPROVED' %}text-success{% elif step.status == 'RETURNED' or step.status == 'CANCELLED' %}text-danger{% elif step.status == 'PENDING' %}text-primary{% else %}text-muted{% endif %}">
-            {% if step.status == 'APPROVED' %}✓ Согласовано{% elif step.status == 'PENDING' %}Ожидает{% elif step.status == 'RETURNED' or step.status == 'CANCELLED' %}Отменено{% else %}Позже{% endif %}
+            {% if step.status == 'APPROVED' %}✓ Согласовано{% elif step.status == 'PENDING' %}Ожидает{% elif step.status == 'SKIPPED' %}Не требуется{% elif step.status == 'RETURNED' or step.status == 'CANCELLED' %}Отменено{% else %}Позже{% endif %}
           </span>
         </div>
         {% if step.actor or step.comment %}<div class="small text-muted pb-1">{{ step.actor }}{% if step.comment %} · {{ step.comment }}{% endif %}</div>{% endif %}

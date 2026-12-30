@@ -347,6 +347,24 @@ class MovementReviewRequestTests(TestCase):
         event=row.workflow_events.latest('pk');self.assertEqual(event.action,'Отменённая заявка восстановлена')
         self.assertIn('Подтверждено диспетчером',event.comment);self.assertIn('Отменили по ошибке',event.comment)
 
+    def test_cancelled_lists_show_who_cancelled_and_when_for_portal_and_excel(self):
+        from .departure_workflow import cancel_request
+        self.client.force_login(self.admin)
+        url=reverse('personnel:movement_reviews')
+        for source in ('DISPATCHER','EXCEL'):
+            with self.subTest(source=source):
+                row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',
+                    movement_date=timezone.localdate(),to_camp=self.camp,requested_by=self.personnel,
+                    source=source,status='PEREVAKHTA')
+                MovementReviewRequest.objects.filter(pk=row.pk).update(created_at=timezone.now()-timedelta(days=1))
+                cancelled=cancel_request(self.reviewer,row,'Изменился план')
+                page=self.client.get(url,{'status':'CANCELLED','source':source})
+                self.assertContains(page,'Кто отменил')
+                self.assertContains(page,'Дата и время отмены')
+                self.assertContains(page,f'<td>{self.reviewer}</td>')
+                moment=timezone.localtime(cancelled.cancelled_at).strftime('%d.%m.%Y %H:%M')
+                self.assertContains(page,f'<td>{moment}</td>')
+
     def test_admin_restores_legacy_cancelled_request_after_completed_approval(self):
         row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',
             movement_date=timezone.localdate(),to_camp=self.camp,requested_by=self.personnel,status='CANCELLED',
@@ -786,6 +804,56 @@ class MovementReviewRequestTests(TestCase):
         self.assertContains(history,'Отменено согласующим');self.assertContains(history,'Фельдшер');self.assertContains(history,'Нужны медицинские данные')
         with self.assertRaisesMessage(ValidationError,'только возвращённую'):resubmit(self.personnel,row)
 
+    def test_approval_comment_names_decision_stage_even_for_admin(self):
+        from .departure_workflow import decide
+        row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',
+            movement_date=timezone.localdate(),to_camp=self.camp,requested_by=self.personnel,status='PENDING_APPROVAL')
+        self.client.force_login(self.admin)
+        url=reverse('personnel:movement_review_accept',args=[row.pk])
+        decide(self.admin,row,True,'Согласовано',step='MANAGER')
+        self.assertContains(self.client.get(url),'Комментарий (Руководитель подразделения / проекта)')
+        decide(self.admin,row,False,'Уточните дату заезда',step='PEREVAKHTA_SPECIALIST')
+        page=self.client.get(url)
+        self.assertContains(page,'Причина отказа (Специалист перевахты):</strong> Уточните дату заезда')
+        self.assertNotContains(page,'Комментарий руководителя')
+        # Older routes can have two decisions with the same comment. The latest
+        # decision wins even if its stage appears first in the route.
+        row.approval_comment='Уточните дату'
+        row.approval_route={
+            'CHIEF_MECHANIC':{'status':'CANCELLED','comment':row.approval_comment,'at':'2026-12-30T12:31:00+00:00'},
+            'PARAMEDIC':{'status':'APPROVED','comment':row.approval_comment,'at':'2026-12-30T12:30:00+00:00'},
+        }
+        self.assertEqual(row.approval_comment_title(),'Причина отказа (Главный механик)')
+        row.approval_route={}
+        self.assertEqual(row.approval_comment_title(),'Комментарий согласующего')
+
+    def test_task_and_card_count_required_parallel_stages_per_route(self):
+        from .departure_workflow import LEGACY_ROUTE,ROUTE,initial_route
+        self.client.force_login(self.admin)
+        row=MovementReviewRequest.objects.create(company=self.company,person=self.person,kind='ARRIVAL',
+            movement_date=timezone.localdate(),to_camp=self.camp,requested_by=self.personnel,status='PENDING_APPROVAL')
+        task=WorkTask.objects.create(company=self.company,kind='APPROVAL',title='Согласовать заезд',
+            key=f'personnel-movement-approval:{row.pk}',created_by=self.personnel)
+        for definition,approved,skipped,total in [(ROUTE,0,0,11),(ROUTE,6,0,11),(ROUTE,10,0,11),
+                                                   (ROUTE,11,0,11),(LEGACY_ROUTE,6,2,8),(ROUTE,0,11,0)]:
+            with self.subTest(approved=approved,total=total):
+                route=initial_route(definition)
+                route['MANAGER']['status']='APPROVED'
+                route['SITE_CHIEF']['status']='SKIPPED'
+                route['PEREVAKHTA_SPECIALIST']['status']='APPROVED'
+                for i,(code,_) in enumerate(definition[3:]):
+                    route[code]['status']='SKIPPED' if i<skipped else 'APPROVED' if i<skipped+approved else 'PENDING'
+                row.approval_route=route
+                row.status='PENDING_APPROVAL' if approved<total else 'PEREVAKHTA'
+                row.save(update_fields=['approval_route','status'])
+                page=self.client.get(reverse('planning:task_detail',args=[task.pk]))
+                if total:self.assertContains(page,f'Параллельные согласования: {approved} из {total}')
+                else:self.assertContains(page,'Параллельные согласования не требуются')
+                if skipped:self.assertContains(page,'Не требуется')
+                detail=self.client.get(reverse('personnel:movement_review_accept',args=[row.pk]))
+                if approved<total:self.assertContains(detail,f'Параллельное согласование: {approved} из {total}')
+                else:self.assertContains(detail,'Ожидается покупка билетов')
+
     def test_arrival_is_recorded_only_after_dudinka_and_reaching_camp(self):
         from .departure_workflow import arrive_camp,arrive_hub,decide,leave_hub,update_hub
         manager=User.objects.create_user(username='arrival-manager',company=self.company,role=Role.objects.get(code='MANAGER'))
@@ -898,6 +966,16 @@ class MovementReviewRequestTests(TestCase):
         self.client.force_login(self.reviewer);page=self.client.get(reverse('personnel:movement_reviews'),{'overdue':'1'})
         ids=[row.pk for row in page.context['dispatcher_review_requests']]
         self.assertIn(rescheduled_past.pk,ids);self.assertNotIn(rescheduled_future.pk,ids)
+        self.assertContains(page,'Просрочено: 3 дн.')
+        unfiltered=self.client.get(reverse('personnel:movement_reviews'))
+        self.assertEqual({row.pk:row.overdue_days for row in unfiltered.context['dispatcher_review_requests']},
+            {rescheduled_past.pk:3,rescheduled_future.pk:0})
+        MovementReviewRequest.objects.filter(pk=rescheduled_future.pk).update(movement_date=today)
+        MovementReviewRequest.objects.filter(pk=rescheduled_past.pk).update(hub_arrived_on=today)
+        for filters in ({},{'overdue':'1'}):
+            page=self.client.get(reverse('personnel:movement_reviews'),filters)
+            self.assertNotContains(page,'Просрочено:')
+            self.assertEqual(len(page.context['dispatcher_review_requests']),0 if filters else 2)
 
     def test_unexcused_no_show_warns_next_request_until_statement_received(self):
         from .departure_workflow import cancel_request

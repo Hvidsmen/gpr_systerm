@@ -4,6 +4,7 @@ from django.db.models import Q
 from apps.resources.models import Position
 from .models import BaseCity, Board, MovementExcelSiteMapping, MovementReviewRequest, Person, StaffingGroup, StaffingSlot, ZupWorkSchedule
 from .employee_widgets import RemoteEmployeeSelect, RemoteEmployeeSelectMultiple
+from .movement_excel_sites import project_for_site
 from . import base_cities
 
 
@@ -299,6 +300,8 @@ class MovementReviewForm(StyledModelForm):
         objects=ConstructionObject.objects.filter(company=self.instance.company).select_related('parent').order_by('name')
         self.fields['construction_object'].queryset=objects
         self.fields['construction_object'].label='Проект';self.fields['construction_object'].empty_label='Выберите проект'
+        if self.instance.source=='EXCEL' and self.instance.site_object_id:
+            self.initial['construction_object']=self.instance.site_object_id
         by_id={row.pk:row for row in objects}
         def object_label(row):
             names=[row.name];seen={row.pk};parent=row.parent_id
@@ -364,6 +367,15 @@ class MovementReviewForm(StyledModelForm):
             while front:
                 children={pk for pk,parent in pairs if parent in front};ids|=children;front=children
             if not camp.object_links.filter(company=self.instance.company,construction_object_id__in=ids).exists():self.add_error('camp','Выберите местонахождение выбранного проекта.')
+        # Validate the camp against the selected site before normalizing the
+        # parent/site pair for Model.clean(), including a manual site change.
+        if self.instance.source=='EXCEL' and 'construction_object' in data:
+            self.instance.site_object=obj
+            data['construction_object']=project_for_site(obj)
+        elif 'construction_object' in data and 'construction_object' in self.changed_data:
+            # A dispatcher may switch to a different object. Keep an existing
+            # narrower site when the parent selector was left unchanged.
+            self.instance.site_object=obj
         data['new_base_city']=new
         return data
 

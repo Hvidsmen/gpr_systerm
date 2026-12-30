@@ -109,13 +109,22 @@ def _cycle_definition(pattern):
 
 
 def stays_by_person(company,person_ids=None):
-    from .models import CampStay
+    from .models import CampStay, HousingEvent, MovementReviewRequest
     grouped=defaultdict(list)
     stays=CampStay.objects.filter(company=company,cancelled_at=None)
-    if person_ids is not None:stays=stays.filter(person_id__in=person_ids)
+    # A stay ends at hub arrival. Only the linked outbound request records
+    # when the employee left the hub, including for already completed trips.
+    routes=MovementReviewRequest.objects.filter(company=company,kind='DEPARTURE',
+        departure_destination__in=['REST','DISMISSAL'],status__in=['AT_HUB','COMPLETED'],
+        hub_arrived_on__isnull=False,event__stay__isnull=False)
+    if person_ids is not None:
+        stays=stays.filter(person_id__in=person_ids)
+        routes=routes.filter(person_id__in=person_ids)
+    hub_exits={stay_id:(day,destination) for stay_id,day,destination in
+        routes.order_by().values_list('event__stay_id','hub_departed_on','departure_destination')}
     for stay in stays.order_by('arrived_on','pk'):
+        stay.hub_exit=hub_exits.get(stay.pk)
         grouped[stay.person_id].append(stay)
-    from .models import HousingEvent
     events=HousingEvent.objects.filter(company=company,kind='DEPARTURE',stay=None)
     if person_ids is not None:events=events.filter(person_id__in=person_ids)
     for event in events:
@@ -129,13 +138,21 @@ def anchors(stays):
     initial=[(s.initial_departure_date,'DEPARTURE') for s in stays if hasattr(s,'initial_departure_date')]
     intervals=[]
     for stay in sorted((s for s in stays if not s.cancelled_at and not hasattr(s,'initial_departure_date')),key=lambda s:(s.arrived_on,s.pk)):
-        if intervals and intervals[-1][1]==stay.arrived_on:
-            intervals[-1][1]=stay.departed_on
-        else:intervals.append([stay.arrived_on,stay.departed_on])
+        if intervals and intervals[-1][1].departed_on==stay.arrived_on:
+            intervals[-1][1]=stay
+        else:intervals.append([stay.arrived_on,stay])
     result=list(initial)
-    for arrival,departure in intervals:
+    for index,(arrival,stay) in enumerate(intervals):
         result.append((arrival,'ARRIVAL'))
-        if departure:result.append((departure,'DEPARTURE'))
+        if not stay.departed_on:continue
+        if not getattr(stay,'hub_exit',None):
+            result.append((stay.departed_on,'DEPARTURE'))
+            continue
+        departure,destination=stay.hub_exit
+        result.append((stay.departed_on,'AT_HUB'))
+        # A later recorded arrival takes precedence over an old trip.
+        if departure and (index+1==len(intervals) or departure<intervals[index+1][0]):
+            result.append((departure,'DISMISSAL' if destination=='DISMISSAL' else 'DEPARTURE'))
     return sorted(result,key=lambda item:(item[0],item[1]=='DEPARTURE'))
 
 
@@ -149,28 +166,28 @@ def description(slot,day,stays=None,*,person=None):
     cycle=cycle_definition(slot.pattern) if slot and slot.pattern_id else None
     if not cycle:return 'Цикл не задан: укажите дни вахты и отдыха в графике сотрудника.'
     if stays is None:
-        from .models import CampStay
-        stays=stays_by_person(slot.company).get(slot.person_id,[])
+        stays=stays_by_person(slot.company,[slot.person_id]).get(slot.person_id,[]) if slot.person_id else []
     anchor=anchor_for(stays,day)
     label=f"{cycle['on_days']}/{cycle['off_days']}"+(' · из ЗУП' if getattr(slot,'schedule_from_zup',False) else '')
     if not anchor:return label+' · фактический заезд или выезд не оформлен; используются только известные дни календаря.'
+    if anchor[1]=='AT_HUB':return label+f" · в ОП Дудинка с {anchor[0]:%d.%m.%Y}"
+    if anchor[1]=='DISMISSAL':return label+f" · выезд с увольнением {anchor[0]:%d.%m.%Y}"
     return label+f" · от фактического {'заезда' if anchor[1]=='ARRIVAL' else 'выезда'} {anchor[0]:%d.%m.%Y}"
 
 
 def project(slot,base,*,start=None,end=None,stays=None):
     slot=effective_schedule(slot)
-    if not slot or not slot.pattern_id:return base,None
-    cycle=cycle_definition(slot.pattern)
-    if not cycle:return base,None
+    cycle=cycle_definition(slot.pattern) if slot and slot.pattern_id else None
+    if not cycle and not base:return base,None
     if stays is None:
-        from .models import CampStay
-        stays=stays_by_person(slot.company).get(slot.person_id,[]) if slot.person_id else []
+        stays=stays_by_person(slot.company,[slot.person_id]).get(slot.person_id,[]) if slot and slot.person_id else []
     timeline=anchors(stays)
     from django.utils import timezone
     start=start or timezone.localdate().replace(day=1)
     end=end or start+timedelta(days=730)
     result=dict(base)
     if not timeline:
+        if not cycle:return base,None
         # Extend the source plan without turning an initial balance into a fact.
         anchor=slot.departure_date if slot.status=='МО' else slot.arrival_date
         offset=cycle['on_days'] if slot.status=='МО' else 0
@@ -185,15 +202,30 @@ def project(slot,base,*,start=None,end=None,stays=None):
         return result,None
     for index,(anchor,kind) in enumerate(timeline):
         stop=min(end,timeline[index+1][0]-timedelta(days=1)) if index+1<len(timeline) else end
+        if kind in {'AT_HUB','DISMISSAL'}:
+            # Do not project a rest cycle over a wait or after dismissal.
+            first,last=str(anchor),str(stop)
+            for key in base:
+                if first<=key<=last:result.pop(key,None)
+            if kind=='AT_HUB':
+                # With an open trip, avoid inventing years of future hub days.
+                through=stop if index+1<len(timeline) else min(stop,max(anchor,timezone.localdate()))
+                current=max(start,anchor)
+                while current<=through:
+                    result[str(current)]='ОП'
+                    current+=timedelta(days=1)
+            continue
+        if not cycle:continue
         offset=0 if kind=='ARRIVAL' else cycle['on_days']
         # The first cycle retains the original missed deadline; the requested
         # horizon supplies current/future days without expanding years of history.
         for begin,finish in [(anchor,min(stop,anchor+timedelta(days=len(cycle['codes'])))),(max(start,anchor),stop)]:
             current=begin
             while current<=finish:
-                result[str(current)]=cycle['codes'][((current-anchor).days+offset)%len(cycle['codes'])]
+                key=str(current)
+                result[key]=slot.calendar.get(key,cycle['codes'][((current-anchor).days+offset)%len(cycle['codes'])])
                 current+=timedelta(days=1)
-    result.update(slot.calendar)
+    if not cycle:return result,None
     applicable=[item for item in timeline if item[0]<=start]
     latest=applicable[-1] if applicable else timeline[0]
     return result,{'date':str(latest[0]),'kind':latest[1],'on_days':cycle['on_days'],'off_days':cycle['off_days']}

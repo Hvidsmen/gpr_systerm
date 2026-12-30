@@ -286,7 +286,7 @@ def workspace(request, movements=False, movement_page='new'):
             people=[] if arrival else list(Person.objects.filter(company=request.user.company,employee__in=selected))
             direct=bool(form.cleaned_data.get('direct_fact'))
             operation=housing.move if direct else housing.request_moves
-            options={'setup_direct':True} if direct else {'approval_batch':uuid4()}
+            options={'setup_direct':True} if direct else {'approval_batch':uuid4(),'defer_batch_task':True}
             if not direct:
                 from apps.accounts.approval_routes import ensure_template
                 movement_template=ensure_template(request.user.company,'MOVEMENT',request.user)
@@ -322,9 +322,14 @@ def workspace(request, movements=False, movement_page='new'):
                         part_saved,part_excluded=housing.process_moves_partially(operation,request.user,'DEPARTURE',camp,form.cleaned_data['date'],employee_people,
                             employees=[employee],**departure_options)
                         saved.extend(part_saved);exclusions.extend(part_excluded)
-                    return saved,exclusions
-                return housing.process_moves_partially(operation,request.user,form.cleaned_data['kind'],camp,form.cleaned_data['date'],people,
-                    employees=selected,departure_destination='REST',**common)
+                else:
+                    saved,exclusions=housing.process_moves_partially(operation,request.user,form.cleaned_data['kind'],camp,form.cleaned_data['date'],people,
+                        employees=selected,departure_destination='REST',**common)
+                if saved and not direct:
+                    from .departure_workflow import create_approval
+                    first=MovementReviewRequest.objects.filter(company=request.user.company,approval_batch=options['approval_batch']).order_by('pk').first()
+                    create_approval(first)
+                return saved,exclusions
             saved,movement_exclusions=save_selected_movements()
         except (ValidationError,IntegrityError) as exc:form.add_error(None,'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Размещение изменилось одновременно с вашим вводом. Обновите список.')
         else:
@@ -511,6 +516,8 @@ def workspace(request, movements=False, movement_page='new'):
 
 
 def review_request_context(request,row_limit=1000):
+    from django.db.models import Case,DateField,IntegerField,Value,When
+    from django.db.models.functions import Coalesce
     from core.permissions import role_code
     from apps.projects.models import Project
     tab='departure' if request.GET.get('kind')=='departure' else 'arrival'
@@ -543,15 +550,18 @@ def review_request_context(request,row_limit=1000):
     if project_id:qs=qs.filter(Q(construction_object__project_id=project_id)|Q(site_object__project_id=project_id))
     if camp_id:qs=qs.filter(to_camp_id=camp_id) if tab=='arrival' else qs.filter(from_camp_id=camp_id)
     if source:qs=qs.filter(source=source)
-    overdue_original_date=Q(requested_movement_date__lt=today)|Q(requested_movement_date__isnull=True,movement_date__lt=today)
-    overdue_scope=(
-        Q(status__in=['OPEN','PENDING_APPROVAL','RETURNED'],hub_arrived_on__isnull=True)&overdue_original_date|
-        Q(status='PEREVAKHTA',kind='ARRIVAL',tickets_ready=True,movement_date__lt=today,hub_arrived_on__isnull=True)|
-        Q(status='PEREVAKHTA',hub_arrived_on__isnull=True)&~Q(kind='ARRIVAL',tickets_ready=True)&overdue_original_date|
-        Q(status='AT_HUB',planned_hub_departure_date__lt=today,hub_departed_on__isnull=True)|
-        Q(status='EN_ROUTE',kind='ARRIVAL',final_arrived_on__isnull=True)&overdue_original_date
-    )
-    if overdue:qs=qs.filter(overdue_scope)
+    # The filter and the badge must compare the same deadline. A purchased ticket
+    # changes the date of arrival in Dudinka, not the original date at the site.
+    qs=qs.annotate(effective_request_date=Coalesce('requested_movement_date','movement_date')).annotate(
+        review_due_date=Case(
+            When(status='PEREVAKHTA',kind='ARRIVAL',tickets_ready=True,hub_arrived_on__isnull=True,
+                 then='movement_date'),
+            When(status__in=['OPEN','PENDING_APPROVAL','RETURNED','PEREVAKHTA'],hub_arrived_on__isnull=True,
+                 then='effective_request_date'),
+            When(status='AT_HUB',hub_departed_on__isnull=True,then='planned_hub_departure_date'),
+            When(status='EN_ROUTE',kind='ARRIVAL',final_arrived_on__isnull=True,then='effective_request_date'),
+            output_field=DateField()))
+    if overdue:qs=qs.filter(review_due_date__lt=today)
     # Lifecycle cards split the broad database statuses into the actual steps
     # visible to users.  Keep persisted status parameters working for old links.
     hub_zup=Q(kind='ARRIVAL',employment_kind='NEW',person__employee__isnull=True)
@@ -571,28 +581,19 @@ def review_request_context(request,row_limit=1000):
     if status in lifecycle_queries:qs=qs.filter(lifecycle_queries[status])
     elif status in approval_stages:qs=qs.filter(status='PENDING_APPROVAL')
     elif status in persisted_statuses:qs=qs.filter(status=status)
-    from django.db.models import Case,When,Value,IntegerField
-    from django.db.models.functions import Coalesce
     ordering={'created_desc':['-created_at','-pk'],'created_asc':['created_at','pk'],'name_asc':['person__full_name','pk'],'name_desc':['-person__full_name','-pk'],
         'position_asc':['planning_position_name','person__full_name','pk'],'position_desc':['-planning_position_name','person__full_name','pk'],
         'project_asc':['construction_object__name','person__full_name','pk'],'project_desc':['-construction_object__name','person__full_name','pk'],
         'movement_asc':['effective_request_date','pk'],'movement_desc':['-effective_request_date','-pk'],'status_asc':['status','pk'],'status_desc':['-status','-pk']}[sort]
-    ordered_rows=qs.select_related('person__employee','from_camp','to_camp','construction_object__project','site_object__project','requested_by','event').annotate(
-        cancelled_order=Case(When(status='CANCELLED',then=Value(1)),default=Value(0),output_field=IntegerField()),
-        effective_request_date=Coalesce('requested_movement_date','movement_date')).order_by('cancelled_order',*ordering)
+    ordered_rows=qs.select_related('person__employee','from_camp','to_camp','construction_object__project','site_object__project','requested_by','cancelled_by','event').annotate(
+        cancelled_order=Case(When(status='CANCELLED',then=Value(1)),default=Value(0),output_field=IntegerField())).order_by('cancelled_order',*ordering)
     if status in approval_stages:
         rows=[row for row in ordered_rows if row.lifecycle_stage_code()==status]
         if row_limit is not None:rows=rows[:row_limit]
     else:rows=list(ordered_rows if row_limit is None else ordered_rows[:row_limit])
     user_role=role_code(request.user)
     for row in rows:
-        row.overdue_days=0;effective_date=row.requested_movement_date or row.movement_date
-        if row.status in {'OPEN','PENDING_APPROVAL','RETURNED','PEREVAKHTA'} and not row.hub_arrived_on and effective_date<today:
-            row.overdue_days=(today-effective_date).days
-        elif row.status=='AT_HUB' and not row.hub_departed_on and row.planned_hub_departure_date and row.planned_hub_departure_date<today:
-            row.overdue_days=(today-row.planned_hub_departure_date).days
-        elif row.status=='EN_ROUTE' and row.kind=='ARRIVAL' and not row.final_arrived_on and effective_date<today:
-            row.overdue_days=(today-effective_date).days
+        row.overdue_days=max(0,(today-row.review_due_date).days) if row.review_due_date else 0
         row.is_overdue=bool(row.overdue_days)
         row.can_cancel=user_role in {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'} and not (user_role=='PERSONNEL_DISPATCHER' and row.has_approved_stage()) and row.status not in {'AT_HUB','EN_ROUTE','COMPLETED','CANCELLED'} and not row.event_id and not row.hub_arrived_on
         row.can_restore=user_role=='ADMIN' and row.status=='CANCELLED' and not row.pool_candidate_id and not row.event_id and not row.hub_arrived_on and not row.hub_departed_on and not row.final_arrived_on
@@ -626,6 +627,8 @@ def review_request_context(request,row_limit=1000):
     return {'personnel_section':'reviews','movement_review_requests':rows,'dispatcher_review_requests':dispatcher_rows,'excel_review_requests':excel_rows,'excel_history_requests':excel_history,'review_tab':tab,'review_arrival':tab=='arrival','review_date':raw_date,'review_sort':sort,'review_sort_options':sort_options,
         'review_query':query,'review_project':project_id,'review_camp':camp_id,'review_status':status,'review_source':source,
         'review_overdue':overdue,
+        'dispatcher_has_cancellations':any(row.status=='CANCELLED' for row in dispatcher_rows),
+        'excel_history_has_cancellations':any(row.status=='CANCELLED' for row in excel_history),
         'review_projects':Project.objects.filter(company=request.user.company).order_by('name','pk'),
         'review_camps':Camp.objects.filter(company=request.user.company).order_by('name','pk'),
         'review_statuses':MovementReviewRequest.LIFECYCLE_STAGES,'review_status_cards':status_cards,'review_sources':MovementReviewRequest.SOURCES,
@@ -812,7 +815,7 @@ def movement_review_workbook(rows,filename):
         'Маршрутная дата','Время','Выезд из ОП Дудинка','Вид транспорта','Статус','Источник','Комментарий','Создана']]
     for number,row in enumerate(rows,start=1):
         values.append([number,row.get_kind_display(),row.person.display_name,row.get_employment_kind_display(),
-            row.planning_position_name,row.position_name,row.site,str(row.construction_object or ''),
+            row.planning_position_name,row.position_name,row.site,row.project_label(),
             str((row.to_camp if row.kind=='ARRIVAL' else row.from_camp) or ''),row.base_city,row.phone,row.birth_date,row.passport,row.request_number,
             row.requested_movement_date or row.movement_date,row.movement_date,row.travel_time,row.planned_hub_departure_date,row.get_hub_transport_display() if row.hub_transport else '',
             row.workflow_status_label(),row.get_source_display(),row.cancellation_reason if row.status=='CANCELLED' else row.note,
@@ -915,6 +918,99 @@ def movement_excel_site_delete(request,pk):
     return redirect('personnel:movement_excel_sites')
 
 
+@transaction.atomic
+def _save_movement_review(user, form, *, confirm, complete_details):
+    """Commit details, approval routes, the shared task and its history together."""
+    from .departure_workflow import approval_rows, create_approval, log
+    row = form.instance
+    if confirm and row.approval_batch:
+        # Simultaneous confirmations must agree on which draft is the last one.
+        batch = list(approval_rows(row).select_for_update().order_by('pk'))
+        locked = next((item for item in batch if item.pk == row.pk), None)
+    else:
+        locked = MovementReviewRequest.objects.select_for_update().filter(company=user.company, pk=row.pk).first()
+    if not locked or locked.status != row.status or (confirm and locked.status != 'OPEN'):
+        raise ValidationError('Этап заявки уже изменился. Откройте её заново и проверьте статус.')
+
+    for name in form._meta.fields:
+        if name in form.cleaned_data:
+            setattr(locked, name, form.cleaned_data[name])
+    if locked.source == 'EXCEL' or 'construction_object' in form.changed_data:
+        locked.site_object = form.instance.site_object
+    camp = form.cleaned_data.get('camp')
+    if locked.kind == 'ARRIVAL':
+        locked.to_camp = camp
+    else:
+        locked.from_camp = camp
+    # Keep the original site text from the Excel file.
+    if locked.source != 'EXCEL' and (locked.site_object_id or 'construction_object' in form.changed_data):
+        locked.site = locked.site_object.name if locked.site_object_id else ''
+    selected_city = form.cleaned_data.get('base_city_choice')
+    new_city = form.cleaned_data.get('new_base_city', '')
+    if new_city:
+        from .models import BaseCity
+        from . import base_cities
+        selected_city = base_cities.find(user.company, new_city, active=True) or BaseCity.objects.create(
+            company=user.company, name=new_city)
+    if selected_city:
+        locked.base_city = selected_city.name
+
+    # A transfer returns to OPEN after approval. It must not start another round.
+    submit_draft = confirm and locked.source == 'DISPATCHER' and not locked.approved_at and not locked.approval_route
+    if confirm:
+        locked.reviewed_by = user
+        locked.reviewed_at = timezone.now()
+        if submit_draft:
+            locked.status = 'PENDING_APPROVAL'
+        elif locked.source == 'EXCEL':
+            locked.status = 'PEREVAKHTA'
+        else:
+            locked.status = 'ACCEPTED'
+    locked.save()
+    if submit_draft:
+        selections = {key.removeprefix('approval_'): form.data.getlist(key)
+                      for key in form.data if key.startswith('approval_')} if locked.requested_by_id == user.pk else {}
+        task = create_approval(locked, selections)
+        log(locked, user, 'Черновик заполнен и подтверждён')
+        message = ('Заявка отправлена на согласование.' if task else
+                   'Данные сотрудника подтверждены. Для отправки пакета подтвердите остальные черновики.')
+    elif confirm and locked.source == 'EXCEL':
+        log(locked, user, 'Excel-заявка проверена', 'Согласование пройдено вне портала. Передано специалисту перевахты.')
+        message = 'Excel-заявка проверена и передана в перевахту.'
+    elif complete_details:
+        log(locked, user, 'Данные поездки заполнены')
+        message = 'Данные поездки заполнены. Можно переходить к фактическому маршруту.'
+    else:
+        message = 'Заявка перевахты подтверждена.' if confirm else 'Данные заявки сохранены.'
+    return locked, submit_draft, message
+
+
+def _show_missing_approvers(form, user):
+    """Offer ambiguous choices after a failed launch without bypassing scope validation."""
+    from apps.accounts.approval_routes import route_preview
+    row = form.instance
+    if row.source != 'DISPATCHER' or row.requested_by_id != user.pk:
+        return
+    if row.kind == 'ARRIVAL':
+        row.to_camp = form.cleaned_data.get('camp')
+    else:
+        row.from_camp = form.cleaned_data.get('camp')
+    try:
+        stages = route_preview(row, 'MOVEMENT', actor=user)
+    except ValidationError:
+        # A broken route configuration has already been reported on the form.
+        return
+    unavailable = [stage['label'] for stage in stages if stage['missing'] and not stage['pool']]
+    if unavailable:
+        form.add_error(None, 'Нет доступных согласующих для выбранного объекта и местонахождения '
+                       f'({", ".join(unavailable)}). Проверьте назначения и доступность сотрудников.')
+    for stage in stages:
+        if stage['missing'] and stage['pool']:
+            form.fields['approval_' + stage['code']] = forms.MultipleChoiceField(
+                label=stage['label'], required=False, widget=forms.SelectMultiple(attrs={'class':'form-select'}),
+                choices=[(person.pk, person.full_name or person.username) for person in stage['pool']])
+
+
 @login_required
 @require_http_methods(['GET','POST'])
 def movement_review_accept(request,pk):
@@ -984,58 +1080,31 @@ def movement_review_accept(request,pk):
     complete_details=request.method=='POST' and (request.POST.get('review_action')=='complete_details' or request.POST.get('review_action')=='save' and perevakhta_data_stage)
     if complete_details and user_role not in {'ADMIN','HR_HEAD','PERSONNEL_DISPATCHER','PEREVAKHTA_SPECIALIST'}:raise PermissionDenied('Данные поездки заполняет перевахта.')
     confirm=request.method=='POST' and request.POST.get('review_action')=='confirm'
+    if confirm and row.status != 'OPEN':
+        messages.info(request,'Заявка уже обработана. Проверьте текущий этап.')
+        return redirect('personnel:movement_review_accept',pk=row.pk)
     form=MovementReviewForm(request.POST if request.method=='POST' else None,instance=row,confirm=confirm or complete_details)
     if request.method=='POST' and form.is_valid():
-        with transaction.atomic():
-            locked=MovementReviewRequest.objects.select_for_update().get(pk=row.pk,company=request.user.company)
-            if locked.status=='ACCEPTED' and confirm:
-                messages.info(request,'Заявка уже подтверждена.');return redirect(back_url)
-            for name in form._meta.fields:
-                if name in form.cleaned_data:setattr(locked,name,form.cleaned_data[name])
-            camp=form.cleaned_data.get('camp')
-            if locked.kind=='ARRIVAL':locked.to_camp=camp
-            else:locked.from_camp=camp
-            # ``site`` is the literal value imported from the workbook.  It is
-            # evidence for the perevakhta operator and must not be overwritten
-            # when the operator selects the normalized project and WJG.
-            if locked.source!='EXCEL' and locked.site_object_id:locked.site=locked.site_object.name
-            selected_city=form.cleaned_data.get('base_city_choice');new_city=form.cleaned_data.get('new_base_city','')
-            if new_city:
-                from .models import BaseCity
-                from . import base_cities
-                selected_city=base_cities.find(request.user.company,new_city,active=True) or BaseCity.objects.create(company=request.user.company,name=new_city)
-            if selected_city:locked.base_city=selected_city.name
-            submit_own_draft=confirm and locked.status=='OPEN' and locked.source=='DISPATCHER' and locked.requested_by_id==request.user.pk
-            accept_excel=confirm and locked.status=='OPEN' and locked.source=='EXCEL'
-            if submit_own_draft:
-                locked.status='PENDING_APPROVAL';locked.reviewed_by=request.user;locked.reviewed_at=timezone.now()
-            elif accept_excel:
-                # Excel rows are approved outside the portal.  Once checked,
-                # they enter the same factual route at the perevakhta stage.
-                locked.status='PEREVAKHTA';locked.reviewed_by=request.user;locked.reviewed_at=timezone.now()
-            elif confirm:
-                locked.status='ACCEPTED';locked.reviewed_by=request.user;locked.reviewed_at=timezone.now()
-            locked.save()
-        if submit_own_draft:
-            from .departure_workflow import create_approval,log
-            log(locked,request.user,'Черновик заполнен и подтверждён')
-            siblings=MovementReviewRequest.objects.filter(company=request.user.company,approval_batch=locked.approval_batch,status='OPEN') if locked.approval_batch else MovementReviewRequest.objects.none()
-            if not siblings.exists():create_approval(locked)
-        elif accept_excel:
-            from .departure_workflow import log
-            log(locked,request.user,'Excel-заявка проверена','Согласование пройдено вне портала. Передано специалисту перевахты.')
-        if complete_details:
-            from .departure_workflow import log
-            log(locked,request.user,'Данные поездки заполнены')
-        messages.success(request,'Данные поездки заполнены. Можно переходить к фактическому маршруту.' if complete_details else 'Заявка отправлена на согласование.' if submit_own_draft else 'Excel-заявка проверена и передана в перевахту.' if accept_excel else 'Заявка перевахты подтверждена.' if confirm else 'Данные заявки сохранены.')
-        if complete_details:
-            from apps.planning.models import WorkTask
-            task=WorkTask.objects.filter(company=request.user.company,key=approval_task_key(locked)).first()
-            if task:return redirect('planning:task_detail',pk=task.pk)
-            return redirect('personnel:movement_review_accept',pk=row.pk)
-        if row.status=='ACCEPTED' and not confirm:return redirect('personnel:movement_review_accept',pk=row.pk)
-        if submit_own_draft:return redirect('personnel:my_movement_requests')
-        return redirect(back_url)
+        try:
+            locked,submit_draft,message = _save_movement_review(
+                request.user,form,confirm=confirm,complete_details=complete_details)
+        except ValidationError as exc:
+            form.add_error(None, '; '.join(exc.messages))
+            if confirm:
+                _show_missing_approvers(form,request.user)
+        except IntegrityError:
+            PERFORMANCE.exception('Не удалось сохранить заявку перевахты %s',row.pk)
+            form.add_error(None,'Заявка не сохранена. Проверьте её состояние в журнале перед повторной отправкой.')
+        else:
+            messages.success(request,message)
+            if complete_details:
+                from apps.planning.models import WorkTask
+                task=WorkTask.objects.filter(company=request.user.company,key=approval_task_key(locked)).first()
+                if task:return redirect('planning:task_detail',pk=task.pk)
+                return redirect('personnel:movement_review_accept',pk=row.pk)
+            if row.status=='ACCEPTED' and not confirm:return redirect('personnel:movement_review_accept',pk=row.pk)
+            if submit_draft and locked.requested_by_id==request.user.pk:return redirect('personnel:my_movement_requests')
+            return redirect(back_url)
     from .models import CampObjectLink
     from apps.projects.models import ConstructionObject
     tree={obj.pk:obj.parent_id for obj in ConstructionObject.objects.filter(company=request.user.company)};pairs={}

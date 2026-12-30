@@ -240,7 +240,7 @@ def move(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=
 
 
 @transaction.atomic
-def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',approval_batch=None,base_city='',phone_by_employee=None,approval_selections=None):
+def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',snapshot=None,departure_destination='REST',approval_batch=None,base_city='',phone_by_employee=None,approval_selections=None,*,defer_batch_task=False):
     if camp.company_id!=user.company_id or target and target.company_id!=user.company_id:raise ValidationError('Местонахождение другой компании.')
     # A request contains a planned movement date, so it may be in the future.
     # The fact-editing window applies only to today and historical dates.
@@ -283,12 +283,16 @@ def request_moves(user,kind,camp,day,people,employees=(),target=None,comment='',
             department_name=employee.display_department if employee else '',
             construction_object=construction_object,site_object=site_object,site=site_object.name if site_object else request_camp.name,phone=phone,
             base_city=normalized_base_city,travel_status='Ожидается',note=comment))
+    from .departure_workflow import create_approval,log,start_movement_route
     for row in rows:
-        if row.kind in {'ARRIVAL','DEPARTURE','TRANSFER'} and row.source=='DISPATCHER':row.status='PENDING_APPROVAL'
+        row.status='PENDING_APPROVAL'
         row.save()
-        if row.status=='PENDING_APPROVAL':
-            from .departure_workflow import create_approval,log
-            create_approval(row,approval_selections);log(row,user,'Отправлено на согласование руководителю')
+        # Validate each employee within their savepoint. Only the shared task
+        # and notifications wait for the remaining employees in the batch.
+        start_movement_route(row,approval_selections)
+        if not approval_batch:create_approval(row)
+        log(row,user,'Отправлено на согласование руководителю')
+    if approval_batch and not defer_batch_task:create_approval(rows[0])
     return len(rows)
 
 

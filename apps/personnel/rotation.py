@@ -20,7 +20,7 @@ STATUS_HELP={
     'ARRIVING':'На выбранную дату указан фактический или исходный заезд, запланировано возвращение либо в графике стоит входящий день пути.',
     'DEPARTING':'На выбранную дату указан фактический или исходный выезд либо выезд по графику. Включает дни пути на выезд и переводы из выбранного местонахождения.',
     'MV':'Сотрудник числится на вахте по фактическим перемещениям; если их нет — по начальным данным. Это не означает, что сегодня у него рабочий день.',
-    'MO':'Сотрудник на межвахтовом отдыхе по фактическому выезду; если перемещений нет — по начальным данным.',
+    'MO':'При выезде через ОП Дудинка отдых начинается в день фактического выезда из ОП. Без перемещений используются начальные данные.',
     'TRAVEL':'В индивидуальном графике на выбранную дату стоит ДП — день пути. Направление поездки может быть на вахту или с вахты.',
     'VACANCY':'Штатная строка без привязанного сотрудника. Это свободная позиция из таблицы, а не рассчитанный дефицит по СМГ или ГПР.',
     'WORKING':'В индивидуальном графике на выбранную дату стоят рабочие часы больше нуля или МВ. Это рабочий день по графику, а не подтверждённый производственный факт.',
@@ -242,6 +242,7 @@ def rotation_rows(company,camps,day,*,construction_object=None,query='',position
     from .models import MovementReviewRequest
     active_routes={}
     for route in MovementReviewRequest.objects.filter(company=company,person_id__in=people,status__in=['PENDING_APPROVAL','RETURNED','PEREVAKHTA','AT_HUB','EN_ROUTE']).order_by('created_at','pk'):
+        if route.status=='AT_HUB' and route.hub_arrived_on and day<route.hub_arrived_on:continue
         active_routes[route.person_id]=route
     days=[day.replace(day=n) for n in range(1,monthrange(day.year,day.month)[1]+1)];rows=[]
     for person_id,person in people.items():
@@ -263,6 +264,8 @@ def rotation_rows(company,camps,day,*,construction_object=None,query='',position
         schedule=effective_schedule(graph_slot,person)
         calendar=calendar_for(schedule,start=day.replace(day=1),end=day+timedelta(days=730),stays=schedule_stays.get(person_id,[]));start=active.arrived_on if active else slot.arrival_date if slot and slot.arrival_date else day
         origin=anchor_for(schedule_stays.get(person_id,[]),day)
+        if not active and origin and origin[1] in {'AT_HUB','DISMISSAL'}:
+            status=origin[1]
         if active and origin and origin[1]=='ARRIVAL':start=origin[0]
         known_cycle=cycle_definition(schedule.pattern) if schedule and schedule.pattern_id else None
         outgoing=next(iter(departure_days(calendar,start)),'') if status=='MV' else ''
@@ -271,6 +274,7 @@ def rotation_rows(company,camps,day,*,construction_object=None,query='',position
             outgoing=min(outgoing,due) if outgoing else due
         departure=date.fromisoformat(outgoing) if outgoing else None;delta=(departure-day).days if departure else None
         rest_started=previous.departed_on if previous and previous.departed_on and previous.departed_on<=day else slot.departure_date if slot and slot.departure_date and slot.departure_date<=day else None
+        if origin and origin[1]=='DEPARTURE':rest_started=origin[0]
         upcoming=_planned_return(calendar,day,rest_started) if status in {'MO','UNKNOWN'} else None
         if not active and origin and origin[1]=='DEPARTURE' and known_cycle:
             upcoming=str(origin[0]+timedelta(days=known_cycle['off_days']))
@@ -281,6 +285,9 @@ def rotation_rows(company,camps,day,*,construction_object=None,query='',position
         elif status=='MO':
             state_since=origin[0] if origin and origin[1]=='DEPARTURE' else initial_exit.date if initial_exit else rest_started
             state_source='Факт' if origin and origin[1]=='DEPARTURE' else 'Начальные данные'
+        elif status in {'AT_HUB','DISMISSAL'} and origin:
+            state_since=origin[0]
+            state_source='Факт'
         state_days=(day-state_since).days+1 if state_since and state_since<=day else None
         trip=_trip_direction(calendar,day)
         arriving=trip=='ARRIVING' or bool(active and active.camp_id in camp_ids and active.arrived_on==day) or bool(not active and slot and slot.arrival_date==day) or upcoming==str(day)
@@ -293,10 +300,11 @@ def rotation_rows(company,camps,day,*,construction_object=None,query='',position
             'assignment_removed':assignment_removed,
             'actual_elsewhere':elsewhere.camp if elsewhere else None,
             'staff_position_label':str(employee.position) if employee and employee.position_id and (assignment_removed or slot and slot.planning_position_id and str(employee.position)!=role) else '',
-            'state':status,'state_label':{'MV':'На вахте','MO':'Межвахтовый отдых','UNKNOWN':'Требует уточнения'}[status], 'verified':bool(active),'legacy_only':status=='MV' and not active,
+            'state':status,'state_label':{'MV':'На вахте','MO':'Межвахтовый отдых','AT_HUB':'В ОП Дудинка',
+                'DISMISSAL':'Выезд с увольнением','UNKNOWN':'Требует уточнения'}[status], 'verified':bool(active),'legacy_only':status=='MV' and not active,
             'movement_route_status':active_routes[person_id].status if person_id in active_routes else '',
             'movement_route_kind':active_routes[person_id].kind if person_id in active_routes else '',
-            'actual_rest_started':bool(not active and previous and previous.departed_on and previous.departed_on<=day),
+            'actual_rest_started':bool(status=='MO' and previous and previous.departed_on and previous.departed_on<=day),
             'arriving':arriving,'future_arrival':bool(future),'planned_arrival':future.arrived_on if future else None,
             'departing':departing,'departure_camp':departures[person_id].camp if person_id in departures else None,
             'schedule_info':description(schedule,day,schedule_stays.get(person_id,[])),
@@ -340,9 +348,11 @@ def filter_position(rows,position):
 
 
 def status_indicator(row):
+    if row.get('state')=='AT_HUB':return 'blue','В ОП Дудинка','Сотрудник покинул участок и ожидает выезда из ОП Дудинка.'
     if row.get('movement_route_status')=='AT_HUB':return 'blue','В ОП Дудинка','Сотрудник прибыл в ОП Дудинка. Билеты и обходной лист оформляются параллельно.'
     if row.get('movement_route_status')=='EN_ROUTE':return 'blue','В пути к местонахождению','Сотрудник выехал из ОП Дудинка и ещё не прибыл в местонахождение.'
     if row.get('future_arrival'):return 'blue',f"Ожидается заезд {row['planned_arrival'].strftime('%d.%m.%Y')}",'Заезд подтверждён будущей датой. До этой даты сотрудник не входит в фактическую численность местонахождения.'
+    if row.get('state')=='DISMISSAL':return 'muted','Выезд с увольнением','После выезда с увольнением межвахтовый отдых не начинается.'
     if row.get('departure_warning')=='overdue':return 'red','Выезд просрочен',STATUS_HELP['DEPARTURE_OVERDUE']
     if row.get('arrival_overdue'):return 'red','Заезд просрочен',STATUS_HELP['ARRIVAL_OVERDUE']
     if row.get('departure_warning')=='soon':return 'yellow','Ожидает выезда',STATUS_HELP['DEPARTURE_PENDING']

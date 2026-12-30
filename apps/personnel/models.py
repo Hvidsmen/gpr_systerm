@@ -426,6 +426,12 @@ class MovementReviewRequest(PersonnelModel):
         if self.source=='DISPATCHER' and not self.request_number:
             self.request_number=str(self.pk)
             type(self).objects.filter(pk=self.pk,request_number='').update(request_number=self.request_number)
+    def project_label(self):
+        if self.source=='EXCEL' and self.site_object_id:
+            if self.construction_object_id and self.construction_object_id!=self.site_object_id:
+                return f'{self.construction_object} → {self.site_object}'
+            return self.site_object.name
+        return str(self.construction_object or '')
     def requested_movement_date_label(self):
         if self.source=='EXCEL':return 'Исходная плановая дата из Excel'
         return {
@@ -433,17 +439,29 @@ class MovementReviewRequest(PersonnelModel):
             'DEPARTURE':'Плановая дата выезда, указанная диспетчером',
             'TRANSFER':'Плановая дата перевода, указанная диспетчером',
         }.get(self.kind,'Плановая дата, указанная диспетчером')
+    def approval_comment_title(self):
+        from .departure_workflow import ROLE_LABELS
+        # ADMIN may decide on behalf of any stage, including a parallel service.
+        matches = [(code, decision) for code, decision in (self.approval_route or {}).items()
+                   if code in ROLE_LABELS and decision.get('comment') == self.approval_comment
+                   and decision.get('status') in {'APPROVED', 'RETURNED', 'CANCELLED'}]
+        if not matches:
+            return 'Комментарий согласующего'
+        code, decision = max(matches, key=lambda item: item[1].get('at') or '')
+        title = 'Причина отказа' if decision['status'] in {'RETURNED', 'CANCELLED'} else 'Комментарий'
+        return f'{title} ({ROLE_LABELS[code]})'
+
     def workflow_status_label(self):
         if self.source=='EXCEL' and self.status=='COMPLETED':return f'Завершена по Excel: {self.travel_status or "Прибыл / убыл"}'
         if self.status=='OPEN' and self.source=='DISPATCHER' and not self.approved_at and not self.has_approved_stage():return 'Черновик диспетчера'
         if self.status=='OPEN':return 'Ожидает проверки специалистом перевахты'
         if self.status=='PENDING_APPROVAL':
-            from .departure_workflow import FIRST_GATE,parallel_codes,ROLE_LABELS,route_for
-            route=route_for(self);pending=[code for code,data in route.items() if data.get('status')=='PENDING']
-            parallel = {code for code in parallel_codes(self) if route[code].get('status') != 'SKIPPED'}
-            if parallel.intersection(pending):
-                approved=sum(route[code].get('status')=='APPROVED' for code in parallel)
-                return f'Параллельное согласование: {approved} из {len(parallel)}'
+            from .departure_workflow import FIRST_GATE,parallel_progress,ROLE_LABELS,route_summary
+            steps = route_summary(self)
+            pending = [step['code'] for step in steps if step['status'] == 'PENDING']
+            if any(step['status'] == 'PENDING' for step in steps[3:]):
+                approved, total = parallel_progress(steps)
+                return f'Параллельное согласование: {approved} из {total}'
             if all(code in pending for code in FIRST_GATE):return 'Согласование: руководитель проекта или начальник участка'
             if pending:return 'Согласование: '+ROLE_LABELS[pending[0]]
             return 'На согласовании'

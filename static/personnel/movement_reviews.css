@@ -56,7 +56,16 @@
 .movement-column-resizer:hover,
 .movement-column-resizer.is-resizing { background: rgba(7,134,164,.35); }
 .movement-overdue-row > td { background: #fff1f1 !important; }
-.movement-overdue-badge { display: block; margin-top: .3rem; width: max-content; max-width: 12rem; }
+.movement-overdue-badge {
+    display: block;
+    margin-top: .3rem;
+    width: fit-content;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.movement-review-table.has-cancellations { min-width: 83rem; }
+.movement-review-table th.movement-cancellation { width: 9.5rem; }
 .movement-cancel-dialog {
     width: min(34rem, calc(100vw - 2rem));
     border: 0;

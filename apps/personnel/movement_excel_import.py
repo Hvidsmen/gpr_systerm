@@ -1,11 +1,13 @@
 """Import the maintained arrival/departure workbook into the review inbox."""
 import re
+from contextlib import closing
 from datetime import date,datetime,time
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from apps.projects.models import ConstructionObject
 from apps.resources.models import Employee
 from .models import MovementExcelSiteMapping,MovementReviewRequest,Person
+from .movement_excel_sites import project_for_site
 from . import housing
 
 
@@ -67,8 +69,13 @@ def parse(raw):
     try:
         from openpyxl import load_workbook
         from io import BytesIO
-        book=load_workbook(BytesIO(raw),read_only=True,data_only=True,keep_vba=True)
+        book=load_workbook(BytesIO(raw),read_only=True,data_only=True)
     except Exception as exc:raise ValidationError('Не удалось прочитать Excel. Загрузите исходный файл .xlsx или .xlsm.') from exc
+    with closing(book):
+        return _read_sheets(book)
+
+
+def _read_sheets(book):
     rows=[];ignored=[]
     for sheet in book.worksheets:
         if sheet.sheet_state!='visible':continue
@@ -154,7 +161,7 @@ def apply(user,raw):
         row=MovementReviewRequest(**lookup,requested_by=user,source='EXCEL',status='COMPLETED' if archived else 'OPEN',employment_kind=data['employment_kind'],
             planning_position_name=data['planning_position_name'],position_name=employee.display_position if employee else '',
             department_name=employee.display_department if employee else '',
-            construction_object=site_object.parent if site_object and site_object.parent_id else site_object,site_object=site_object,
+            construction_object=project_for_site(site_object),site_object=site_object,
             site=data['site'],base_city=data['base_city'],phone=data['phone'] or ((employee.phone if employee else '') or person.phone),
             to_camp_id=camp_id if data['kind']=='ARRIVAL' else None,from_camp_id=camp_id if data['kind']!='ARRIVAL' else None,
             travel_time=data['travel_time'],travel_status=data['travel_status'] or ('Ожидается'),note=data['note'])

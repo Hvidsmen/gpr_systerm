@@ -647,8 +647,9 @@ def save_bulk_arrival_draft(user,batch,construction_object,camp,row_values,submi
         ArrivalPreparation.objects.filter(movement_request=row).update(camp=camp,expected_on=row.movement_date)
     if submit:
         from .departure_workflow import create_approval,log
+        create_approval(requests[0])
         for row in requests:
-            create_approval(row);log(row,user,'Пакетная заявка на заезд отправлена на согласование')
+            log(row,user,'Пакетная заявка на заезд отправлена на согласование')
     return requests
 
 
